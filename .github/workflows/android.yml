@@ -468,6 +468,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: wwe2k14-logs-${{ github.run_number }}
-          path: logs
+          # Absolute: the repo is a manual clone outside GITHUB_WORKSPACE,
+          # so a relative path would resolve against the empty workspace
+          # and upload nothing (run #9 proved it).
+          path: C:\Users\Jarrod\wwe2k14-recomp\logs
           if-no-files-found: ignore
           retention-days: 7

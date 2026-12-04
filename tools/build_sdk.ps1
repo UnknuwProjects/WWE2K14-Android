@@ -29,14 +29,21 @@ try {
 Set-Location $sdk
 $t0 = Get-Date
 if ($Reconfigure) {
-    $cxx = "-O3 -DNDEBUG -g -gcodeview $ExtraCxxFlags".Trim()
+    # The SDK's core code uses SSSE3/SSE4.1 intrinsics (memory.cpp calls
+    # _mm_shuffle_epi8), and Clang refuses them unless the ISA flags are
+    # on: MSVC accepts them with no flag, which is why the dev machine
+    # never needed this. The repo's own PC tooling compiles against the
+    # SDK with -msse4.1 (tools/android/cpu_semantics/run.ps1); -msse4.1
+    # implies SSSE3, -mssse3 is listed explicitly so the requirement is
+    # visible here.
+    $cxx = "-O3 -DNDEBUG -g -gcodeview -mssse3 -msse4.1 $ExtraCxxFlags".Trim()
     # Ninja + Clang, like the win-amd64-release preset: on a clean checkout
     # there is no CMakeCache yet, so without -G and the compilers CMake
     # picks its Windows default (the Visual Studio generator with MSVC) and
     # the SDK's CMakeLists refuses it ("ReXGlue requires the Clang
     # compiler"). The dev machine never sees this because its build folder
     # already has a cache with clang in it.
-    cmake -S . -B out/build/win-amd64 -G Ninja "-DCMAKE_C_COMPILER=clang" "-DCMAKE_CXX_COMPILER=clang++" "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview" `
+    cmake -S . -B out/build/win-amd64 -G Ninja "-DCMAKE_C_COMPILER=clang" "-DCMAKE_CXX_COMPILER=clang++" "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview -mssse3 -msse4.1" `
         "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
         "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
         "-DCMAKE_INSTALL_PREFIX=$installDir" *>&1 | Out-File $log
