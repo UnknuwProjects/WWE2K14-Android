@@ -1,5 +1,5 @@
 # Package the Android APK (ANDROID_PLAN.md step 4.3): our Java + SDL's Java (javac -> d8), the manifest (aapt2), the
-# native libraries (stripped of debug info), zipalign, apksigner with the debug key. No Gradle. Holds folder locks, not the run lock (S110 BUILDLOCK).
+# native libraries (stripped of debug info), zipalign, apksigner (v1+v2+v3) with the release or debug key. No Gradle. Holds folder locks, not the run lock (S110 BUILDLOCK).
 #   pwsh -File tools\android\build_apk.ps1              -> out\android\apk\wwe2k14-android-dev.apk
 #   pwsh -File tools\android\build_apk.ps1 -Install     ... then adb install -r on the connected phone
 # Inputs: out\android\sdk-install-arm64\lib (build_sdk_android.ps1), out\android\game-arm64\libmain.so
@@ -223,6 +223,7 @@ if (-not (Test-Path $keystore)) {
     "created the debug key $keystore"
 }
 Run 'apksigner' { & "$BuildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:$keystorePass --ks-key-alias $keyAlias --key-pass pass:$keyPass `
+    --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true `
     --out $apk "$obj\aligned.apk" }
 # Session 95: the manifest's flags, the version and the key's fingerprint, read back from the APK (prints the SHA-256).
 & py "$ProjectRoot\tools\android\check_apk.py" $apk --build-tools $BuildTools $(if ($Release) { '--release' }) $(if ($Release -and -not $Stream) { '--stream-free' })

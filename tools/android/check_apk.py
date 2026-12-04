@@ -175,10 +175,13 @@ def check_shader_list(apk: str, tree_path: Path) -> list:
 
 
 def check_signature(apk: str, tools: Path) -> list:
-    out = subprocess.run([str(tools / 'apksigner.bat'), 'verify', '--print-certs', apk], capture_output=True, text=True, shell=False)
+    out = subprocess.run([str(tools / 'apksigner.bat'), 'verify', '--verbose', '--print-certs', apk], capture_output=True, text=True, shell=False)
     m = re.search(r'certificate SHA-256 digest: ([0-9a-f]{64})', out.stdout)
     if out.returncode or not m:
         return [f'apksigner verify failed: {(out.stdout + out.stderr).strip()[:300]}']
+    for line in out.stdout.splitlines():
+        if line.startswith('Verified using v'):
+            print(line.strip())
     actual = m.group(1)
     print(f'signing key SHA-256: {actual}')
     known = known_fingerprint()
