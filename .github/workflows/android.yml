@@ -1,0 +1,217 @@
+# Build APK Android WWE 2K14 (workflow pertama).
+#
+# Dijalankan manual saja (Actions > Android > Run workflow). Tidak ada trigger
+# otomatis: ini workflow pertama dan tiap run-nya panjang (build PC dulu untuk
+# codegen, baru build Android), jadi tidak ada gunanya jalan tiap push.
+#
+# Yang dibutuhkan sebelum run pertama:
+#   - ci/default.xex.enc sudah ada di repo (dibuat dari default.xex game).
+#   - Secret XEX_KEY di Settings repo: passphrase file .enc itu. Tanpa secret
+#     ini run langsung gagal di langkah decrypt, dengan pesan yang jelas.
+#
+# Rantai build (semuanya script repo sendiri, tidak ada yang di luar repo):
+#   1. decrypt default.xex -> game_data/extracted/default.xex, cek SHA-256.
+#   2. tools/sdk_patches/apply_series.ps1: ambil source ReXGlue SDK v0.10.0
+#      dari upstream, terapkan patch repo, checkout branch wwe2k14-local.
+#      (thirdparty/ memang tidak ada di repo: gitignored, bukan vendored.)
+#   3. tools/build_sdk.ps1: build SDK PC.
+#   4. tools/build.ps1: build exe PC; langkah ini yang menjalankan codegen
+#      ReXGlue dari default.xex ke generated/ (Android memakai generated/
+#      yang sama, jadi build PC tidak bisa dilewati di checkout bersih).
+#   5. tools/android/build_all.ps1: build SDK Android -> lib game ->
+#      launcher -> APK. build_all SUDAH memanggil build_apk.ps1 di akhir,
+#      jadi jangan jalankan build_apk.ps1 lagi secara terpisah.
+#
+# Dua hal yang sengaja dibuat beda dari mesin dev, dan kenapa:
+#   - Checkout ditaruh di C:\Users\Jarrod\wwe2k14-recomp, bukan di workspace
+#     bawaan runner. tools/build_sdk.ps1 dan tools/runlock.ps1 masih
+#     meng-hardcode path itu (lihat tools/release/dev_package_README.md
+#     bagian 2: "unpack to that exact path"). Kalau suatu hari path
+#     hardcode itu dibersihkan, langkah clone bisa diganti actions/checkout.
+#   - Signing debug saja, dengan kunci debug BARU yang dibuat di runner.
+#     build_apk.ps1 menolak membuat kunci baru kalau
+#     tools/android/signing_fingerprint.txt sudah menunjuk satu kunci, dan
+#     check_apk.py menolak APK yang kuncinya tidak cocok dengan file itu.
+#     Jadi workflow membuat kunci debug sendiri lalu menulis fingerprint
+#     kunci itu ke file tersebut, HANYA di checkout runner (tidak
+#     di-commit). Konsekuensinya: APK dari run ini tidak bisa update
+#     APK yang ditandatangani kunci dev, dan sebaliknya; pemain yang
+#     pindah dari satu ke yang lain harus uninstall dulu (save ikut
+#     terhapus kalau tidak di-backup). Release signing masih rencana.
+name: Android
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    # Run pertama lama: build SDK PC + exe PC (codegen + compile semua
+    # generated code) + build SDK Android + lib game + launcher. 360 adalah
+    # batas atas yang diizinkan GitHub.
+    timeout-minutes: 360
+    env:
+      NDK_VERSION: 29.0.14206865
+    defaults:
+      run:
+        working-directory: C:\Users\Jarrod\wwe2k14-recomp
+
+    steps:
+      # actions/checkout tidak dipakai: repo harus duduk di path yang
+      # di-hardcode script build (lihat komentar di atas). Clone biasa ke
+      # branch yang dipilih saat Run workflow; isinya sama dengan yang
+      # checkout lakukan (branch yang sama, HEAD yang sama).
+      - name: Checkout ke C:\Users\Jarrod\wwe2k14-recomp
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\Users\Jarrod | Out-Null
+          git clone --depth 1 --quiet --branch ${{ github.ref_name }} "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" C:\Users\Jarrod\wwe2k14-recomp
+          if ($LASTEXITCODE -ne 0) { throw "git clone gagal" }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Build PC butuh Clang 20+ standalone di C:\Program Files\LLVM
+      # (tools/env.ps1 menolak Clang yang lebih tua). Runner biasanya sudah
+      # membawa LLVM, tapi versinya tidak dijamin; kalau tidak ada atau
+      # terlalu tua, instal yang terbaru lewat winget (perintah yang sama
+      # yang disarankan tools/env.ps1).
+      - name: LLVM 20+
+        shell: pwsh
+        run: |
+          $clang = 'C:\Program Files\LLVM\bin\clang.exe'
+          $ok = $false
+          if (Test-Path $clang) {
+            $ver = & $clang --version | Select-Object -First 1
+            "LLVM di runner: $ver"
+            if ($ver -match 'clang version (\d+)') { $ok = [int]$Matches[1] -ge 20 }
+          }
+          if (-not $ok) {
+            "LLVM 20+ tidak ketemu, instal lewat winget..."
+            winget install --id LLVM.LLVM --exact --accept-source-agreements --accept-package-agreements
+            if ($LASTEXITCODE -ne 0) { throw "winget gagal menginstal LLVM" }
+          }
+          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          Add-Content $env:GITHUB_PATH 'C:\Program Files\LLVM\bin'
+          & $clang --version | Select-Object -First 1
+
+      # Paket SDK yang diminta tools/android/env.ps1 (dev_package_README.md
+      # bagian 1): platform-tools, build-tools 36.0.0, platform android-36,
+      # NDK 29.0.14206865. Lisensi SDK sudah diterima di image runner, jadi
+      # tidak perlu sdkmanager --licenses di sini.
+      - name: Paket Android SDK
+        shell: cmd
+        run: |
+          call "%ANDROID_HOME%\cmdline-tools\latest\bin\sdkmanager.bat" --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;%NDK_VERSION%"
+          echo ANDROID_SDK_ROOT=%ANDROID_HOME%>> "%GITHUB_ENV%"
+
+      # Laporan alat (hanya info) + gerbang fail-fast: env.ps1 tanpa
+      # -AllowMissing melempar kalau ada alat yang kurang, jadi run berhenti
+      # di sini dengan pesan yang jelas, bukan di tengah build.
+      - name: Cek alat Android
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tools\android\doctor.ps1
+          . tools\android\env.ps1
+          "Alat Android lengkap: JDK $Jdk, NDK $(Split-Path -Leaf $Ndk), build-tools $(Split-Path -Leaf $BuildTools)"
+
+      # Pola yang sama dengan THPS4-Android: file terenkripsi di repo +
+      # passphrase di secret. Kunci dilewatkan lewat file (Git Bash menulis
+      # ulang nilai env yang bentuknya seperti path sebelum program Windows
+      # seperti openssl sempat melihatnya) dan dihapus lagi setelah dipakai.
+      # Build HANYA butuh default.xex (untuk codegen); pac/movies/sound
+      # adalah data runtime yang dipasok pemain di HP, bukan kebutuhan build,
+      # jadi tidak ada download ISO di runner.
+      - name: Decrypt default.xex
+        shell: bash
+        env:
+          XEX_KEY: ${{ secrets.XEX_KEY }}
+        run: |
+          if [ -z "$XEX_KEY" ]; then echo "::error::Secret XEX_KEY belum diisi di Settings repo (passphrase ci/default.xex.enc)"; exit 1; fi
+          if [ ! -f ci/default.xex.enc ]; then echo "::error::ci/default.xex.enc tidak ada di repo"; exit 1; fi
+          mkdir -p game_data/extracted
+          key="$RUNNER_TEMP/xex.key"
+          # tanpa line ending: kunci yang disimpan di Windows bisa membawa CR
+          printf '%s' "$XEX_KEY" | tr -d '\r\n' > "$key"
+          openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 -in ci/default.xex.enc -out game_data/extracted/default.xex -pass "file:$key"
+          rm -f "$key"
+          # Satu-satunya image yang didukung: yang lain menghasilkan game rusak.
+          # SHA-256 (bukan SHA-1) karena itu yang dicek launcher 2K14.
+          sha=$(sha256sum game_data/extracted/default.xex | cut -d' ' -f1)
+          size=$(stat -c %s game_data/extracted/default.xex)
+          echo "default.xex: $size byte, SHA-256 $sha"
+          if [ "$sha" != "544ef8b505aebcece3459865a4e27e1a7cfad568406514f27e1115b378d3a8fb" ]; then echo "::error::default.xex bukan image yang didukung (SHA-256 tidak cocok)"; exit 1; fi
+          py tools/xex_headers.py game_data/extracted/default.xex
+
+      # thirdparty/ tidak ada di repo (gitignored). Script ini clone upstream
+      # rexglue/rexglue-sdk tag v0.10.0, menerapkan semua diff di
+      # patches/rexglue-sdk/full/ secara berurutan, lalu checkout branch
+      # wwe2k14-local dan mengambil submodule-submodule-nya.
+      - name: Siapkan source ReXGlue SDK
+        shell: pwsh
+        run: pwsh -NoProfile -File tools\sdk_patches\apply_series.ps1
+
+      # Kunci debug sekali pakai untuk run ini (lihat komentar panjang di
+      # atas). build_apk.ps1 memakai alias wwe2k14-debug + password android,
+      # sama seperti yang dibuatnya sendiri di mesin dev; fingerprint di
+      # tools/android/signing_fingerprint.txt ditulis ulang agar cocok
+      # dengan kunci ini, hanya di checkout runner.
+      - name: Kunci debug sekali pakai
+        shell: pwsh
+        run: |
+          $keystore = "$env:USERPROFILE\.android\wwe2k14-debug.jks"
+          if (-not (Test-Path $keystore)) {
+            New-Item -ItemType Directory -Force (Split-Path $keystore) | Out-Null
+            & "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore $keystore -storepass android -keypass android -alias wwe2k14-debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=wwe2k14 debug, O=wwe2k14-recomp"
+            if ($LASTEXITCODE -ne 0) { throw "keytool gagal membuat debug keystore" }
+          }
+          $line = & "$env:JAVA_HOME\bin\keytool.exe" -list -v -keystore $keystore -storepass android -alias wwe2k14-debug | Select-String 'SHA256:'
+          $fp = (($line.ToString() -split 'SHA256:')[1].Trim() -replace ':', '').ToLower()
+          if ($fp -notmatch '^[0-9a-f]{64}$') { throw "tidak bisa membaca SHA-256 kunci debug" }
+          $fpFile = 'tools\android\signing_fingerprint.txt'
+          (Get-Content $fpFile -Encoding ascii) -replace '^[0-9a-fA-F]{64}$', $fp | Set-Content $fpFile -Encoding ascii
+          if (-not ((Get-Content $fpFile -Encoding ascii) -contains $fp)) { throw "gagal menulis fingerprint ke $fpFile" }
+          "Kunci debug SHA-256: $fp (hanya untuk run ini; file fingerprint diubah di runner saja, tidak di-commit)"
+
+      # Build + instal SDK PC (ke thirdparty/rexglue-sdk-vulkan). -Reconfigure
+      # karena ini checkout bersih, belum ada CMakeCache.
+      - name: Build SDK PC
+        shell: pwsh
+        run: pwsh -NoProfile -File tools\build_sdk.ps1 -Run ci-sdk -Reconfigure
+
+      # Build exe PC. Langkah ini yang menjalankan codegen dari
+      # game_data/extracted/default.xex ke generated/ (yang dipakai lagi
+      # oleh build Android). -AllowUnpinnedSdk: DLL SDK yang baru dibangun
+      # di runner hash-nya beda dengan pin yang dicatat di mesin dev
+      # (toolchain beda), dan tools/build.ps1 menolak DLL yang belum
+      # di-pin kalau tidak diberi alasan; alasan ini dicatat di
+      # logs\sdk_pin_overrides.log.
+      - name: Build PC (codegen)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tools\build.ps1 -Run ci${{ github.run_number }} -AllowUnpinnedSdk "GitHub Actions: DLL SDK dibangun di runner, hash-nya beda dengan pin yang dicatat di mesin dev"
+
+      # Rantai Android lengkap: SDK Android -> lib game -> launcher -> APK.
+      # -AllowBranch wwe2k14-local karena checkout SDK dari apply_series
+      # duduk di branch itu, bukan 'android'. Build dev (tanpa -Release),
+      # jadi hasilnya out\android\apk\wwe2k14-android-dev.apk.
+      - name: Build Android
+        shell: pwsh
+        run: pwsh -NoProfile -File tools\android\build_all.ps1 -Run ci${{ github.run_number }} -AllowBranch wwe2k14-local
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wwe2k14-android-dev
+          path: C:\Users\Jarrod\wwe2k14-recomp\out\android\apk\wwe2k14-android-dev.apk
+          if-no-files-found: error
+          retention-days: 30

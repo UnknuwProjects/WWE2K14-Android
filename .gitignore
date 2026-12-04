@@ -1,0 +1,71 @@
+# ---- Hard rule: nothing from the game is ever committed ----
+game_data/
+# Everything ReXGlue generates stays out (recompiled game code lives in generated/default/)...
+generated/*
+# ...except this one file: pure ReXGlue CMake boilerplate written by `rexglue init`, no game data.
+# Verified 2026-10-06: differs from the iruka demo's copy only by project name. The build needs it.
+!generated/rexglue.cmake
+out/
+# S112: the mechanical RENDER100 field store, rebuilt by `py -I tools\q\qfieldpass.py --out DIR --store s112_render100` (reader labels stay committed)
+db/fields/s112_render100.json
+*.xex
+*.pac
+*.bik
+*.bik2
+*.iso
+*.xdbf
+*.stfs
+# Session 32: DLC packs (the player's own game content) wherever they are copied in the repo: a dlc folder at the top
+# (tools/dlc/ is our code and stays tracked), the packs' sound banks and catalogs.
+/dlc*/
+*.pck
+catalog.dlc
+catalog_hd.arc
+catalog_sd.arc
+
+# ---- Build / tooling output ----
+build/
+CMakeUserPresets.json
+logs/
+*.log
+!tools/board/fixtures/**/*.log
+!tools/surface/fixtures/**/*.log
+.vs/
+.vscode/
+__pycache__/
+*.pyc
+
+# ---- Third-party checkouts (cloned locally, not vendored) ----
+thirdparty/
+
+
+# Session 29: personal Claude Code settings (the PLAYBOOK upload hook names a personal address)
+.claude/settings.local.json
+
+# Session 75: songs Jarrod drops in for the new music slots (never committed)
+*.mp3
+*.m4a
+*.flac
+*.wma
+*.aac
+
+# S101 case zips (game data: never committed; CLAUDE.md hard rule 1)
+/cases/
+*.zip.part
+case_*.zip
+*.pdb
+
+# S111: run captures (game pictures: screenshots, texture dumps) never enter the repo (hard rule 1)
+captures/
+
+# ---- Local study notes and triage scratch (never committed) ----
+# STUDY-NOTES.md, BLACKSCREEN-AUDIT.md and work/ are the coordinator's own notes
+# from the 2026-12-04 offline fixes, not upstream files; report_013/ is a
+# downloaded player report zip, extracted for reading (game data: hard rule 1).
+/STUDY-NOTES.md
+/BLACKSCREEN-AUDIT.md
+/work/
+/report_013/
+
+# Player report zip, extracted for reading (game data: hard rule 1).
+/wwe2k14_report_013.zip
