@@ -29,6 +29,12 @@ $MinClang    = 20
 if (-not $env:VSCMD_VER) {
     # Pin to VS 2022 (17.x) rather than -latest, so a future VS install can't silently change the toolchain.
     $vs = & "$VsInstaller\vswhere.exe" -version "[17.0,18.0)" -products * -requires Microsoft.VisualStudio.Workload.NativeDesktop -property installationPath | Select-Object -First 1
+    if (-not $vs) {
+        # The workload query misses on some hosted runners even though the
+        # workload is installed; fall back to any VS 2022 instance and let
+        # the tool checks below prove the toolchain is usable.
+        $vs = & "$VsInstaller\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
+    }
     if (-not $vs) { throw "Visual Studio 2022 with 'Desktop development with C++' not found." }
 
     # VS's own scripts call vswhere by name; without this they print a harmless "not recognized" error.
