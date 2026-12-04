@@ -4,54 +4,54 @@
 </p>
 
 <p align="center">
-  Port Android tidak resmi <b>WWE 2K14</b> (Xbox 360), hasil recompile native
-  ke ARM64 dan dirender dengan Vulkan.
+  An unofficial Android port of <b>WWE 2K14</b> (Xbox 360), natively recompiled
+  to ARM64 and rendered with Vulkan.
 </p>
 
 ---
 
 > [!IMPORTANT]
-> **Tidak Ada Aset Game**  
-> Rilis ini **tidak berisi aset game berhak cipta**. Sediakan sendiri salinan
-> *WWE 2K14* (Xbox 360) yang sah milikmu: `default.xex` beserta folder
-> `pac`, `movies`, dan `sound`.
+> **No Game Assets**
+> This release contains **no copyrighted game assets**. Bring your own legal
+> copy of *WWE 2K14* (Xbox 360): `default.xex` plus the `pac`, `movies`, and
+> `sound` folders.
 
 ---
 
-## Yang Baru di {{VERSION}}
+## What's New in {{VERSION}}
 
 {{CHANGES}}
 
 ---
 
-## Unduh
+## Download
 
-| File | Ukuran | SHA-256 |
+| File | Size | SHA-256 |
 | :--- | :--- | :--- |
 | [`{{APK}}`](https://github.com/UnknuwProjects/WWE2K14-Android/releases/download/{{TAG}}/{{APK}}) | {{SIZE}} | `{{SHA256}}` |
 
 ---
 
-## Cara Pasang
+## Install
 
-1. Pasang `{{APK}}` di HP.
-2. Buka aplikasinya dan izinkan **All Files Access** saat diminta.
-3. Pilih file game (`default.xex`) saat launcher memintanya; folder
-   `pac`, `movies`, dan `sound` harus ada di sebelah file itu.
+1. Install `{{APK}}` on your phone.
+2. Open the app and grant **All Files Access** when asked.
+3. Pick your game file (`default.xex`) when the launcher asks for it; the
+   `pac`, `movies`, and `sound` folders must sit next to that file.
 
 ---
 
-## Kebutuhan Sistem
+## System Requirements
 
-- **OS:** Android 9 atau lebih baru (64-bit arm64-v8a)
+- **OS:** Android 9 or newer (64-bit arm64-v8a)
 - **GPU:** Vulkan 1.2
 - **RAM:** 4 GB minimum
 
 ---
 
-## Kredit
+## Credits
 
-Port dirawat oleh **UnknuwProjects**, berdasarkan
-[wwe2k14-recomp](https://github.com/Jarrodfeng/wwe2k14-recomp) oleh
-[Jarrodfeng](https://github.com/Jarrodfeng), memakai
+Maintained by **UnknuwProjects**, based on
+[wwe2k14-recomp](https://github.com/Jarrodfeng/wwe2k14-recomp) by
+[Jarrodfeng](https://github.com/Jarrodfeng), built with
 [ReXGlue](https://github.com/rexglue/rexglue-sdk).

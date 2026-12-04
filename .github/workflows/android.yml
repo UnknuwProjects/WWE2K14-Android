@@ -1,60 +1,60 @@
-# Build APK Android WWE 2K14 + rilis otomatis (seperti Black).
+# WWE 2K14 Android APK build + automatic releases (like Black).
 #
-# Dua cara jalan:
-#   - Manual (Actions > Android > Run workflow): build dev, APK-nya jadi
-#     artifact. Tidak ada rilis.
-#   - Tag baru android-vX.Y.Z (mis. android-v0.5.1): build rilis (-Release)
-#     lalu otomatis membuat GitHub Release (pre-release) berisi APK-nya,
-#     dengan catatan rilis yang daftar perubahannya diambil dari commit
-#     sejak rilis sebelumnya. Tag HARUS sama dengan android/VERSION.
-#     Launcher Android mengecek rilis dengan tag android-v* dan aset
-#     wwe2k14-android-*.apk, jadi rilis dari tag inilah yang ditawarkan
-#     sebagai update di HP.
+# Two ways to run:
+#   - Manual (Actions > Android > Run workflow): dev build, the APK becomes
+#     an artifact. No release.
+#   - New tag android-vX.Y.Z (e.g. android-v0.5.1): release build (-Release)
+#     then automatically creates a GitHub Release (pre-release) holding the APK,
+#     with release notes listing the changes from the commits since the previous
+#     release. The tag MUST match android/VERSION. The Android launcher checks
+#     releases with android-v* tags and wwe2k14-android-*.apk assets, so releases
+#     from these tags are what it offers as updates on the phone.
 #
-# Yang dibutuhkan sebelum run pertama:
-#   - ci/default.xex.enc sudah ada di repo (dibuat dari default.xex game).
-#   - Secret XEX_KEY di Settings repo: passphrase file .enc itu. Tanpa secret
-#     ini run langsung gagal di langkah decrypt, dengan pesan yang jelas.
-#   - Secret KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
-#     (keystore rilis): baru dipakai build dari tag. Tanpa keempatnya build
-#     rilis GAGAL dengan pesan jelas — rilis tidak boleh ditandatangani
-#     kunci debug sekali pakai, karena APK-nya tidak bisa di-update oleh
-#     rilis berikutnya (kunci tiap run beda).
+# What you need before the first run:
+#   - ci/default.xex.enc is already in the repo (made from the game's default.xex).
+#   - Secret XEX_KEY in the repo Settings: the passphrase for that .enc file. Without
+#     this secret the run fails right away at the decrypt step, with a clear message.
+#   - Secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+#     (the release keystore): only used by tag builds. Without all four, a release
+#     build FAILS with a clear message — a release must not be signed with a
+#     throwaway debug key, because the next release could not update the APK
+#     (the key differs every run).
 #
-# Rantai build (semuanya script repo sendiri, tidak ada yang di luar repo):
-#   1. decrypt default.xex -> game_data/extracted/default.xex, cek SHA-256.
-#   2. tools/sdk_patches/apply_series.ps1: ambil source ReXGlue SDK v0.10.0
-#      dari upstream, terapkan patch repo, checkout branch wwe2k14-local.
-#      (thirdparty/ memang tidak ada di repo: gitignored, bukan vendored.)
-#   3. tools/build_sdk.ps1: build SDK PC.
-#   4. Codegen PC: configure preset win-amd64-release, jalankan target
-#      wwe2k14_codegen (rexglue codegen dari default.xex ke generated/),
-#      lalu configure ulang supaya sources.cmake hasil codegen terbaca.
-#      Checkout bersih butuh bootstrap ini: tools/build.ps1 menolak
-#      build tanpa generated/ + CMakeCache (guard NEEDS-MAIN), karena di
-#      mesin dev keduanya sudah ada dari build sebelumnya.
-#   5. tools/build.ps1: build exe PC (generated/ yang sama dipakai lagi
-#      oleh build Android, jadi build PC tidak bisa dilewati).
-#   6. tools/android/build_all.ps1: build SDK Android -> lib game ->
-#      launcher -> APK. build_all SUDAH memanggil build_apk.ps1 di akhir,
-#      jadi jangan jalankan build_apk.ps1 lagi secara terpisah.
+# Build chain (all the repo's own scripts, nothing outside the repo):
+#   1. decrypt default.xex -> game_data/extracted/default.xex, check SHA-256.
+#   2. tools/sdk_patches/apply_series.ps1: fetch the ReXGlue SDK v0.10.0 source
+#      from upstream, apply the repo patches, check out branch wwe2k14-local.
+#      (thirdparty/ is not in the repo: gitignored, not vendored.)
+#   3. tools/build_sdk.ps1: build the PC SDK.
+#   4. Codegen PC: configure preset win-amd64-release, run the wwe2k14_codegen
+#      target (rexglue codegen from default.xex to generated/), then configure
+#      again so the codegen's sources.cmake is picked up. A clean checkout needs
+#      this bootstrap: tools/build.ps1 refuses to build without generated/ +
+#      CMakeCache (the NEEDS-MAIN guard), because on a dev machine both already
+#      exist from earlier builds.
+#   5. tools/build.ps1: build the PC exe (the same generated/ is reused by the
+#      Android build, so the PC build cannot be skipped).
+#   6. tools/android/build_all.ps1: build the Android SDK -> game lib ->
+#      launcher -> APK. build_all ALREADY calls build_apk.ps1 at the end,
+#      so do not run build_apk.ps1 again separately.
 #
-# Dua hal yang sengaja dibuat beda dari mesin dev, dan kenapa:
-#   - Checkout ditaruh di C:\Users\Jarrod\wwe2k14-recomp, bukan di workspace
-#     bawaan runner. tools/build_sdk.ps1 dan tools/runlock.ps1 masih
-#     meng-hardcode path itu (lihat tools/release/dev_package_README.md
-#     bagian 2: "unpack to that exact path"). Kalau suatu hari path
-#     hardcode itu dibersihkan, langkah clone bisa diganti actions/checkout.
-#   - Signing debug saja, dengan kunci debug BARU yang dibuat di runner.
-#     build_apk.ps1 menolak membuat kunci baru kalau
-#     tools/android/signing_fingerprint.txt sudah menunjuk satu kunci, dan
-#     check_apk.py menolak APK yang kuncinya tidak cocok dengan file itu.
-#     Jadi workflow membuat kunci debug sendiri lalu menulis fingerprint
-#     kunci itu ke file tersebut, HANYA di checkout runner (tidak
-#     di-commit). Konsekuensinya: APK dari run ini tidak bisa update
-#     APK yang ditandatangani kunci dev, dan sebaliknya; pemain yang
-#     pindah dari satu ke yang lain harus uninstall dulu (save ikut
-#     terhapus kalau tidak di-backup). Release signing masih rencana.
+# Two things deliberately different from a dev machine, and why:
+#   - The checkout goes to C:\Users\Jarrod\wwe2k14-recomp, not the runner's
+#     default workspace. tools/build_sdk.ps1 and tools/runlock.ps1 still
+#     hardcode that path (see tools/release/dev_package_README.md section 2:
+#     "unpack to that exact path"). If that hardcoded path is ever cleaned up,
+#     the clone step can be replaced with actions/checkout.
+#   - Debug signing only for manual runs, with a NEW debug key made on the
+#     runner. build_apk.ps1 refuses to create a new key when
+#     tools/android/signing_fingerprint.txt already points at one, and
+#     check_apk.py rejects an APK whose key does not match that file.
+#     So the workflow makes its own debug key and writes that key's fingerprint
+#     into the file, ONLY in the runner checkout (never committed).
+#     Consequence: an APK from this run cannot update an APK signed with the
+#     dev key, and vice versa; a player switching between them must uninstall
+#     first (saves go with it unless backed up). Tag builds use the release
+#     keystore from secrets instead (see the Release key step), so a release
+#     APK can be updated by the next release.
 name: Android
 
 on:
@@ -63,7 +63,7 @@ on:
     tags:
       - 'android-v*'
 
-# Rilis GitHub (langkah Rilis GitHub) butuh tulis ke repo.
+# The GitHub Release step needs write access to the repo.
 permissions:
   contents: write
 
@@ -73,9 +73,9 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    # Run pertama lama: build SDK PC + exe PC (codegen + compile semua
-    # generated code) + build SDK Android + lib game + launcher. 360 adalah
-    # batas atas yang diizinkan GitHub.
+    # The first run is slow: PC SDK build + PC exe (codegen + compiling all
+    # generated code) + Android SDK build + game lib + launcher. 360 is the
+    # maximum GitHub allows.
     timeout-minutes: 360
     env:
       NDK_VERSION: 29.0.14206865
@@ -84,17 +84,17 @@ jobs:
         working-directory: C:\Users\Jarrod\wwe2k14-recomp
 
     steps:
-      # actions/checkout tidak dipakai: repo harus duduk di path yang
-      # di-hardcode script build (lihat komentar di atas). Clone biasa ke
-      # branch yang dipilih saat Run workflow; isinya sama dengan yang
-      # checkout lakukan (branch yang sama, HEAD yang sama).
-      - name: Checkout ke C:\Users\Jarrod\wwe2k14-recomp
+      # actions/checkout is not used: the repo must sit at the path the build
+      # scripts hardcode (see the comment above). A plain clone to the branch
+      # picked for the Run workflow; the contents are the same as what checkout
+      # would produce (same branch, same HEAD).
+      - name: Checkout to C:\Users\Jarrod\wwe2k14-recomp
         working-directory: ${{ github.workspace }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force C:\Users\Jarrod | Out-Null
           git clone --depth 1 --quiet --branch ${{ github.ref_name }} "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" C:\Users\Jarrod\wwe2k14-recomp
-          if ($LASTEXITCODE -ne 0) { throw "git clone gagal" }
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
 
       - uses: actions/setup-java@v5
         with:
@@ -105,11 +105,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Build PC butuh Clang 20+ standalone di C:\Program Files\LLVM
-      # (tools/env.ps1 menolak Clang yang lebih tua). Runner biasanya sudah
-      # membawa LLVM, tapi versinya tidak dijamin; kalau tidak ada atau
-      # terlalu tua, instal yang terbaru lewat winget (perintah yang sama
-      # yang disarankan tools/env.ps1).
+      # The PC build needs standalone Clang 20+ at C:\Program Files\LLVM
+      # (tools/env.ps1 rejects an older Clang). The runner usually already
+      # has LLVM, but its version is not guaranteed; when it is missing or
+      # too old, install the latest via winget (the same command tools/env.ps1
+      # suggests).
       - name: LLVM 20+
         shell: pwsh
         run: |
@@ -117,79 +117,79 @@ jobs:
           $ok = $false
           if (Test-Path $clang) {
             $ver = & $clang --version | Select-Object -First 1
-            "LLVM di runner: $ver"
+            "Runner LLVM: $ver"
             if ($ver -match 'clang version (\d+)') { $ok = [int]$Matches[1] -ge 20 }
           }
           if (-not $ok) {
-            "LLVM 20+ tidak ketemu, instal lewat winget..."
+            "LLVM 20+ not found, installing via winget..."
             winget install --id LLVM.LLVM --exact --accept-source-agreements --accept-package-agreements
-            if ($LASTEXITCODE -ne 0) { throw "winget gagal menginstal LLVM" }
+            if ($LASTEXITCODE -ne 0) { throw "winget failed to install LLVM" }
           }
           $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
           Add-Content $env:GITHUB_PATH 'C:\Program Files\LLVM\bin'
           & $clang --version | Select-Object -First 1
 
-      # Paket SDK yang diminta tools/android/env.ps1 (dev_package_README.md
-      # bagian 1): platform-tools, build-tools 36.0.0, platform android-36,
-      # NDK 29.0.14206865. Lisensi SDK sudah diterima di image runner, jadi
-      # tidak perlu sdkmanager --licenses di sini.
-      - name: Paket Android SDK
+      # The SDK packages tools/android/env.ps1 asks for (dev_package_README.md
+      # section 1): platform-tools, build-tools 36.0.0, platform android-36,
+      # NDK 29.0.14206865. The SDK licences are already accepted on the runner
+      # image, so no sdkmanager --licenses here.
+      - name: Android SDK packages
         shell: cmd
         run: |
           call "%ANDROID_HOME%\cmdline-tools\latest\bin\sdkmanager.bat" --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;%NDK_VERSION%"
           echo ANDROID_SDK_ROOT=%ANDROID_HOME%>> "%GITHUB_ENV%"
 
-      # Laporan alat (hanya info) + gerbang fail-fast: env.ps1 tanpa
-      # -AllowMissing melempar kalau ada alat yang kurang, jadi run berhenti
-      # di sini dengan pesan yang jelas, bukan di tengah build.
-      - name: Cek alat Android
+      # Tool report (info only) + fail-fast gate: env.ps1 without -AllowMissing
+      # throws when a tool is missing, so the run stops here with a clear
+      # message instead of halfway through the build.
+      - name: Check Android tools
         shell: pwsh
         run: |
           pwsh -NoProfile -File tools\android\doctor.ps1
           . tools\android\env.ps1
-          "Alat Android lengkap: JDK $Jdk, NDK $(Split-Path -Leaf $Ndk), build-tools $(Split-Path -Leaf $BuildTools)"
+          "Android tools complete: JDK $Jdk, NDK $(Split-Path -Leaf $Ndk), build-tools $(Split-Path -Leaf $BuildTools)"
 
-      # Pola yang sama dengan THPS4-Android: file terenkripsi di repo +
-      # passphrase di secret. Kunci dilewatkan lewat file (Git Bash menulis
-      # ulang nilai env yang bentuknya seperti path sebelum program Windows
-      # seperti openssl sempat melihatnya) dan dihapus lagi setelah dipakai.
-      # Build HANYA butuh default.xex (untuk codegen); pac/movies/sound
-      # adalah data runtime yang dipasok pemain di HP, bukan kebutuhan build,
-      # jadi tidak ada download ISO di runner.
+      # The same pattern as THPS4-Android: an encrypted file in the repo +
+      # the passphrase in a secret. The key goes through a file (Git Bash
+      # rewrites env values that look like paths before a Windows program
+      # such as openssl gets to see them) and is deleted again after use.
+      # The build ONLY needs default.xex (for codegen); pac/movies/sound
+      # are runtime data the player supplies on the phone, not build inputs,
+      # so there is no ISO download on the runner.
       - name: Decrypt default.xex
         shell: bash
         env:
           XEX_KEY: ${{ secrets.XEX_KEY }}
         run: |
-          if [ -z "$XEX_KEY" ]; then echo "::error::Secret XEX_KEY belum diisi di Settings repo (passphrase ci/default.xex.enc)"; exit 1; fi
-          if [ ! -f ci/default.xex.enc ]; then echo "::error::ci/default.xex.enc tidak ada di repo"; exit 1; fi
+          if [ -z "$XEX_KEY" ]; then echo "::error::Secret XEX_KEY is not set in the repo Settings (passphrase for ci/default.xex.enc)"; exit 1; fi
+          if [ ! -f ci/default.xex.enc ]; then echo "::error::ci/default.xex.enc is not in the repo"; exit 1; fi
           mkdir -p game_data/extracted
           key="$RUNNER_TEMP/xex.key"
-          # tanpa line ending: kunci yang disimpan di Windows bisa membawa CR
+          # no line ending: a key stored on Windows can carry a CR
           printf '%s' "$XEX_KEY" | tr -d '\r\n' > "$key"
           openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 -in ci/default.xex.enc -out game_data/extracted/default.xex -pass "file:$key"
           rm -f "$key"
-          # Satu-satunya image yang didukung: yang lain menghasilkan game rusak.
-          # SHA-256 (bukan SHA-1) karena itu yang dicek launcher 2K14.
+          # The only supported image: any other produces a broken game.
+          # SHA-256 (not SHA-1) because that is what the 2K14 launcher checks.
           sha=$(sha256sum game_data/extracted/default.xex | cut -d' ' -f1)
           size=$(stat -c %s game_data/extracted/default.xex)
-          echo "default.xex: $size byte, SHA-256 $sha"
-          if [ "$sha" != "544ef8b505aebcece3459865a4e27e1a7cfad568406514f27e1115b378d3a8fb" ]; then echo "::error::default.xex bukan image yang didukung (SHA-256 tidak cocok)"; exit 1; fi
+          echo "default.xex: $size bytes, SHA-256 $sha"
+          if [ "$sha" != "544ef8b505aebcece3459865a4e27e1a7cfad568406514f27e1115b378d3a8fb" ]; then echo "::error::default.xex is not a supported image (SHA-256 mismatch)"; exit 1; fi
           py tools/xex_headers.py game_data/extracted/default.xex
 
-      # thirdparty/ tidak ada di repo (gitignored). Script ini clone upstream
-      # rexglue/rexglue-sdk tag v0.10.0, menerapkan semua diff di
-      # patches/rexglue-sdk/full/ secara berurutan, lalu checkout branch
-      # wwe2k14-local dan mengambil submodule-submodule-nya.
-      - name: Siapkan source ReXGlue SDK
+      # thirdparty/ is not in the repo (gitignored). This script clones the
+      # upstream rexglue/rexglue-sdk tag v0.10.0, applies every diff in
+      # patches/rexglue-sdk/full/ in order, then checks out branch
+      # wwe2k14-local and fetches its submodules.
+      - name: Prepare ReXGlue SDK source
         shell: pwsh
         run: pwsh -NoProfile -File tools\sdk_patches\apply_series.ps1
 
-      # Kunci rilis (hanya build dari tag): keystore rilis dari secret,
-      # seperti Black. Tanpa secret ini build dari tag GAGAL dengan pesan
-      # jelas — rilis tidak boleh ditandatangani kunci debug sekali pakai
-      # (APK-nya tidak bisa di-update oleh rilis berikutnya).
-      - name: Kunci rilis
+      # Release key (tag builds only): the release keystore from secrets,
+      # like Black. Without these secrets a tag build FAILS with a clear
+      # message — a release must not be signed with a throwaway debug key
+      # (the next release could not update its APK).
+      - name: Release key
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
@@ -198,8 +198,8 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Secret KEYSTORE_BASE64 belum diisi: build rilis butuh keystore rilis"; exit 1; fi
-          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then echo "::error::Secret KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD belum lengkap"; exit 1; fi
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Secret KEYSTORE_BASE64 is not set: a release build needs the release keystore"; exit 1; fi
+          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then echo "::error::Secrets KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD are incomplete"; exit 1; fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           {
             echo "WWE2K14_KEYSTORE=$RUNNER_TEMP/release.jks"
@@ -208,17 +208,17 @@ jobs:
             echo "WWE2K14_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
           fp=$(keytool -list -v -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -i 'SHA256:' | sed 's/.*SHA256: *//; s/://g' | tr '[:upper:]' '[:lower:]')
-          if ! echo "$fp" | grep -Eq '^[0-9a-f]{64}$'; then echo "::error::tidak bisa membaca SHA-256 kunci rilis"; exit 1; fi
+          if ! echo "$fp" | grep -Eq '^[0-9a-f]{64}$'; then echo "::error::could not read the release key's SHA-256"; exit 1; fi
           sed -i -E "s/^[0-9a-fA-F]{64}$/$fp/" tools/android/signing_fingerprint.txt
-          grep -q "^$fp$" tools/android/signing_fingerprint.txt || { echo "::error::gagal menulis fingerprint kunci rilis"; exit 1; }
-          echo "Kunci rilis SHA-256: $fp"
+          grep -q "^$fp$" tools/android/signing_fingerprint.txt || { echo "::error::failed to write the release key fingerprint"; exit 1; }
+          echo "Release key SHA-256: $fp"
 
-      # Kunci debug sekali pakai untuk run ini (lihat komentar panjang di
-      # atas). build_apk.ps1 memakai alias wwe2k14-debug + password android,
-      # sama seperti yang dibuatnya sendiri di mesin dev; fingerprint di
-      # tools/android/signing_fingerprint.txt ditulis ulang agar cocok
-      # dengan kunci ini, hanya di checkout runner.
-      - name: Kunci debug sekali pakai
+      # One-time debug key for this run (see the long comment above).
+      # build_apk.ps1 uses alias wwe2k14-debug + password android, the same
+      # as it creates itself on a dev machine; the fingerprint in
+      # tools/android/signing_fingerprint.txt is rewritten to match this key,
+      # only in the runner checkout.
+      - name: One-time debug key
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         shell: pwsh
         run: |
@@ -226,112 +226,146 @@ jobs:
           if (-not (Test-Path $keystore)) {
             New-Item -ItemType Directory -Force (Split-Path $keystore) | Out-Null
             & "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore $keystore -storepass android -keypass android -alias wwe2k14-debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=wwe2k14 debug, O=wwe2k14-recomp"
-            if ($LASTEXITCODE -ne 0) { throw "keytool gagal membuat debug keystore" }
+            if ($LASTEXITCODE -ne 0) { throw "keytool failed to create the debug keystore" }
           }
           $line = & "$env:JAVA_HOME\bin\keytool.exe" -list -v -keystore $keystore -storepass android -alias wwe2k14-debug | Select-String 'SHA256:'
           $fp = (($line.ToString() -split 'SHA256:')[1].Trim() -replace ':', '').ToLower()
-          if ($fp -notmatch '^[0-9a-f]{64}$') { throw "tidak bisa membaca SHA-256 kunci debug" }
+          if ($fp -notmatch '^[0-9a-f]{64}$') { throw "could not read the debug key's SHA-256" }
           $fpFile = 'tools\android\signing_fingerprint.txt'
           (Get-Content $fpFile -Encoding ascii) -replace '^[0-9a-fA-F]{64}$', $fp | Set-Content $fpFile -Encoding ascii
-          if (-not ((Get-Content $fpFile -Encoding ascii) -contains $fp)) { throw "gagal menulis fingerprint ke $fpFile" }
-          "Kunci debug SHA-256: $fp (hanya untuk run ini; file fingerprint diubah di runner saja, tidak di-commit)"
+          if (-not ((Get-Content $fpFile -Encoding ascii) -contains $fp)) { throw "failed to write the fingerprint to $fpFile" }
+          "Debug key SHA-256: $fp (for this run only; the fingerprint file is changed on the runner only, never committed)"
 
-      # Visual Studio tidak ada di runner ini (vswhere -all kosong di run
-      # #2), jadi tidak ada trik deteksi yang bisa membantu: kalau VS 2022
-      # tidak ketemu, instal Build Tools + workload C++ lewat winget.
-      # Kalau VS sudah ada (runner lain), langkah ini cuma mencetak
-      # inventaris dan tidak menginstal apa pun.
+      # Visual Studio is not on this runner (vswhere -all was empty in run
+      # #2), so no detection trick can help: when VS 2022 is not found,
+      # install Build Tools + the C++ workload via winget. When VS is already
+      # there (another runner), this step only prints the inventory and
+      # installs nothing.
       - name: Visual Studio
         shell: pwsh
         run: |
           $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $installer -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
           if (-not $vs) {
-            "VS 2022 tidak ketemu, instal Build Tools + workload C++ lewat winget..."
+            "VS 2022 not found, installing Build Tools + C++ workload via winget..."
             winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --accept-source-agreements --accept-package-agreements --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended"
-            if ($LASTEXITCODE -ne 0) { throw "winget gagal menginstal Visual Studio Build Tools" }
+            if ($LASTEXITCODE -ne 0) { throw "winget failed to install Visual Studio Build Tools" }
             $vs = & $installer -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
           }
-          if (-not $vs) { throw "Visual Studio 2022 tetap tidak ketemu setelah instal Build Tools" }
+          if (-not $vs) { throw "Visual Studio 2022 still not found after installing Build Tools" }
           "VS 2022: $vs"
           & $installer -all -property installationPath,installationVersion,displayName
+          $lib = & $installer -version "[17.0,18.0)" -products * -find 'VC\Tools\MSVC\**\lib\x64\msvcrtd.lib' | Select-Object -First 1
+          if ($lib) { "MSVC CRT lib: $lib" } else { "WARNING: msvcrtd.lib not found under any VS 2022 instance (the C++ workload may be incomplete); Codegen PC will show what is actually installed" }
 
-      # Build + instal SDK PC (ke thirdparty/rexglue-sdk-vulkan). -Reconfigure
-      # karena ini checkout bersih, belum ada CMakeCache.
+      # Build + install the PC SDK (to thirdparty/rexglue-sdk-vulkan).
+      # -Reconfigure because this is a clean checkout with no CMakeCache yet.
       - name: Build SDK PC
         shell: pwsh
         run: pwsh -NoProfile -File tools\build_sdk.ps1 -Run ci-sdk -Reconfigure
 
-      # Checkout bersih belum punya generated/ maupun build folder yang
-      # sudah di-configure, dan tools/build.ps1 menolak build di kondisi
-      # itu (guard NEEDS-MAIN): ia mengharapkan codegen + configure sudah
-      # pernah jalan di mesin dev. Jadi bootstrap di sini, mengikuti
-      # generated/rexglue.cmake: configure pakai preset win-amd64-release,
-      # jalankan target wwe2k14_codegen saja (rexglue codegen dari
-      # game_data/extracted/default.xex ke generated/default), lalu
-      # configure ulang supaya sources.cmake hasil codegen ikut terbaca.
-      # Linker juga butuh lib CRT MSVC (msvcrtd.lib, oldnames.lib); LIB
-      # dari dev shell tidak selalu memuat folder lib MSVC itu di runner
-      # ini (run #4 gagal di configure karena itu), jadi pastikan sendiri.
+      # A clean checkout has no generated/ and no already-configured build
+      # folder, and tools/build.ps1 refuses to build in that state (the
+      # NEEDS-MAIN guard): it expects codegen + configure to have run before
+      # on a dev machine. So bootstrap it here, following
+      # generated/rexglue.cmake: configure with preset win-amd64-release,
+      # run only the wwe2k14_codegen target (rexglue codegen from
+      # game_data/extracted/default.xex to generated/default), then configure
+      # again so the codegen's sources.cmake is picked up.
+      # The linker also needs the MSVC CRT libs (msvcrtd.lib, oldnames.lib);
+      # the dev shell's LIB does not always include that MSVC lib folder on
+      # this runner (run #4 failed at configure because of it), so resolve it
+      # here. Run #5 showed the old two-path lookup is not enough: the dev
+      # shell loaded (VSCMD_VER 17.14.45) yet neither VCToolsInstallDir nor the
+      # first vswhere instance held the lib, so this step now searches every
+      # VS 2022 instance for the file (vswhere -find) and, when it still finds
+      # nothing, prints what is actually installed before failing.
       - name: Codegen PC
         shell: pwsh
         run: |
           . tools\env.ps1 *> $null
           "VSCMD_VER: $env:VSCMD_VER"
+          "VCToolsInstallDir: $env:VCToolsInstallDir"
           $msvcLib = $null
-          if ($env:VCToolsInstallDir) { $msvcLib = Join-Path $env:VCToolsInstallDir 'lib\x64' }
-          if (-not $msvcLib -or -not (Test-Path (Join-Path $msvcLib 'msvcrtd.lib'))) {
-            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
-            if ($vs) {
-              $toolset = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-              if ($toolset) { $msvcLib = Join-Path $toolset.FullName 'lib\x64' }
-            }
+          # 1. The dev shell (env.ps1) sets VCToolsInstallDir; its lib\x64 holds the CRT libs.
+          if ($env:VCToolsInstallDir) {
+            $cand = Join-Path $env:VCToolsInstallDir 'lib\x64'
+            if (Test-Path (Join-Path $cand 'msvcrtd.lib')) { $msvcLib = $cand }
           }
-          if (-not $msvcLib -or -not (Test-Path (Join-Path $msvcLib 'msvcrtd.lib'))) { throw "Folder lib MSVC (msvcrtd.lib) tidak ketemu" }
+          # 2. Search every VS 2022 instance for the file (vswhere -find): the toolset folder
+          # name varies, and the first instance vswhere lists is not always the one with the
+          # C++ tools.
+          if (-not $msvcLib) {
+            $found = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -find 'VC\Tools\MSVC\**\lib\x64\msvcrtd.lib' | Select-Object -First 1
+            if ($found) { $msvcLib = Split-Path $found -Parent }
+          }
+          if (-not $msvcLib) {
+            # Nothing found: show what is actually installed, so the log says why.
+            & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -property installationPath,installationVersion,displayName
+            $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
+            if ($vsRoot) {
+              Get-ChildItem (Join-Path $vsRoot 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                "toolset $($_.Name): msvcrtd.lib present = $(Test-Path (Join-Path $_.FullName 'lib\x64\msvcrtd.lib'))"
+              }
+            }
+            throw "MSVC lib folder (msvcrtd.lib) not found, although the dev shell loaded (VSCMD_VER $env:VSCMD_VER): no MSVC toolset on this runner holds the CRT libs"
+          }
           "MSVC lib: $msvcLib"
           if ($env:LIB -notlike "*$msvcLib*") { $env:LIB = "$msvcLib;$env:LIB" }
           cmake --preset win-amd64-release
-          if ($LASTEXITCODE -ne 0) { throw "cmake configure gagal" }
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
           cmake --build out/build/win-amd64-release --target wwe2k14_codegen
-          if ($LASTEXITCODE -ne 0) { throw "codegen gagal (rexglue)" }
+          if ($LASTEXITCODE -ne 0) { throw "codegen failed (rexglue)" }
           cmake --preset win-amd64-release
-          if ($LASTEXITCODE -ne 0) { throw "cmake re-configure gagal" }
-          if (-not (Test-Path generated\default\codegen.build.stamp)) { throw "codegen tidak menghasilkan generated\default\codegen.build.stamp" }
-          if (-not (Test-Path out\build\win-amd64-release\CMakeCache.txt)) { throw "configure tidak menghasilkan CMakeCache.txt" }
-          "Codegen selesai: generated\default + CMakeCache.txt ada, build.ps1 bisa jalan"
+          if ($LASTEXITCODE -ne 0) { throw "cmake re-configure failed" }
+          if (-not (Test-Path generated\default\codegen.build.stamp)) { throw "codegen did not produce generated\default\codegen.build.stamp" }
+          if (-not (Test-Path out\build\win-amd64-release\CMakeCache.txt)) { throw "configure did not produce CMakeCache.txt" }
+          "Codegen done: generated\default + CMakeCache.txt exist, build.ps1 can run"
 
-      # Build exe PC. Codegen sudah jalan di langkah sebelumnya; build.ps1
-      # menjalankannya lagi hanya kalau manifest/config berubah, dan
-      # generated/ yang sama dipakai lagi oleh build Android.
-      # -AllowUnpinnedSdk: DLL SDK yang baru dibangun di runner hash-nya
-      # beda dengan pin yang dicatat di mesin dev (toolchain beda), dan
-      # tools/build.ps1 menolak DLL yang belum di-pin kalau tidak diberi
-      # alasan; alasan ini dicatat di logs\sdk_pin_overrides.log.
-      # Pastikan juga folder lib MSVC ada di LIB (alasan yang sama seperti
-      # di langkah Codegen PC) sebelum build.ps1 dipanggil.
+      # Build the PC exe. Codegen already ran in the previous step; build.ps1
+      # runs it again only when the manifest/config changed, and the Android
+      # build reuses the same generated/.
+      # -AllowUnpinnedSdk: the SDK DLLs just built on the runner hash
+      # differently from the pin recorded on the dev machine (different
+      # toolchain), and tools/build.ps1 rejects unpinned DLLs unless given a
+      # reason; the reason is logged in logs\sdk_pin_overrides.log.
+      # Make sure the MSVC lib folder is on LIB too (same reason as in the
+      # Codegen PC step) before calling build.ps1.
       - name: Build PC (codegen)
         shell: pwsh
         run: |
+          . tools\env.ps1 *> $null
+          "VSCMD_VER: $env:VSCMD_VER"
+          "VCToolsInstallDir: $env:VCToolsInstallDir"
           $msvcLib = $null
-          if ($env:VCToolsInstallDir) { $msvcLib = Join-Path $env:VCToolsInstallDir 'lib\x64' }
-          if (-not $msvcLib -or -not (Test-Path (Join-Path $msvcLib 'msvcrtd.lib'))) {
-            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
-            if ($vs) {
-              $toolset = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-              if ($toolset) { $msvcLib = Join-Path $toolset.FullName 'lib\x64' }
-            }
+          if ($env:VCToolsInstallDir) {
+            $cand = Join-Path $env:VCToolsInstallDir 'lib\x64'
+            if (Test-Path (Join-Path $cand 'msvcrtd.lib')) { $msvcLib = $cand }
           }
-          if (-not $msvcLib -or -not (Test-Path (Join-Path $msvcLib 'msvcrtd.lib'))) { throw "Folder lib MSVC (msvcrtd.lib) tidak ketemu" }
+          if (-not $msvcLib) {
+            $found = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -find 'VC\Tools\MSVC\**\lib\x64\msvcrtd.lib' | Select-Object -First 1
+            if ($found) { $msvcLib = Split-Path $found -Parent }
+          }
+          if (-not $msvcLib) {
+            & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -property installationPath,installationVersion,displayName
+            $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
+            if ($vsRoot) {
+              Get-ChildItem (Join-Path $vsRoot 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                "toolset $($_.Name): msvcrtd.lib present = $(Test-Path (Join-Path $_.FullName 'lib\x64\msvcrtd.lib'))"
+              }
+            }
+            throw "MSVC lib folder (msvcrtd.lib) not found, although the dev shell loaded (VSCMD_VER $env:VSCMD_VER): no MSVC toolset on this runner holds the CRT libs"
+          }
           "MSVC lib: $msvcLib"
           if ($env:LIB -notlike "*$msvcLib*") { $env:LIB = "$msvcLib;$env:LIB" }
-          pwsh -NoProfile -File tools\build.ps1 -Run ci${{ github.run_number }} -AllowUnpinnedSdk "GitHub Actions: DLL SDK dibangun di runner, hash-nya beda dengan pin yang dicatat di mesin dev"
+          pwsh -NoProfile -File tools\build.ps1 -Run ci${{ github.run_number }} -AllowUnpinnedSdk "GitHub Actions: the SDK DLLs were built on the runner, so their hash differs from the pin recorded on the dev machine"
 
-      # Rantai Android lengkap: SDK Android -> lib game -> launcher -> APK.
-      # -AllowBranch wwe2k14-local karena checkout SDK dari apply_series
-      # duduk di branch itu, bukan 'android'. Build dari tag (android-v*)
-      # memakai -Release: lib game WWE2K14_RELEASE=ON, APK tanpa flag debug,
-      # namanya out\android\apk\wwe2k14-android-vX.Y.Z.apk (dari
-      # android/VERSION). Build manual tetap dev, hasilnya
+      # The full Android chain: Android SDK -> game lib -> launcher -> APK.
+      # -AllowBranch wwe2k14-local because the SDK checkout from apply_series
+      # sits on that branch, not 'android'. A tag build (android-v*) passes
+      # -Release: the game lib with WWE2K14_RELEASE=ON, an APK with no debug
+      # flag, named out\android\apk\wwe2k14-android-vX.Y.Z.apk (from
+      # android/VERSION). A manual build stays dev, producing
       # out\android\apk\wwe2k14-android-dev.apk.
       - name: Build Android
         shell: pwsh
@@ -339,21 +373,21 @@ jobs:
           $isTag = '${{ github.ref }}' -like 'refs/tags/android-*'
           if ($isTag) {
             $ver = (Get-Content android\VERSION -TotalCount 1).Trim()
-            if ('${{ github.ref_name }}' -ne $ver) { throw "Tag ${{ github.ref_name }} tidak sama dengan android\VERSION ($ver): tag rilis harus android-vX.Y.Z yang sama dengan VERSION" }
+            if ('${{ github.ref_name }}' -ne $ver) { throw "Tag ${{ github.ref_name }} does not match android\VERSION ($ver): a release tag must be android-vX.Y.Z matching VERSION" }
           }
           $buildArgs = @('-Run', "ci${{ github.run_number }}", '-AllowBranch', 'wwe2k14-local')
           if ($isTag) { $buildArgs += '-Release' }
           pwsh -NoProfile -File tools\android\build_all.ps1 @buildArgs
 
-      # APK yang dibangun: dev -> wwe2k14-android-dev.apk, rilis (-Release) ->
-      # wwe2k14-android-vX.Y.Z.apk (nama dari android/VERSION). Cari yang ada,
-      # supaya langkah artifact + rilis tidak perlu menebak namanya.
-      - name: Cari APK
+      # The APK built: dev -> wwe2k14-android-dev.apk, release (-Release) ->
+      # wwe2k14-android-vX.Y.Z.apk (named from android/VERSION). Find whichever
+      # exists, so the artifact + release steps do not have to guess its name.
+      - name: Find the APK
         id: apk
         shell: pwsh
         run: |
           $apk = Get-ChildItem out\android\apk\wwe2k14-*.apk -File | Where-Object { $_.Name -notlike '*.FAILED.apk' } | Select-Object -First 1
-          if (-not $apk) { throw "tidak ada APK di out\android\apk" }
+          if (-not $apk) { throw "no APK in out\android\apk" }
           Add-Content $env:GITHUB_OUTPUT "apk_path=$($apk.FullName)"
           Add-Content $env:GITHUB_OUTPUT "apk_name=$($apk.Name)"
           "APK: $($apk.Name) ({0:N1} MB)" -f ($apk.Length / 1MB)
@@ -365,9 +399,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # Daftar perubahan sejak rilis sebelumnya, dari commit (seperti Black).
-      # Commit tanpa prefix "type:" masuk ke "Lainnya". Rilis pertama (belum
-      # ada tag sebelumnya) mencantumkan semua commit di tag ini.
+      # The change list since the previous release, from the commits (like Black).
+      # Commits without a 'type:' prefix go under 'Other'. The first release (no
+      # previous tag) lists every commit in this tag.
       - name: Changelog
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
@@ -387,20 +421,20 @@ jobs:
             if [ -n "$items" ]; then printf '**%s**\n\n%s\n\n' "$1" "$items"; fi
           }
           {
-            emit "Baru" 'feat'
-            emit "Perbaikan" 'fix'
-            emit "Peningkatan" 'perf|refactor|ui'
-            emit "Terjemahan" 'i18n|l10n'
+            emit "New" 'feat'
+            emit "Fixes" 'fix'
+            emit "Improvements" 'perf|refactor|ui'
+            emit "Translations" 'i18n|l10n'
             other=$(grep -vE '^[a-z0-9]+(\([^)]*\))?!?: ' "$subjects" | grep -v '^$' \
               | awk '{ print "* " toupper(substr($0,1,1)) substr($0,2) }' || true)
-            if [ -n "$other" ]; then printf '**Lainnya**\n\n%s\n\n' "$other"; fi
+            if [ -n "$other" ]; then printf '**Other**\n\n%s\n\n' "$other"; fi
           } > "$RUNNER_TEMP/changes.md"
-          if [ ! -s "$RUNNER_TEMP/changes.md" ]; then echo "* Perbaikan dan peningkatan internal." > "$RUNNER_TEMP/changes.md"; fi
+          if [ ! -s "$RUNNER_TEMP/changes.md" ]; then echo "* Internal fixes and improvements." > "$RUNNER_TEMP/changes.md"; fi
           cat "$RUNNER_TEMP/changes.md"
 
-      # Catatan rilis: template ci/release-notes.md diisi daftar perubahan
-      # di atas + nama/ukuran/SHA-256 APK.
-      - name: Catatan rilis
+      # Release notes: the ci/release-notes.md template filled with the change
+      # list above + the APK's name/size/SHA-256.
+      - name: Release notes
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
@@ -415,11 +449,11 @@ jobs:
               -e "s|{{SIZE}}|$size|g" -e "s|{{SHA256}}|$sha|g" "$RUNNER_TEMP/notes-stage.md" > "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md"
 
-      # Rilisnya: pre-release (build Android memang playtest, seperti
-      # upstream) dengan APK sebagai aset. Launcher Android mengecek tag
-      # android-v* + aset wwe2k14-android-*.apk, jadi rilis inilah yang
-      # ditawarkan sebagai update di HP.
-      - name: Rilis GitHub
+      # The release itself: a pre-release (Android builds are playtest builds,
+      # like upstream) with the APK as an asset. The Android launcher checks
+      # android-v* tags + wwe2k14-android-*.apk assets, so this is the release
+      # it offers as an update on the phone.
+      - name: GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
