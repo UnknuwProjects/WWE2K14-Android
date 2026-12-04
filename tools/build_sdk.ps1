@@ -43,7 +43,13 @@ if ($Reconfigure) {
     # the SDK's CMakeLists refuses it ("ReXGlue requires the Clang
     # compiler"). The dev machine never sees this because its build folder
     # already has a cache with clang in it.
-    cmake -S . -B out/build/win-amd64 -G Ninja "-DCMAKE_C_COMPILER=clang" "-DCMAKE_CXX_COMPILER=clang++" "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview -mssse3 -msse4.1" `
+    # -DCMAKE_BUILD_TYPE=Release is required, not optional: Ninja is a
+    # single-config generator and ignores the --config Release on the
+    # build command, so without a build type the _RELEASE flags above
+    # never apply at all. That is why run #10 failed with the same six
+    # SSSE3 errors as run #9 even though -mssse3 -msse4.1 were already
+    # in CMAKE_CXX_FLAGS_RELEASE / CMAKE_C_FLAGS_RELEASE.
+    cmake -S . -B out/build/win-amd64 -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_C_COMPILER=clang" "-DCMAKE_CXX_COMPILER=clang++" "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview -mssse3 -msse4.1" `
         "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
         "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
         "-DCMAKE_INSTALL_PREFIX=$installDir" *>&1 | Out-File $log
