@@ -376,7 +376,7 @@
 
   // ---------------- About (Session 31: its own page; was a section of Settings). The project, its links, credits
   // (the NVIDIA DLSS licence asks for its credit here) and the licences file.
-  static constexpr const char* kProjectUrl = "https://github.com/UnknuwProjects/wwe2k14-recomp";
+  static constexpr const char* kProjectUrl = "https://github.com/UnknuwProjects/WWE2K14-Android";
   struct Credit {
     const char* name;
     const char* what;

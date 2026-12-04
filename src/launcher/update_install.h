@@ -44,7 +44,7 @@ namespace launcher::upd {
 
 namespace fs = std::filesystem;
 
-inline constexpr const char* kAllowedPrefix = "https://github.com/UnknuwProjects/wwe2k14-recomp/releases/download/";
+inline constexpr const char* kAllowedPrefix = "https://github.com/UnknuwProjects/WWE2K14-Android/releases/download/";
 
 inline std::wstring W(const std::string& s) {
   if (s.empty()) return {};

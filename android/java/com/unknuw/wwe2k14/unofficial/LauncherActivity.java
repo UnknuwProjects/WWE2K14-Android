@@ -825,7 +825,7 @@ public class LauncherActivity extends SDLActivity {
     // to Android/data/<package>/files/update/, checked against GitHub's SHA-256 and then handed to Android's own
     // installer (one tap on its "Update this app?" screen; the first time the player also allows installs from this
     // app). Updates only install over the same signing key. Any failure is an EV_UPDATE_DOWNLOADED with the reason.
-    private static final String UPDATE_PREFIX = "https://github.com/UnknuwProjects/wwe2k14-recomp/releases/download/";
+    private static final String UPDATE_PREFIX = "https://github.com/UnknuwProjects/WWE2K14-Android/releases/download/";
 
     private boolean isDebuggableBuild() {
         return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;

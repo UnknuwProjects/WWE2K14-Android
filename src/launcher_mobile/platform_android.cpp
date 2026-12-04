@@ -275,7 +275,7 @@ void CheckForUpdate(const std::string& version) {
   g_version = version;
   // The repo's newest releases (the PC's and the Android port's share one list); ReadAndroidRelease picks the
   // Android ones. "latest" would be the PC's full release.
-  Java().CallStr("jCheckUpdate", "https://api.github.com/repos/UnknuwProjects/wwe2k14-recomp/releases?per_page=30");
+  Java().CallStr("jCheckUpdate", "https://api.github.com/repos/UnknuwProjects/WWE2K14-Android/releases?per_page=30");
 }
 
 void OpenUrl(const std::string& url) { Java().CallStr("jOpenUrl", url); }

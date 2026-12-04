@@ -17,7 +17,7 @@ inst = R / "inst"
 inst.mkdir()
 shutil.copy2(EXE, inst / "wwe2k14_launcher.exe")
 (inst / "wwe2k14.exe").write_text("stub")
-rel = subprocess.run([GH, "api", "repos/UnknuwProjects/wwe2k14-recomp/releases/latest"], capture_output=True, text=True, check=True).stdout
+rel = subprocess.run([GH, "api", "repos/UnknuwProjects/WWE2K14-Android/releases/latest"], capture_output=True, text=True, check=True).stdout
 (R / "release.json").write_text(rel, encoding="utf-8")
 env = dict(os.environ, APPDATA=str(R / "appdata"), LOCALAPPDATA=str(R / "appdata"))
 cmd = [str(inst / "wwe2k14_launcher.exe"), "--settings", str(R / "appdata" / "s.json"), "--no-save", "--no-open",

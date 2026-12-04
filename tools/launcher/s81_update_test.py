@@ -59,9 +59,9 @@ def make_release(name, good_digest=True):
     sha = hashlib.sha256(zpath.read_bytes()).hexdigest()
     rel = {
         "tag_name": NEW_VER, "name": NEW_VER, "draft": False, "prerelease": False,
-        "html_url": "https://github.com/UnknuwProjects/wwe2k14-recomp/releases/tag/" + NEW_VER,
+        "html_url": "https://github.com/UnknuwProjects/WWE2K14-Android/releases/tag/" + NEW_VER,
         "body": "# What's new\n\n**Self-updating launcher**\nThe launcher can now install updates by itself. See the "
-                "[release page](https://github.com/UnknuwProjects/wwe2k14-recomp) for details, and `update_log.txt`.\n\n"
+                "[release page](https://github.com/UnknuwProjects/WWE2K14-Android) for details, and `update_log.txt`.\n\n"
                 "- Downloads are checked against GitHub's **SHA-256** before anything changes\n"
                 "- Old files are removed only after the new launcher has started\n"
                 "- A failed update puts everything back and says why, with a long line that has to wrap around the "

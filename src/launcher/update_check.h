@@ -2,7 +2,7 @@
 //
 // Jarrod's choices: notify only (the player opens the release page and downloads it); on every start, on by default,
 // a Settings toggle turns it off; only FULL releases count (playtest pre-releases are ignored), so the GitHub API's
-// "latest release" is exactly the question: GET https://api.github.com/repos/UnknuwProjects/wwe2k14-recomp/releases/latest
+// "latest release" is exactly the question: GET https://api.github.com/repos/UnknuwProjects/WWE2K14-Android/releases/latest
 // returns the newest release that is neither a draft nor a pre-release (404 when there is none yet: "no update").
 // One request, no personal data (GitHub sees the address like any web page); WinHTTP, part of Windows.
 //
@@ -108,7 +108,7 @@ inline UpdateInfo CheckForUpdate(const std::string& current) {
   if (!s) return u.error = "no internet access", u;
   WinHttpSetTimeouts(s, 4000, 4000, 4000, 6000);
   HINTERNET c = WinHttpConnect(s, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", L"/repos/UnknuwProjects/wwe2k14-recomp/releases/latest", nullptr,
+  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", L"/repos/UnknuwProjects/WWE2K14-Android/releases/latest", nullptr,
                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
                   : nullptr;
   std::string body;
