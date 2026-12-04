@@ -15,10 +15,15 @@
 #      dari upstream, terapkan patch repo, checkout branch wwe2k14-local.
 #      (thirdparty/ memang tidak ada di repo: gitignored, bukan vendored.)
 #   3. tools/build_sdk.ps1: build SDK PC.
-#   4. tools/build.ps1: build exe PC; langkah ini yang menjalankan codegen
-#      ReXGlue dari default.xex ke generated/ (Android memakai generated/
-#      yang sama, jadi build PC tidak bisa dilewati di checkout bersih).
-#   5. tools/android/build_all.ps1: build SDK Android -> lib game ->
+#   4. Codegen PC: configure preset win-amd64-release, jalankan target
+#      wwe2k14_codegen (rexglue codegen dari default.xex ke generated/),
+#      lalu configure ulang supaya sources.cmake hasil codegen terbaca.
+#      Checkout bersih butuh bootstrap ini: tools/build.ps1 menolak
+#      build tanpa generated/ + CMakeCache (guard NEEDS-MAIN), karena di
+#      mesin dev keduanya sudah ada dari build sebelumnya.
+#   5. tools/build.ps1: build exe PC (generated/ yang sama dipakai lagi
+#      oleh build Android, jadi build PC tidak bisa dilewati).
+#   6. tools/android/build_all.ps1: build SDK Android -> lib game ->
 #      launcher -> APK. build_all SUDAH memanggil build_apk.ps1 di akhir,
 #      jadi jangan jalankan build_apk.ps1 lagi secara terpisah.
 #
@@ -209,13 +214,35 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File tools\build_sdk.ps1 -Run ci-sdk -Reconfigure
 
-      # Build exe PC. Langkah ini yang menjalankan codegen dari
-      # game_data/extracted/default.xex ke generated/ (yang dipakai lagi
-      # oleh build Android). -AllowUnpinnedSdk: DLL SDK yang baru dibangun
-      # di runner hash-nya beda dengan pin yang dicatat di mesin dev
-      # (toolchain beda), dan tools/build.ps1 menolak DLL yang belum
-      # di-pin kalau tidak diberi alasan; alasan ini dicatat di
-      # logs\sdk_pin_overrides.log.
+      # Checkout bersih belum punya generated/ maupun build folder yang
+      # sudah di-configure, dan tools/build.ps1 menolak build di kondisi
+      # itu (guard NEEDS-MAIN): ia mengharapkan codegen + configure sudah
+      # pernah jalan di mesin dev. Jadi bootstrap di sini, mengikuti
+      # generated/rexglue.cmake: configure pakai preset win-amd64-release,
+      # jalankan target wwe2k14_codegen saja (rexglue codegen dari
+      # game_data/extracted/default.xex ke generated/default), lalu
+      # configure ulang supaya sources.cmake hasil codegen ikut terbaca.
+      - name: Codegen PC
+        shell: pwsh
+        run: |
+          . tools\env.ps1 *> $null
+          cmake --preset win-amd64-release
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure gagal" }
+          cmake --build out/build/win-amd64-release --target wwe2k14_codegen
+          if ($LASTEXITCODE -ne 0) { throw "codegen gagal (rexglue)" }
+          cmake --preset win-amd64-release
+          if ($LASTEXITCODE -ne 0) { throw "cmake re-configure gagal" }
+          if (-not (Test-Path generated\default\codegen.build.stamp)) { throw "codegen tidak menghasilkan generated\default\codegen.build.stamp" }
+          if (-not (Test-Path out\build\win-amd64-release\CMakeCache.txt)) { throw "configure tidak menghasilkan CMakeCache.txt" }
+          "Codegen selesai: generated\default + CMakeCache.txt ada, build.ps1 bisa jalan"
+
+      # Build exe PC. Codegen sudah jalan di langkah sebelumnya; build.ps1
+      # menjalankannya lagi hanya kalau manifest/config berubah, dan
+      # generated/ yang sama dipakai lagi oleh build Android.
+      # -AllowUnpinnedSdk: DLL SDK yang baru dibangun di runner hash-nya
+      # beda dengan pin yang dicatat di mesin dev (toolchain beda), dan
+      # tools/build.ps1 menolak DLL yang belum di-pin kalau tidak diberi
+      # alasan; alasan ini dicatat di logs\sdk_pin_overrides.log.
       - name: Build PC (codegen)
         shell: pwsh
         run: |
