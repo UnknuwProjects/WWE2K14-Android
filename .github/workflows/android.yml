@@ -459,3 +459,15 @@ jobs:
           files: ${{ steps.apk.outputs.apk_path }}
           generate_release_notes: false
           prerelease: true
+
+      # When any step fails, keep the build logs: the step logs only show
+      # the last error lines, and twice now the detailed log (sdk_build,
+      # codegen, game build) was gone with the runner. Only runs on failure.
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: wwe2k14-logs-${{ github.run_number }}
+          path: logs
+          if-no-files-found: ignore
+          retention-days: 7

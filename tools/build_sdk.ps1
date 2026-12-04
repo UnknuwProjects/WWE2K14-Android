@@ -30,7 +30,13 @@ Set-Location $sdk
 $t0 = Get-Date
 if ($Reconfigure) {
     $cxx = "-O3 -DNDEBUG -g -gcodeview $ExtraCxxFlags".Trim()
-    cmake -S . -B out/build/win-amd64 "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview" `
+    # Ninja + Clang, like the win-amd64-release preset: on a clean checkout
+    # there is no CMakeCache yet, so without -G and the compilers CMake
+    # picks its Windows default (the Visual Studio generator with MSVC) and
+    # the SDK's CMakeLists refuses it ("ReXGlue requires the Clang
+    # compiler"). The dev machine never sees this because its build folder
+    # already has a cache with clang in it.
+    cmake -S . -B out/build/win-amd64 -G Ninja "-DCMAKE_C_COMPILER=clang" "-DCMAKE_CXX_COMPILER=clang++" "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview" `
         "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
         "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
         "-DCMAKE_INSTALL_PREFIX=$installDir" *>&1 | Out-File $log
