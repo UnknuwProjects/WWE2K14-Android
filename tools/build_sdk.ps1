@@ -49,7 +49,19 @@ if ($Reconfigure) {
     # never apply at all. That is why run #10 failed with the same six
     # SSSE3 errors as run #9 even though -mssse3 -msse4.1 were already
     # in CMAKE_CXX_FLAGS_RELEASE / CMAKE_C_FLAGS_RELEASE.
-    cmake -S . -B out/build/win-amd64 -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_C_COMPILER=clang" "-DCMAKE_CXX_COMPILER=clang++" "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview -mssse3 -msse4.1" `
+    # -DREXGLUE_USE_VULKAN=ON is required, not optional: the SDK only
+    # adds the glslang/SPIRV toolchain (thirdparty/glslang, SPIRV
+    # headers) when the Vulkan backend is on, but our Session 92 patch
+    # builds pipeline/shader/translation_store.cpp unconditionally and
+    # it includes spirv_translator.h -> spirv_builder.h ->
+    # <SPIRV/SpvBuilder.h>. On Windows the SDK defaults to D3D12=ON,
+    # Vulkan=OFF, so a clean checkout fails at [736/779] with
+    # 'SPIRV/SpvBuilder.h' file not found (run #11). The dev machine
+    # never sees this because its CMakeCache already has Vulkan=ON.
+    # The game renders with Vulkan, so building the Vulkan backend is
+    # the right configuration anyway; all of its submodules are
+    # already initialized by apply_series.ps1.
+    cmake -S . -B out/build/win-amd64 -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DREXGLUE_USE_VULKAN=ON" "-DCMAKE_C_COMPILER=clang" "-DCMAKE_CXX_COMPILER=clang++" "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview -mssse3 -msse4.1" `
         "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
         "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
         "-DCMAKE_INSTALL_PREFIX=$installDir" *>&1 | Out-File $log
