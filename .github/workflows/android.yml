@@ -1,13 +1,25 @@
-# Build APK Android WWE 2K14 (workflow pertama).
+# Build APK Android WWE 2K14 + rilis otomatis (seperti Black).
 #
-# Dijalankan manual saja (Actions > Android > Run workflow). Tidak ada trigger
-# otomatis: ini workflow pertama dan tiap run-nya panjang (build PC dulu untuk
-# codegen, baru build Android), jadi tidak ada gunanya jalan tiap push.
+# Dua cara jalan:
+#   - Manual (Actions > Android > Run workflow): build dev, APK-nya jadi
+#     artifact. Tidak ada rilis.
+#   - Tag baru android-vX.Y.Z (mis. android-v0.5.1): build rilis (-Release)
+#     lalu otomatis membuat GitHub Release (pre-release) berisi APK-nya,
+#     dengan catatan rilis yang daftar perubahannya diambil dari commit
+#     sejak rilis sebelumnya. Tag HARUS sama dengan android/VERSION.
+#     Launcher Android mengecek rilis dengan tag android-v* dan aset
+#     wwe2k14-android-*.apk, jadi rilis dari tag inilah yang ditawarkan
+#     sebagai update di HP.
 #
 # Yang dibutuhkan sebelum run pertama:
 #   - ci/default.xex.enc sudah ada di repo (dibuat dari default.xex game).
 #   - Secret XEX_KEY di Settings repo: passphrase file .enc itu. Tanpa secret
 #     ini run langsung gagal di langkah decrypt, dengan pesan yang jelas.
+#   - Secret KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+#     (keystore rilis): baru dipakai build dari tag. Tanpa keempatnya build
+#     rilis GAGAL dengan pesan jelas — rilis tidak boleh ditandatangani
+#     kunci debug sekali pakai, karena APK-nya tidak bisa di-update oleh
+#     rilis berikutnya (kunci tiap run beda).
 #
 # Rantai build (semuanya script repo sendiri, tidak ada yang di luar repo):
 #   1. decrypt default.xex -> game_data/extracted/default.xex, cek SHA-256.
@@ -47,6 +59,13 @@ name: Android
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'android-v*'
+
+# Rilis GitHub (langkah Rilis GitHub) butuh tulis ke repo.
+permissions:
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -166,12 +185,41 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File tools\sdk_patches\apply_series.ps1
 
+      # Kunci rilis (hanya build dari tag): keystore rilis dari secret,
+      # seperti Black. Tanpa secret ini build dari tag GAGAL dengan pesan
+      # jelas — rilis tidak boleh ditandatangani kunci debug sekali pakai
+      # (APK-nya tidak bisa di-update oleh rilis berikutnya).
+      - name: Kunci rilis
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Secret KEYSTORE_BASE64 belum diisi: build rilis butuh keystore rilis"; exit 1; fi
+          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then echo "::error::Secret KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD belum lengkap"; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "WWE2K14_KEYSTORE=$RUNNER_TEMP/release.jks"
+            echo "WWE2K14_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "WWE2K14_KEY_ALIAS=$KEY_ALIAS"
+            echo "WWE2K14_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          fp=$(keytool -list -v -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -i 'SHA256:' | sed 's/.*SHA256: *//; s/://g' | tr '[:upper:]' '[:lower:]')
+          if ! echo "$fp" | grep -Eq '^[0-9a-f]{64}$'; then echo "::error::tidak bisa membaca SHA-256 kunci rilis"; exit 1; fi
+          sed -i -E "s/^[0-9a-fA-F]{64}$/$fp/" tools/android/signing_fingerprint.txt
+          grep -q "^$fp$" tools/android/signing_fingerprint.txt || { echo "::error::gagal menulis fingerprint kunci rilis"; exit 1; }
+          echo "Kunci rilis SHA-256: $fp"
+
       # Kunci debug sekali pakai untuk run ini (lihat komentar panjang di
       # atas). build_apk.ps1 memakai alias wwe2k14-debug + password android,
       # sama seperti yang dibuatnya sendiri di mesin dev; fingerprint di
       # tools/android/signing_fingerprint.txt ditulis ulang agar cocok
       # dengan kunci ini, hanya di checkout runner.
       - name: Kunci debug sekali pakai
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         shell: pwsh
         run: |
           $keystore = "$env:USERPROFILE\.android\wwe2k14-debug.jks"
@@ -280,15 +328,103 @@ jobs:
 
       # Rantai Android lengkap: SDK Android -> lib game -> launcher -> APK.
       # -AllowBranch wwe2k14-local karena checkout SDK dari apply_series
-      # duduk di branch itu, bukan 'android'. Build dev (tanpa -Release),
-      # jadi hasilnya out\android\apk\wwe2k14-android-dev.apk.
+      # duduk di branch itu, bukan 'android'. Build dari tag (android-v*)
+      # memakai -Release: lib game WWE2K14_RELEASE=ON, APK tanpa flag debug,
+      # namanya out\android\apk\wwe2k14-android-vX.Y.Z.apk (dari
+      # android/VERSION). Build manual tetap dev, hasilnya
+      # out\android\apk\wwe2k14-android-dev.apk.
       - name: Build Android
         shell: pwsh
-        run: pwsh -NoProfile -File tools\android\build_all.ps1 -Run ci${{ github.run_number }} -AllowBranch wwe2k14-local
+        run: |
+          $isTag = '${{ github.ref }}' -like 'refs/tags/android-*'
+          if ($isTag) {
+            $ver = (Get-Content android\VERSION -TotalCount 1).Trim()
+            if ('${{ github.ref_name }}' -ne $ver) { throw "Tag ${{ github.ref_name }} tidak sama dengan android\VERSION ($ver): tag rilis harus android-vX.Y.Z yang sama dengan VERSION" }
+          }
+          $buildArgs = @('-Run', "ci${{ github.run_number }}", '-AllowBranch', 'wwe2k14-local')
+          if ($isTag) { $buildArgs += '-Release' }
+          pwsh -NoProfile -File tools\android\build_all.ps1 @buildArgs
+
+      # APK yang dibangun: dev -> wwe2k14-android-dev.apk, rilis (-Release) ->
+      # wwe2k14-android-vX.Y.Z.apk (nama dari android/VERSION). Cari yang ada,
+      # supaya langkah artifact + rilis tidak perlu menebak namanya.
+      - name: Cari APK
+        id: apk
+        shell: pwsh
+        run: |
+          $apk = Get-ChildItem out\android\apk\wwe2k14-*.apk -File | Where-Object { $_.Name -notlike '*.FAILED.apk' } | Select-Object -First 1
+          if (-not $apk) { throw "tidak ada APK di out\android\apk" }
+          Add-Content $env:GITHUB_OUTPUT "apk_path=$($apk.FullName)"
+          Add-Content $env:GITHUB_OUTPUT "apk_name=$($apk.Name)"
+          "APK: $($apk.Name) ({0:N1} MB)" -f ($apk.Length / 1MB)
 
       - uses: actions/upload-artifact@v6
         with:
-          name: wwe2k14-android-dev
-          path: C:\Users\Jarrod\wwe2k14-recomp\out\android\apk\wwe2k14-android-dev.apk
+          name: ${{ steps.apk.outputs.apk_name }}
+          path: ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 30
+
+      # Daftar perubahan sejak rilis sebelumnya, dari commit (seperti Black).
+      # Commit tanpa prefix "type:" masuk ke "Lainnya". Rilis pertama (belum
+      # ada tag sebelumnya) mencantumkan semua commit di tag ini.
+      - name: Changelog
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          git fetch --unshallow --tags --quiet
+          prev=$(git describe --tags --abbrev=0 --match 'android-v*' --exclude "$GITHUB_REF_NAME" HEAD 2>/dev/null || true)
+          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
+          echo "Changes in $range"
+          subjects="$RUNNER_TEMP/subjects.txt"
+          git log "$range" --no-merges --pretty=format:'%s' | tr -d '\r' > "$subjects"
+          echo >> "$subjects"
+          emit() {
+            local items
+            items=$(grep -E "^($2)(\([^)]*\))?!?: " "$subjects" \
+              | sed -E 's/^[a-z0-9]+(\([^)]*\))?!?: //' \
+              | awk '{ print "* " toupper(substr($0,1,1)) substr($0,2) }' || true)
+            if [ -n "$items" ]; then printf '**%s**\n\n%s\n\n' "$1" "$items"; fi
+          }
+          {
+            emit "Baru" 'feat'
+            emit "Perbaikan" 'fix'
+            emit "Peningkatan" 'perf|refactor|ui'
+            emit "Terjemahan" 'i18n|l10n'
+            other=$(grep -vE '^[a-z0-9]+(\([^)]*\))?!?: ' "$subjects" | grep -v '^$' \
+              | awk '{ print "* " toupper(substr($0,1,1)) substr($0,2) }' || true)
+            if [ -n "$other" ]; then printf '**Lainnya**\n\n%s\n\n' "$other"; fi
+          } > "$RUNNER_TEMP/changes.md"
+          if [ ! -s "$RUNNER_TEMP/changes.md" ]; then echo "* Perbaikan dan peningkatan internal." > "$RUNNER_TEMP/changes.md"; fi
+          cat "$RUNNER_TEMP/changes.md"
+
+      # Catatan rilis: template ci/release-notes.md diisi daftar perubahan
+      # di atas + nama/ukuran/SHA-256 APK.
+      - name: Catatan rilis
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          CHANGES_FILE: ${{ runner.temp }}/changes.md
+        run: |
+          apk="${{ steps.apk.outputs.apk_name }}"
+          size=$(awk -v b="$(stat -c %s "out/android/apk/$apk")" 'BEGIN { printf "%.1f MB", b / 1048576 }')
+          sha=$(sha256sum "out/android/apk/$apk" | cut -d' ' -f1)
+          awk 'index($0, "{{CHANGES}}") { f = ENVIRON["CHANGES_FILE"]; while ((getline l < f) > 0) print l; close(f); next } { print }' \
+              ci/release-notes.md > "$RUNNER_TEMP/notes-stage.md"
+          sed -e "s|{{VERSION}}|$GITHUB_REF_NAME|g" -e "s|{{TAG}}|$GITHUB_REF_NAME|g" -e "s|{{APK}}|$apk|g" \
+              -e "s|{{SIZE}}|$size|g" -e "s|{{SHA256}}|$sha|g" "$RUNNER_TEMP/notes-stage.md" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
+
+      # Rilisnya: pre-release (build Android memang playtest, seperti
+      # upstream) dengan APK sebagai aset. Launcher Android mengecek tag
+      # android-v* + aset wwe2k14-android-*.apk, jadi rilis inilah yang
+      # ditawarkan sebagai update di HP.
+      - name: Rilis GitHub
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: WWE 2K14 Android ${{ github.ref_name }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          files: ${{ steps.apk.outputs.apk_path }}
+          generate_release_notes: false
+          prerelease: true

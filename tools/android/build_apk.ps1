@@ -43,7 +43,12 @@ $gameDir = if ($StreamFree) { "$($AndroidDirs.Game)-off" } else { $AndroidDirs.G
 $suffixed = $StreamFree -and -not $Release   # a -Release APK never carries the -streamfree marker (dev test APKs only)
 $relVer = (Get-Content "$ProjectRoot\android\VERSION" -TotalCount 1).Trim()
 $apk = if ($Release) { "$($AndroidDirs.Apk)\wwe2k14-$relVer.apk" } elseif ($suffixed) { "$($AndroidDirs.Apk)\wwe2k14-android-dev-streamfree.apk" } else { "$($AndroidDirs.Apk)\wwe2k14-android-dev.apk" }
-$keystore = "$env:USERPROFILE\.android\wwe2k14-debug.jks"
+# Release key (CI release builds): WWE2K14_KEYSTORE (+ KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD) point at the
+# release key; without them the debug key below is used, exactly as before.
+$keystore = if ($env:WWE2K14_KEYSTORE) { $env:WWE2K14_KEYSTORE } else { "$env:USERPROFILE\.android\wwe2k14-debug.jks" }
+$keystorePass = if ($env:WWE2K14_KEYSTORE_PASSWORD) { $env:WWE2K14_KEYSTORE_PASSWORD } else { 'android' }
+$keyAlias = if ($env:WWE2K14_KEY_ALIAS) { $env:WWE2K14_KEY_ALIAS } else { 'wwe2k14-debug' }
+$keyPass = if ($env:WWE2K14_KEY_PASSWORD) { $env:WWE2K14_KEY_PASSWORD } else { 'android' }
 $fingerprintFile = "$ProjectRoot\tools\android\signing_fingerprint.txt"
 # Session 95: the same sum as check_apk.py. 18 was the last hand-set code; a lower one fails to install as an update.
 $versionName = (Get-Content "$ProjectRoot\android\VERSION" -TotalCount 1).Trim()
@@ -204,6 +209,10 @@ Run 'zipalign' { & "$BuildTools\zipalign.exe" -f -P 16 4 "$obj\base.apk" "$obj\a
 # Session 73: every library's LOAD segments 16 KB-aligned (phones with 16 KB pages refuse to load the rest).
 Run '16 KB alignment' { & py "$ProjectRoot\tools\android\check_page_align.py" "$obj\aligned.apk" --expect @($libs.Keys) }
 if (-not (Test-Path $keystore)) {
+    if ($env:WWE2K14_KEYSTORE) {
+        "build_apk.ps1: the release key $keystore is missing (WWE2K14_KEYSTORE). The release keystore was not restored."
+        exit 1
+    }
     if ((Test-Path $fingerprintFile) -and (Select-String -Path $fingerprintFile -Pattern '^[0-9a-fA-F]{64}\s*$' -Quiet)) {
         "build_apk.ps1: the signing key $keystore is missing and $fingerprintFile names one. Refusing to make a new key: restore the backup."
         exit 1
@@ -213,7 +222,7 @@ if (-not (Test-Path $keystore)) {
         -alias wwe2k14-debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=wwe2k14 debug, O=wwe2k14-recomp" }
     "created the debug key $keystore"
 }
-Run 'apksigner' { & "$BuildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:android --ks-key-alias wwe2k14-debug `
+Run 'apksigner' { & "$BuildTools\apksigner.bat" sign --ks $keystore --ks-pass pass:$keystorePass --ks-key-alias $keyAlias --key-pass pass:$keyPass `
     --out $apk "$obj\aligned.apk" }
 # Session 95: the manifest's flags, the version and the key's fingerprint, read back from the APK (prints the SHA-256).
 & py "$ProjectRoot\tools\android\check_apk.py" $apk --build-tools $BuildTools $(if ($Release) { '--release' }) $(if ($Release -and -not $Stream) { '--stream-free' })
