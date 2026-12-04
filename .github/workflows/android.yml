@@ -35,11 +35,14 @@
 #      this bootstrap: tools/build.ps1 refuses to build without generated/ +
 #      CMakeCache (the NEEDS-MAIN guard), because on a dev machine both already
 #      exist from earlier builds.
-#   5. tools/build.ps1: build the PC exe (the same generated/ is reused by the
-#      Android build, so the PC build cannot be skipped).
-#   6. tools/android/build_all.ps1: build the Android SDK -> game lib ->
+#   5. tools/android/build_all.ps1: build the Android SDK -> game lib ->
 #      launcher -> APK. build_all ALREADY calls build_apk.ps1 at the end,
 #      so do not run build_apk.ps1 again separately.
+#      NOTE: the PC exe build (tools/build.ps1) is deliberately skipped
+#      here. The Android build needs only generated/ from step 4 and the
+#      installed PC SDK (rexglue.exe) from step 3 — it never uses
+#      wwe2k14.exe, so building the whole PC game would only burn
+#      runner minutes.
 #
 # Two things deliberately different from a dev machine, and why:
 #   - The checkout goes to C:\Users\Jarrod\wwe2k14-recomp, not the runner's
@@ -322,26 +325,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "cmake re-configure failed" }
           if (-not (Test-Path generated\default\codegen.build.stamp)) { throw "codegen did not produce generated\default\codegen.build.stamp" }
           if (-not (Test-Path out\build\win-amd64-release\CMakeCache.txt)) { throw "configure did not produce CMakeCache.txt" }
-          "Codegen done: generated\default + CMakeCache.txt exist, build.ps1 can run"
-
-      # Build the PC exe. Codegen already ran in the previous step; build.ps1
-      # runs it again only when the manifest/config changed, and the Android
-      # build reuses the same generated/.
-      # -AllowUnpinnedSdk: the SDK DLLs just built on the runner hash
-      # differently from the pin recorded on the dev machine (different
-      # toolchain), and tools/build.ps1 rejects unpinned DLLs unless given a
-      # reason; the reason is logged in logs\sdk_pin_overrides.log. (The
-      # "Build SDK PC" step also pins the runner-built SDK, so the -Release
-      # check in build_apk.ps1 compares against the runner's own pin.)
-      # tools/env.ps1 resolves the MSVC lib folder into LIB when it loads
-      # (see the Codegen PC step); build.ps1 dot-sources it again itself.
-      - name: Build PC (codegen)
-        shell: pwsh
-        run: |
-          . tools\env.ps1 *> $null
-          "VSCMD_VER: $env:VSCMD_VER"
-          "VCToolsInstallDir: $env:VCToolsInstallDir"
-          pwsh -NoProfile -File tools\build.ps1 -Run ci${{ github.run_number }} -AllowUnpinnedSdk "GitHub Actions: the SDK DLLs were built on the runner, so their hash differs from the pin recorded on the dev machine"
+          "Codegen done: generated\default + CMakeCache.txt exist, the Android build can run"
 
       # The full Android chain: Android SDK -> game lib -> launcher -> APK.
       # -AllowBranch wwe2k14-local because the SDK checkout from apply_series
