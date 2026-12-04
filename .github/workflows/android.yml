@@ -222,10 +222,26 @@ jobs:
       # jalankan target wwe2k14_codegen saja (rexglue codegen dari
       # game_data/extracted/default.xex ke generated/default), lalu
       # configure ulang supaya sources.cmake hasil codegen ikut terbaca.
+      # Linker juga butuh lib CRT MSVC (msvcrtd.lib, oldnames.lib); LIB
+      # dari dev shell tidak selalu memuat folder lib MSVC itu di runner
+      # ini (run #4 gagal di configure karena itu), jadi pastikan sendiri.
       - name: Codegen PC
         shell: pwsh
         run: |
           . tools\env.ps1 *> $null
+          "VSCMD_VER: $env:VSCMD_VER"
+          $msvcLib = $null
+          if ($env:VCToolsInstallDir) { $msvcLib = Join-Path $env:VCToolsInstallDir 'lib\x64' }
+          if (-not $msvcLib -or -not (Test-Path (Join-Path $msvcLib 'msvcrtd.lib'))) {
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
+            if ($vs) {
+              $toolset = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+              if ($toolset) { $msvcLib = Join-Path $toolset.FullName 'lib\x64' }
+            }
+          }
+          if (-not $msvcLib -or -not (Test-Path (Join-Path $msvcLib 'msvcrtd.lib'))) { throw "Folder lib MSVC (msvcrtd.lib) tidak ketemu" }
+          "MSVC lib: $msvcLib"
+          if ($env:LIB -notlike "*$msvcLib*") { $env:LIB = "$msvcLib;$env:LIB" }
           cmake --preset win-amd64-release
           if ($LASTEXITCODE -ne 0) { throw "cmake configure gagal" }
           cmake --build out/build/win-amd64-release --target wwe2k14_codegen
@@ -243,9 +259,23 @@ jobs:
       # beda dengan pin yang dicatat di mesin dev (toolchain beda), dan
       # tools/build.ps1 menolak DLL yang belum di-pin kalau tidak diberi
       # alasan; alasan ini dicatat di logs\sdk_pin_overrides.log.
+      # Pastikan juga folder lib MSVC ada di LIB (alasan yang sama seperti
+      # di langkah Codegen PC) sebelum build.ps1 dipanggil.
       - name: Build PC (codegen)
         shell: pwsh
         run: |
+          $msvcLib = $null
+          if ($env:VCToolsInstallDir) { $msvcLib = Join-Path $env:VCToolsInstallDir 'lib\x64' }
+          if (-not $msvcLib -or -not (Test-Path (Join-Path $msvcLib 'msvcrtd.lib'))) {
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
+            if ($vs) {
+              $toolset = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+              if ($toolset) { $msvcLib = Join-Path $toolset.FullName 'lib\x64' }
+            }
+          }
+          if (-not $msvcLib -or -not (Test-Path (Join-Path $msvcLib 'msvcrtd.lib'))) { throw "Folder lib MSVC (msvcrtd.lib) tidak ketemu" }
+          "MSVC lib: $msvcLib"
+          if ($env:LIB -notlike "*$msvcLib*") { $env:LIB = "$msvcLib;$env:LIB" }
           pwsh -NoProfile -File tools\build.ps1 -Run ci${{ github.run_number }} -AllowUnpinnedSdk "GitHub Actions: DLL SDK dibangun di runner, hash-nya beda dengan pin yang dicatat di mesin dev"
 
       # Rantai Android lengkap: SDK Android -> lib game -> launcher -> APK.
