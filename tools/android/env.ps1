@@ -63,8 +63,16 @@ if ($Jdk) { $env:JAVA_HOME = $Jdk } else { $AndroidMissing.Add("JDK 17+ (javac.e
 # -- SDK pieces ------------------------------------------------------------------------------------------------------
 $SdkManager = "$AndroidSdk\cmdline-tools\latest\bin\sdkmanager.bat"
 $Adb        = "$AndroidSdk\platform-tools\adb.exe"
-$Ndk        = Get-NewestChild "$AndroidSdk\ndk"
-$BuildTools = Get-NewestChild "$AndroidSdk\build-tools"
+# The pinned toolchain when the caller sets it (the CI workflow sets
+# WWE2K14_NDK_VERSION / WWE2K14_BUILD_TOOLS_VERSION); otherwise the newest
+# folder, as before. Without the pin a future runner image shipping a newer
+# NDK would silently switch the toolchain under a build that asked for 29.
+$Ndk = $null
+if ($env:WWE2K14_NDK_VERSION -and (Test-Path "$AndroidSdk\ndk\$env:WWE2K14_NDK_VERSION")) { $Ndk = "$AndroidSdk\ndk\$env:WWE2K14_NDK_VERSION" }
+if (-not $Ndk) { $Ndk = Get-NewestChild "$AndroidSdk\ndk" }
+$BuildTools = $null
+if ($env:WWE2K14_BUILD_TOOLS_VERSION -and (Test-Path "$AndroidSdk\build-tools\$env:WWE2K14_BUILD_TOOLS_VERSION")) { $BuildTools = "$AndroidSdk\build-tools\$env:WWE2K14_BUILD_TOOLS_VERSION" }
+if (-not $BuildTools) { $BuildTools = Get-NewestChild "$AndroidSdk\build-tools" }
 $AndroidJar = "$AndroidSdk\platforms\android-$ApiLevel\android.jar"
 $Llvm       = if ($Ndk) { "$Ndk\toolchains\llvm\prebuilt\windows-x86_64\bin" } else { $null }
 $NdkToolchainFile = if ($Ndk) { "$Ndk\build\cmake\android.toolchain.cmake" } else { $null }

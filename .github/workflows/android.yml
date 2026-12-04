@@ -9,6 +9,9 @@
 #     release. The tag MUST match android/VERSION. The Android launcher checks
 #     releases with android-v* tags and wwe2k14-android-*.apk assets, so releases
 #     from these tags are what it offers as updates on the phone.
+#     Re-running a tag workflow after its release was created re-uses that
+#     release; if the release step fails on the existing asset, delete the
+#     release and re-run the tag.
 #
 # What you need before the first run:
 #   - ci/default.xex.enc is already in the repo (made from the game's default.xex).
@@ -72,13 +75,26 @@ concurrency:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # windows-2022, not windows-latest: windows-latest and windows-2025 moved
+    # to the Visual Studio 2026 image in June 2026, and every VS query in this
+    # repo filters -version "[17.0,18.0)", so the image's VS 2026 (18.x) was
+    # invisible to the workflow — runs #1-#7 all died on that. windows-2022
+    # ships Visual Studio Enterprise 2022 17.14 with the Desktop development
+    # with C++ workload, the same 17.x line the dev machine uses. Pinning
+    # windows-2025 does NOT restore VS 2022 (it moved to the same VS 2026
+    # image); moving to VS 2026 is a separate migration, not this fix.
+    runs-on: windows-2022
     # The first run is slow: PC SDK build + PC exe (codegen + compiling all
     # generated code) + Android SDK build + game lib + launcher. 360 is the
     # maximum GitHub allows.
     timeout-minutes: 360
     env:
       NDK_VERSION: 29.0.14206865
+      # The pinned Android toolchain, read by tools/android/env.ps1: it uses
+      # exactly these versions when they are installed, instead of always
+      # taking the newest NDK / build-tools folder on the runner image.
+      WWE2K14_NDK_VERSION: 29.0.14206865
+      WWE2K14_BUILD_TOOLS_VERSION: 36.0.0
     defaults:
       run:
         working-directory: C:\Users\Jarrod\wwe2k14-recomp
@@ -124,19 +140,51 @@ jobs:
             "LLVM 20+ not found, installing via winget..."
             winget install --id LLVM.LLVM --exact --accept-source-agreements --accept-package-agreements
             if ($LASTEXITCODE -ne 0) { throw "winget failed to install LLVM" }
+            $ver = & $clang --version | Select-Object -First 1
+            "LLVM after install: $ver"
+            if ($ver -notmatch 'clang version (\d+)' -or [int]$Matches[1] -lt 20) { throw "LLVM is still below 20 after installing via winget ($ver)" }
           }
           $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
           Add-Content $env:GITHUB_PATH 'C:\Program Files\LLVM\bin'
           & $clang --version | Select-Object -First 1
 
+      # Visual Studio 2022 is preinstalled on windows-2022 (Enterprise 17.14,
+      # Desktop development with C++ workload), so there is nothing to install
+      # here. This step is a hard gate, not a warning: it fails the run at once
+      # when the MSVC toolset is missing, instead of letting a later step die
+      # on a missing msvcrtd.lib. Run #7 proved why the old shape was wrong:
+      # winget installed Build Tools 2022 v17.14.45 ("Successfully installed")
+      # yet the instance had no MSVC toolset at all (VCToolsInstallDir empty,
+      # vswhere -find empty), and the run only died three steps later at
+      # Codegen PC. tools/env.ps1 also resolves the MSVC lib folder into LIB
+      # for every step that dot-sources it; this gate proves the toolset exists
+      # before any of them runs.
+      - name: Visual Studio
+        shell: pwsh
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $installer -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
+          if (-not $vs) {
+            & $installer -all -property installationPath,installationVersion,displayName
+            throw "Visual Studio 2022 (17.x) not found on this runner (runs-on: windows-2022 ships it preinstalled)"
+          }
+          "VS 2022: $vs"
+          & $installer -all -property installationPath,installationVersion,displayName
+          $lib = & $installer -version "[17.0,18.0)" -products * -find 'VC\Tools\MSVC\**\lib\x64\msvcrtd.lib' | Select-Object -First 1
+          if (-not $lib) { throw "MSVC CRT lib (msvcrtd.lib) not found under any VS 2022 instance: the C++ toolset is missing from this runner image" }
+          "MSVC CRT lib: $lib"
+
       # The SDK packages tools/android/env.ps1 asks for (dev_package_README.md
       # section 1): platform-tools, build-tools 36.0.0, platform android-36,
       # NDK 29.0.14206865. The SDK licences are already accepted on the runner
-      # image, so no sdkmanager --licenses here.
+      # image, so no sdkmanager --licenses here. The errorlevel check matters:
+      # without it a failed sdkmanager install is masked by the echo below and
+      # the step reports success.
       - name: Android SDK packages
         shell: cmd
         run: |
           call "%ANDROID_HOME%\cmdline-tools\latest\bin\sdkmanager.bat" --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;%NDK_VERSION%"
+          if errorlevel 1 exit /b 1
           echo ANDROID_SDK_ROOT=%ANDROID_HOME%>> "%GITHUB_ENV%"
 
       # Tool report (info only) + fail-fast gate: env.ps1 without -AllowMissing
@@ -165,6 +213,9 @@ jobs:
           if [ ! -f ci/default.xex.enc ]; then echo "::error::ci/default.xex.enc is not in the repo"; exit 1; fi
           mkdir -p game_data/extracted
           key="$RUNNER_TEMP/xex.key"
+          # The key file must go even when openssl fails: bash -e exits the
+          # step before a later rm -f would run, so trap it here.
+          trap 'rm -f "$key"' EXIT
           # no line ending: a key stored on Windows can carry a CR
           printf '%s' "$XEX_KEY" | tr -d '\r\n' > "$key"
           openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 200000 -in ci/default.xex.enc -out game_data/extracted/default.xex -pass "file:$key"
@@ -190,7 +241,7 @@ jobs:
       # message — a release must not be signed with a throwaway debug key
       # (the next release could not update its APK).
       - name: Release key
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/android-v')
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -209,7 +260,10 @@ jobs:
           } >> "$GITHUB_ENV"
           fp=$(keytool -list -v -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -i 'SHA256:' | sed 's/.*SHA256: *//; s/://g' | tr '[:upper:]' '[:lower:]')
           if ! echo "$fp" | grep -Eq '^[0-9a-f]{64}$'; then echo "::error::could not read the release key's SHA-256"; exit 1; fi
-          sed -i -E "s/^[0-9a-fA-F]{64}$/$fp/" tools/android/signing_fingerprint.txt
+          # \r? so a CRLF checkout of the fingerprint file cannot make this
+          # replacement silently fail (the file is also pinned to LF in
+          # .gitattributes).
+          sed -i -E "s/^[0-9a-fA-F]{64}\r?$/$fp/" tools/android/signing_fingerprint.txt
           grep -q "^$fp$" tools/android/signing_fingerprint.txt || { echo "::error::failed to write the release key fingerprint"; exit 1; }
           echo "Release key SHA-256: $fp"
 
@@ -219,7 +273,7 @@ jobs:
       # tools/android/signing_fingerprint.txt is rewritten to match this key,
       # only in the runner checkout.
       - name: One-time debug key
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/android-v') }}
         shell: pwsh
         run: |
           $keystore = "$env:USERPROFILE\.android\wwe2k14-debug.jks"
@@ -236,33 +290,11 @@ jobs:
           if (-not ((Get-Content $fpFile -Encoding ascii) -contains $fp)) { throw "failed to write the fingerprint to $fpFile" }
           "Debug key SHA-256: $fp (for this run only; the fingerprint file is changed on the runner only, never committed)"
 
-      # Visual Studio is not on this runner (vswhere -all was empty in run
-      # #2), so no detection trick can help: when VS 2022 is not found,
-      # install Build Tools + the C++ workload via winget. When VS is already
-      # there (another runner), this step only prints the inventory and
-      # installs nothing.
-      - name: Visual Studio
-        shell: pwsh
-        run: |
-          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $installer -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
-          if (-not $vs) {
-            "VS 2022 not found, installing Build Tools + C++ workload via winget..."
-            winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --accept-source-agreements --accept-package-agreements --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended"
-            if ($LASTEXITCODE -ne 0) { throw "winget failed to install Visual Studio Build Tools" }
-            $vs = & $installer -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
-          }
-          if (-not $vs) { throw "Visual Studio 2022 still not found after installing Build Tools" }
-          "VS 2022: $vs"
-          & $installer -all -property installationPath,installationVersion,displayName
-          $lib = & $installer -version "[17.0,18.0)" -products * -find 'VC\Tools\MSVC\**\lib\x64\msvcrtd.lib' | Select-Object -First 1
-          if ($lib) { "MSVC CRT lib: $lib" } else { "WARNING: msvcrtd.lib not found under any VS 2022 instance (the C++ workload may be incomplete); Codegen PC will show what is actually installed" }
-
       # Build + install the PC SDK (to thirdparty/rexglue-sdk-vulkan).
       # -Reconfigure because this is a clean checkout with no CMakeCache yet.
       - name: Build SDK PC
         shell: pwsh
-        run: pwsh -NoProfile -File tools\build_sdk.ps1 -Run ci-sdk -Reconfigure
+        run: pwsh -NoProfile -File tools\build_sdk.ps1 -Run ci-sdk -Reconfigure -Pin "GitHub Actions runner SDK build"
 
       # A clean checkout has no generated/ and no already-configured build
       # folder, and tools/build.ps1 refuses to build in that state (the
@@ -272,46 +304,16 @@ jobs:
       # run only the wwe2k14_codegen target (rexglue codegen from
       # game_data/extracted/default.xex to generated/default), then configure
       # again so the codegen's sources.cmake is picked up.
-      # The linker also needs the MSVC CRT libs (msvcrtd.lib, oldnames.lib);
-      # the dev shell's LIB does not always include that MSVC lib folder on
-      # this runner (run #4 failed at configure because of it), so resolve it
-      # here. Run #5 showed the old two-path lookup is not enough: the dev
-      # shell loaded (VSCMD_VER 17.14.45) yet neither VCToolsInstallDir nor the
-      # first vswhere instance held the lib, so this step now searches every
-      # VS 2022 instance for the file (vswhere -find) and, when it still finds
-      # nothing, prints what is actually installed before failing.
+      # The linker needs the MSVC CRT libs (msvcrtd.lib, oldnames.lib);
+      # tools/env.ps1 resolves that lib folder into LIB when it loads the dev
+      # shell (runs #4/#5/#7 all died because LIB lacked it), and the
+      # "Visual Studio" step already proved the toolset exists.
       - name: Codegen PC
         shell: pwsh
         run: |
           . tools\env.ps1 *> $null
           "VSCMD_VER: $env:VSCMD_VER"
           "VCToolsInstallDir: $env:VCToolsInstallDir"
-          $msvcLib = $null
-          # 1. The dev shell (env.ps1) sets VCToolsInstallDir; its lib\x64 holds the CRT libs.
-          if ($env:VCToolsInstallDir) {
-            $cand = Join-Path $env:VCToolsInstallDir 'lib\x64'
-            if (Test-Path (Join-Path $cand 'msvcrtd.lib')) { $msvcLib = $cand }
-          }
-          # 2. Search every VS 2022 instance for the file (vswhere -find): the toolset folder
-          # name varies, and the first instance vswhere lists is not always the one with the
-          # C++ tools.
-          if (-not $msvcLib) {
-            $found = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -find 'VC\Tools\MSVC\**\lib\x64\msvcrtd.lib' | Select-Object -First 1
-            if ($found) { $msvcLib = Split-Path $found -Parent }
-          }
-          if (-not $msvcLib) {
-            # Nothing found: show what is actually installed, so the log says why.
-            & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -property installationPath,installationVersion,displayName
-            $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
-            if ($vsRoot) {
-              Get-ChildItem (Join-Path $vsRoot 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-                "toolset $($_.Name): msvcrtd.lib present = $(Test-Path (Join-Path $_.FullName 'lib\x64\msvcrtd.lib'))"
-              }
-            }
-            throw "MSVC lib folder (msvcrtd.lib) not found, although the dev shell loaded (VSCMD_VER $env:VSCMD_VER): no MSVC toolset on this runner holds the CRT libs"
-          }
-          "MSVC lib: $msvcLib"
-          if ($env:LIB -notlike "*$msvcLib*") { $env:LIB = "$msvcLib;$env:LIB" }
           cmake --preset win-amd64-release
           if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
           cmake --build out/build/win-amd64-release --target wwe2k14_codegen
@@ -328,36 +330,17 @@ jobs:
       # -AllowUnpinnedSdk: the SDK DLLs just built on the runner hash
       # differently from the pin recorded on the dev machine (different
       # toolchain), and tools/build.ps1 rejects unpinned DLLs unless given a
-      # reason; the reason is logged in logs\sdk_pin_overrides.log.
-      # Make sure the MSVC lib folder is on LIB too (same reason as in the
-      # Codegen PC step) before calling build.ps1.
+      # reason; the reason is logged in logs\sdk_pin_overrides.log. (The
+      # "Build SDK PC" step also pins the runner-built SDK, so the -Release
+      # check in build_apk.ps1 compares against the runner's own pin.)
+      # tools/env.ps1 resolves the MSVC lib folder into LIB when it loads
+      # (see the Codegen PC step); build.ps1 dot-sources it again itself.
       - name: Build PC (codegen)
         shell: pwsh
         run: |
           . tools\env.ps1 *> $null
           "VSCMD_VER: $env:VSCMD_VER"
           "VCToolsInstallDir: $env:VCToolsInstallDir"
-          $msvcLib = $null
-          if ($env:VCToolsInstallDir) {
-            $cand = Join-Path $env:VCToolsInstallDir 'lib\x64'
-            if (Test-Path (Join-Path $cand 'msvcrtd.lib')) { $msvcLib = $cand }
-          }
-          if (-not $msvcLib) {
-            $found = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -find 'VC\Tools\MSVC\**\lib\x64\msvcrtd.lib' | Select-Object -First 1
-            if ($found) { $msvcLib = Split-Path $found -Parent }
-          }
-          if (-not $msvcLib) {
-            & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -property installationPath,installationVersion,displayName
-            $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -products * -property installationPath | Select-Object -First 1
-            if ($vsRoot) {
-              Get-ChildItem (Join-Path $vsRoot 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-                "toolset $($_.Name): msvcrtd.lib present = $(Test-Path (Join-Path $_.FullName 'lib\x64\msvcrtd.lib'))"
-              }
-            }
-            throw "MSVC lib folder (msvcrtd.lib) not found, although the dev shell loaded (VSCMD_VER $env:VSCMD_VER): no MSVC toolset on this runner holds the CRT libs"
-          }
-          "MSVC lib: $msvcLib"
-          if ($env:LIB -notlike "*$msvcLib*") { $env:LIB = "$msvcLib;$env:LIB" }
           pwsh -NoProfile -File tools\build.ps1 -Run ci${{ github.run_number }} -AllowUnpinnedSdk "GitHub Actions: the SDK DLLs were built on the runner, so their hash differs from the pin recorded on the dev machine"
 
       # The full Android chain: Android SDK -> game lib -> launcher -> APK.
@@ -370,7 +353,7 @@ jobs:
       - name: Build Android
         shell: pwsh
         run: |
-          $isTag = '${{ github.ref }}' -like 'refs/tags/android-*'
+          $isTag = '${{ github.ref }}' -like 'refs/tags/android-v*'
           if ($isTag) {
             $ver = (Get-Content android\VERSION -TotalCount 1).Trim()
             if ('${{ github.ref_name }}' -ne $ver) { throw "Tag ${{ github.ref_name }} does not match android\VERSION ($ver): a release tag must be android-vX.Y.Z matching VERSION" }
@@ -380,14 +363,21 @@ jobs:
           pwsh -NoProfile -File tools\android\build_all.ps1 @buildArgs
 
       # The APK built: dev -> wwe2k14-android-dev.apk, release (-Release) ->
-      # wwe2k14-android-vX.Y.Z.apk (named from android/VERSION). Find whichever
-      # exists, so the artifact + release steps do not have to guess its name.
+      # wwe2k14-android-vX.Y.Z.apk (named from android/VERSION). Match the
+      # expected name for this build type, so a stale or wrongly named APK can
+      # never be shipped as the artifact or the release.
       - name: Find the APK
         id: apk
         shell: pwsh
         run: |
-          $apk = Get-ChildItem out\android\apk\wwe2k14-*.apk -File | Where-Object { $_.Name -notlike '*.FAILED.apk' } | Select-Object -First 1
-          if (-not $apk) { throw "no APK in out\android\apk" }
+          $isTag = '${{ github.ref }}' -like 'refs/tags/android-v*'
+          $expected = if ($isTag) { "wwe2k14-$((Get-Content android\VERSION -TotalCount 1).Trim()).apk" } else { 'wwe2k14-android-dev.apk' }
+          $apk = Get-ChildItem "out\android\apk\$expected" -File -ErrorAction SilentlyContinue
+          if (-not $apk) {
+            "expected APK $expected not found in out\android\apk; contents:"
+            Get-ChildItem out\android\apk -File -ErrorAction SilentlyContinue | ForEach-Object { "  $($_.Name)" }
+            throw "no APK $expected in out\android\apk"
+          }
           Add-Content $env:GITHUB_OUTPUT "apk_path=$($apk.FullName)"
           Add-Content $env:GITHUB_OUTPUT "apk_name=$($apk.Name)"
           "APK: $($apk.Name) ({0:N1} MB)" -f ($apk.Length / 1MB)
@@ -403,10 +393,13 @@ jobs:
       # Commits without a 'type:' prefix go under 'Other'. The first release (no
       # previous tag) lists every commit in this tag.
       - name: Changelog
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/android-v')
         shell: bash
         run: |
-          git fetch --unshallow --tags --quiet
+          # A failed fetch must not fail the run after the APK is already
+          # built: without the full history the changelog just lists every
+          # commit in this tag.
+          git fetch --unshallow --tags --quiet || echo "::warning::could not fetch the full history; the changelog lists all commits in this tag"
           prev=$(git describe --tags --abbrev=0 --match 'android-v*' --exclude "$GITHUB_REF_NAME" HEAD 2>/dev/null || true)
           if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
           echo "Changes in $range"
@@ -435,11 +428,14 @@ jobs:
       # Release notes: the ci/release-notes.md template filled with the change
       # list above + the APK's name/size/SHA-256.
       - name: Release notes
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/android-v')
         shell: bash
         env:
           CHANGES_FILE: ${{ runner.temp }}/changes.md
         run: |
+          # The changes file must exist: without it the {{CHANGES}} section
+          # would silently vanish from the release notes.
+          if [ ! -s "$CHANGES_FILE" ]; then echo "::error::changes file $CHANGES_FILE is missing or empty (the Changelog step did not produce it)"; exit 1; fi
           apk="${{ steps.apk.outputs.apk_name }}"
           size=$(awk -v b="$(stat -c %s "out/android/apk/$apk")" 'BEGIN { printf "%.1f MB", b / 1048576 }')
           sha=$(sha256sum "out/android/apk/$apk" | cut -d' ' -f1)
@@ -449,12 +445,13 @@ jobs:
               -e "s|{{SIZE}}|$size|g" -e "s|{{SHA256}}|$sha|g" "$RUNNER_TEMP/notes-stage.md" > "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md"
 
-      # The release itself: a pre-release (Android builds are playtest builds,
-      # like upstream) with the APK as an asset. The Android launcher checks
-      # android-v* tags + wwe2k14-android-*.apk assets, so this is the release
-      # it offers as an update on the phone.
+      # The release itself: a pre-release with the APK as an asset. It must
+      # stay a pre-release: the PC launcher checks releases/latest, and a
+      # latest Android build would be offered to PC players as an update.
+      # The Android launcher checks android-v* tags + wwe2k14-android-*.apk
+      # assets, so this is the release it offers as an update on the phone.
       - name: GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/android-v')
         uses: softprops/action-gh-release@v2
         with:
           name: WWE 2K14 Android ${{ github.ref_name }}

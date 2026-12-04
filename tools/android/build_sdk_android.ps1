@@ -56,8 +56,9 @@ if ($code -ne 0) { exit $code }
 
 foreach ($so in 'librexruntime.so', 'librexgpu-xenos.so') {
     $f = Get-ChildItem $inst -Recurse -Filter $so -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($f) { "{0}: {1:N1} MB  {2}" -f $so, ($f.Length / 1MB), $f.FullName } else { "${so}: not in the install folder" }
+    if ($f) { "{0}: {1:N1} MB  {2}" -f $so, ($f.Length / 1MB), $f.FullName } else { "${so}: not in the install folder"; $code = 1 }
 }
+if ($code -ne 0) { "sdk android build: the install is missing a library above; nothing was stamped"; exit $code }
 # Release lane 280: stamp which SDK commit this install was built from. build_apk.ps1 -Release refuses an install whose commit is not the
 # PC pin's (tools\sdk_pins.json, last entry), so the APK and the PC exe never carry different SDK code. Written only after a successful install.
 $sdkCommit = (git -C $sdk rev-parse HEAD).Trim()

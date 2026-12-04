@@ -1,5 +1,7 @@
 # Build + install our patched ReXGlue SDK (thirdparty\rexglue-sdk-src, branch wwe2k14-local) and stage the DLLs and
-# PDBs next to the game. Log: logs\sdk_build_<Run>.log.
+# PDBs next to the game. Log: logs\sdk_build_<Run>.log. Installs to thirdparty\rexglue-sdk-vulkan: the prefix is
+# explicit here because the SDK sets one only through its CMake presets (which this script does not use) — without
+# it the install went to CMake's Windows default (C:\Program Files\ReXGlue) and nothing downstream found it.
 #   pwsh -File tools\build_sdk.ps1 -Run s6a               incremental build + install
 #   pwsh -File tools\build_sdk.ps1 -Run s6a -Reconfigure  re-run CMake with our Release flags first (full rebuild)
 # Release flags (Session 6): -g -gcodeview + /DEBUG so every SDK build is profileable (no separate symbol build to
@@ -16,8 +18,11 @@ if ($PSBoundParameters.ContainsKey('Pin') -and -not $Pin.Trim()) { 'build_sdk.ps
 . 'C:\Users\Jarrod\wwe2k14-recomp\tools\env.ps1' *> $null
 $ErrorActionPreference = 'Continue'
 . 'C:\Users\Jarrod\wwe2k14-recomp\tools\runlock.ps1'
-$sdk = 'C:\Users\Jarrod\wwe2k14-recomp\thirdparty\rexglue-sdk-src'
-$log = "C:\Users\Jarrod\wwe2k14-recomp\logs\sdk_build_$Run.log"
+$repo = 'C:\Users\Jarrod\wwe2k14-recomp'
+$sdk = "$repo\thirdparty\rexglue-sdk-src"
+$installDir = "$repo\thirdparty\rexglue-sdk-vulkan"
+$log = "$repo\logs\sdk_build_$Run.log"
+[void][System.IO.Directory]::CreateDirectory("$repo\logs")
 # Session 8: the whole build + install + staging holds the run lock (no SDK build or DLL restage during a game run).
 $lock = Enter-RunLock -Name "build_sdk.ps1 $Run"
 try {
@@ -27,7 +32,14 @@ if ($Reconfigure) {
     $cxx = "-O3 -DNDEBUG -g -gcodeview $ExtraCxxFlags".Trim()
     cmake -S . -B out/build/win-amd64 "-DCMAKE_CXX_FLAGS_RELEASE=$cxx" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview" `
         "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
-        "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" *>&1 | Out-File $log
+        "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,/DEBUG -Wl,/OPT:REF -Wl,/OPT:ICF" `
+        "-DCMAKE_INSTALL_PREFIX=$installDir" *>&1 | Out-File $log
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        "sdk configure failed (exit $code), log: $log"
+        Get-Content $log | Select-String 'CMake Error|error' -Context 0, 3 | Select-Object -First 15 | ForEach-Object { $_.ToString() }
+        exit $code
+    }
 }
 cmake --build out/build/win-amd64 --config Release --target install -j 16 *>&1 | Out-File $log -Append
 $code = $LASTEXITCODE
@@ -35,13 +47,30 @@ $code = $LASTEXITCODE
 Get-Content $log | Select-String ': error|FAILED|error:' | Select-Object -First 30 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }
 if ($code -ne 0) { exit $code }
 
+# The install must land where the game build looks for it (env.ps1, build.ps1, and build_game_android.ps1 all
+# expect thirdparty\rexglue-sdk-vulkan). Prove it here, while the step can still fail fast: a step that
+# reports success without an installed SDK only dies later at build.ps1's REXSDK gate.
+$installFiles = @("$installDir\bin\rexglue.exe", "$installDir\bin\rexruntime.dll", "$installDir\bin\rexgpu-xenos.dll",
+    "$installDir\lib\cmake\rexglue\rexglueConfig.cmake")
+$missing = @($installFiles | Where-Object { -not (Test-Path -LiteralPath $_) })
+if ($missing.Count) {
+    "sdk install: MISSING in $installDir : $($missing -join ', ')"
+    "sdk install: contents of $installDir :"
+    Get-ChildItem $installDir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { "  $($_.FullName)" }
+    exit 1
+}
+"sdk install: rexglue.exe + rexruntime.dll + rexgpu-xenos.dll + rexglueConfig.cmake in $installDir"
+$env:REXSDK = $installDir
+
 # Stage DLLs + PDBs next to the game (tools\build.ps1 also stages DLLs, but only from the install dir and without PDBs).
 $exeDir = 'C:\Users\Jarrod\wwe2k14-recomp\out\build\win-amd64-release'
+[void][System.IO.Directory]::CreateDirectory($exeDir)
 foreach ($name in 'rexgpu-xenos', 'rexruntime') {
     foreach ($ext in 'dll', 'pdb') {
         $src = Join-Path "$sdk\out\win-amd64\Release" "$name.$ext"
         $dst = Join-Path $exeDir "$name.$ext"
-        if ((Test-Path $src) -and (-not (Test-Path $dst) -or (Get-FileHash $dst).Hash -ne (Get-FileHash $src).Hash)) {
+        if (-not (Test-Path $src)) { "staging: $src not built (skipped)" }
+        elseif (-not (Test-Path $dst) -or (Get-FileHash $dst).Hash -ne (Get-FileHash $src).Hash) {
             Copy-Item $src $dst -Force
             "staged: $name.$ext"
         }

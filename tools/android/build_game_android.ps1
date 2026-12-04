@@ -118,5 +118,5 @@ if ($so) {
         Copy-Item $so.FullName "$symDest\libmain.so" -Force
         "libmain.so: {0:N1} MB  {1} (copy in {2})" -f ($so.Length / 1MB), $so.FullName, $symDest
     }
-} else { "libmain.so: not found under $build" }
+} else { "libmain.so: not found under $build"; exit 1 }
 } finally { Exit-FolderLocks $dirLock; Exit-RunLock $lock }

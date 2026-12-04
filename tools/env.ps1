@@ -10,6 +10,9 @@
          VS dev shell picks Clang 19 (confirmed 2026-10-06, see PLAYBOOK.md).
       3. Points REXSDK at the ReXGlue SDK in thirdparty/rexglue-sdk (if present).
       4. Prints tool versions and fails loudly if Clang is older than 20.
+    The MSVC CRT lib folder is also resolved into LIB here, and the script fails
+    fast when no VS 2022 instance holds it, so no caller has to look for
+    msvcrtd.lib itself (runs #4/#5/#7 all died because LIB lacked it).
 
     Only affects the current shell. Nothing is written to system or user settings.
 
@@ -47,6 +50,32 @@ if (-not $env:VSCMD_VER) {
 if (-not (Test-Path "$LlvmBin\clang.exe")) { throw "LLVM not found at $LlvmBin. Install with: winget install --id LLVM.LLVM --exact" }
 $env:PATH = "$LlvmBin;" + (($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $LlvmBin }) -join ';')
 
+# -- 2b. MSVC CRT libs on LIB -----------------------------------------------------
+# The dev shell normally puts the MSVC lib folder on LIB itself, but a VS instance
+# without the C++ toolset loads a shell with VSCMD_VER set and no VCToolsInstallDir,
+# and then every link fails on a missing msvcrtd.lib (runs #4/#5/#7). Resolve the
+# folder here, once, instead of in every caller: (1) a LIB entry that already holds
+# msvcrtd.lib wins (the healthy case — a no-op on the dev machine); (2) the dev
+# shell's VCToolsInstallDir; (3) vswhere -find across all VS 2022 instances. Nothing
+# found means the toolset is genuinely missing: fail here with a clear message
+# instead of a cryptic link error three steps later.
+$MsvcLib = $null
+foreach ($dir in @($env:LIB -split ';' | Where-Object { $_ })) {
+    if (Test-Path (Join-Path $dir 'msvcrtd.lib')) { $MsvcLib = $dir; break }
+}
+if (-not $MsvcLib -and $env:VCToolsInstallDir) {
+    $cand = Join-Path $env:VCToolsInstallDir 'lib\x64'
+    if (Test-Path (Join-Path $cand 'msvcrtd.lib')) { $MsvcLib = $cand }
+}
+if (-not $MsvcLib) {
+    $found = & "$VsInstaller\vswhere.exe" -version "[17.0,18.0)" -products * -find 'VC\Tools\MSVC\**\lib\x64\msvcrtd.lib' | Select-Object -First 1
+    if ($found) { $MsvcLib = Split-Path $found -Parent }
+}
+if (-not $MsvcLib) {
+    throw "MSVC lib folder (msvcrtd.lib) not found: no VS 2022 instance on this machine holds the C++ toolset (VSCMD_VER $env:VSCMD_VER, VCToolsInstallDir '$env:VCToolsInstallDir')."
+}
+if ($env:LIB -notlike "*$MsvcLib*") { $env:LIB = "$MsvcLib;$env:LIB" }
+
 # -- 3. ReXGlue SDK ------------------------------------------------------------
 if (-not $env:REXSDK) {
     # Prefer the source-built SDK with Vulkan (thirdparty\rexglue-sdk-vulkan, see PLAYBOOK), else the prebuilt zip.
@@ -81,6 +110,7 @@ Write-Host "  Clang:   $clangLine" -ForegroundColor Gray
 Write-Host "  CMake:   $((& cmake --version | Select-Object -First 1))" -ForegroundColor Gray
 Write-Host "  Ninja:   $(& ninja --version)" -ForegroundColor Gray
 Write-Host "  REXSDK:  $(if ($env:REXSDK) { $env:REXSDK } else { '(not set - SDK not installed yet)' })" -ForegroundColor Gray
+Write-Host "  MSVC lib: $MsvcLib" -ForegroundColor Gray
 Write-Host ""
 Show-Tool clang; Show-Tool clang++; Show-Tool cmake; Show-Tool ninja; Show-Tool rexglue
 Write-Host ""
