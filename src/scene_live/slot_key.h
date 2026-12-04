@@ -107,10 +107,43 @@ inline uint32_t RowKey(Read&& read, int slot, bool& usable) {
   return key;
 }
 
+// S112 ALTINVIS2 (docs\research\s112\ALTINVIS2.md, docs\systems\wrestler_model_naming.md): WHICH LOADER the game sent the character's model descriptor to. The match loader sub_8258C288
+// decides it once per request from the request's model key K = sub_823BB070(P) and records it in the slot manager's route word [[0x837635A4] + 24] + 4 x i (i = the descriptor index [ch + 3760],
+// [mgr + 28] = the slot count): 0 = the stock reader job (sub_8271E530: /EMD/K read from the character pac), 1 = the created-superstar loader [mgr + 16] (K <= 9999), 2 = the /CASD/ part loader
+// [mgr + 20] (/CASD/K resolves). The game reads the same word to drive the slot (sub_8258B898, sub_8258B7F0); its one writer is sub_8258C288 (the manager constructor sub_8258BF38 zero-fills it).
+// desc+92 (the chosen key, CharModelKey) is stored the same way by every route (sub_82720658 / sub_8271D9D8), so it cannot tell them apart. -1 = unreadable.
+constexpr int kRouteStock = 0, kRouteCreated = 1, kRouteCasd = 2;
+template <class Read>
+inline int BodyRoute(Read&& read, uint32_t ch) {
+  uint32_t i = 0, mgr = 0, count = 0, routes = 0, r = 0;
+  if (!ch || !read(ch + 3760, i) || i >= kDescCount || !read(kSlotMgrWord, mgr) || mgr < 0x10000 || !read(mgr + 28, count) || i >= count ||
+      !read(mgr + 24, routes) || routes < 0x10000 || !read(routes + 4 * i, r) || r > 2)
+    return -1;
+  return int(r);
+}
+
+// The game built the character's body from parts (a created superstar, a saved created / template attire on a stock wrestler, a /CASD/ part set): no chNNN.pac holds the model it draws.
+template <class Read>
+inline bool BuiltFromParts(Read&& read, uint32_t ch) {
+  const int r = BodyRoute(read, ch);
+  return r == kRouteCreated || r == kRouteCasd;
+}
+
+inline const char* RouteName(int route) {
+  switch (route) {
+    case kRouteStock: return "stock pac";
+    case kRouteCreated: return "created-superstar parts";
+    case kRouteCasd: return "/CASD/ parts";
+    default: return "unknown";
+  }
+}
+
 // What the hook submits: the character's own model key (CharModelKey) for slots 0..8. S111 SLOTKEY: the participant-row fallback (RowKey, once behind a switch) is gone; RowKey is census only.
+// S112 ALTINVIS2: only for a body the stock pac reader built (BodyRoute == kRouteStock); a parts-built body (or an unreadable route word) has no key: no chNNN.pac is named or asked early.
 template <class Read>
 inline uint32_t SlotKeyOf(Read&& read, int slot, uint32_t ch) {
   if (slot < 0 || slot > 8) return 0;
+  if (BodyRoute(read, ch) != kRouteStock) return 0;
   return CharModelKey(read, ch);
 }
 

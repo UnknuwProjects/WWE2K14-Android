@@ -18,6 +18,8 @@ if ($PSBoundParameters.ContainsKey('Pin') -and -not $Pin.Trim()) { 'build_sdk.ps
 . 'C:\Users\Jarrod\wwe2k14-recomp\tools\env.ps1' *> $null
 $ErrorActionPreference = 'Continue'
 . 'C:\Users\Jarrod\wwe2k14-recomp\tools\runlock.ps1'
+. "$PSScriptRoot\harness\thread_share.ps1"
+. "$PSScriptRoot\admit\Admit.ps1"
 $repo = 'C:\Users\Jarrod\wwe2k14-recomp'
 $sdk = "$repo\thirdparty\rexglue-sdk-src"
 $installDir = "$repo\thirdparty\rexglue-sdk-vulkan"
@@ -72,8 +74,12 @@ if ($Reconfigure) {
         exit $code
     }
 }
-cmake --build out/build/win-amd64 --config Release --target install -j 16 *>&1 | Out-File $log -Append
+# S112 RELEASEONE: an exclusive hold, so all the threads, as far as memory admits (tools\harness\thread_share.ps1 Request-ShareJobs; was a fixed 16)
+try { $jobs = Request-ShareJobs -Lock $lock -Who "build_sdk.ps1 $Run" -Kind cc.sdk }
+catch { "build_sdk.ps1: NOT BUILT, nothing compiled: $($_.Exception.Message)"; exit 75 }
+cmake --build out/build/win-amd64 --config Release --target install -j $jobs *>&1 | Out-File $log -Append
 $code = $LASTEXITCODE
+Release-BuildParallel   # the compile queue's hold ends with the compiles
 "sdk build exit: $code  elapsed: $([int]((Get-Date) - $t0).TotalSeconds)s  log: $log"
 Get-Content $log | Select-String ': error|FAILED|error:' | Select-Object -First 30 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }
 if ($code -ne 0) { exit $code }
