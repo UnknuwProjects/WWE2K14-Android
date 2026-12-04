@@ -327,6 +327,22 @@ jobs:
           if (-not (Test-Path out\build\win-amd64-release\CMakeCache.txt)) { throw "configure did not produce CMakeCache.txt" }
           "Codegen done: generated\default + CMakeCache.txt exist, the Android build can run"
 
+      # libadrenotools (BSD-2-Clause) loads a bundled custom Vulkan driver
+      # on the phone; the Android game configure (CMakeLists.txt) refuses
+      # without thirdparty/libadrenotools/CMakeLists.txt. It is not a
+      # submodule (thirdparty/ is gitignored, like on a dev machine, where
+      # it is cloned by hand) so fetch it here. --recursive: libadrenotools
+      # itself has a submodule (linkernsbypass).
+      - name: Fetch libadrenotools
+        shell: pwsh
+        run: |
+          if (-not (Test-Path thirdparty\\libadrenotools\\CMakeLists.txt)) {
+            git clone --depth 1 --recursive https://github.com/bylaws/libadrenotools thirdparty\\libadrenotools
+            if ($LASTEXITCODE -ne 0) { throw "libadrenotools clone failed" }
+          }
+          if (-not (Test-Path thirdparty\\libadrenotools\\CMakeLists.txt)) { throw "thirdparty/libadrenotools/CMakeLists.txt still missing after clone" }
+          "libadrenotools: $(git -C thirdparty\\libadrenotools rev-parse --short HEAD)"
+
       # The full Android chain: Android SDK -> game lib -> launcher -> APK.
       # -AllowBranch wwe2k14-local because the SDK checkout from apply_series
       # sits on that branch, not 'android'. A tag build (android-v*) passes
