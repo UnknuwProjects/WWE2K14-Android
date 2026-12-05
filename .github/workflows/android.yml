@@ -239,6 +239,27 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File tools\sdk_patches\apply_series.ps1
 
+      # Cache the built PC SDK (install dir + build dir). The runner is a
+      # clean checkout every time, so without this the SDK is compiled from
+      # scratch on every run (~12 min). The restore runs AFTER the SDK
+      # source was checked out above: restored objects are newer than the
+      # fresh sources, so ninja treats the build as up to date and the
+      # "Build SDK PC" step below becomes a fast no-op. The key hashes
+      # everything the build depends on (the patch set, the build script,
+      # the SDK pins, the patch applier), so a changed input misses the
+      # cache and rebuilds from scratch. The install dir is what the game
+      # build consumes; the build dir is what makes the rebuild
+      # incremental. The first run with caching fills the cache; the saving
+      # shows on the run after that.
+      - name: Cache PC SDK build
+        id: cache-pc-sdk
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\Users\Jarrod\wwe2k14-recomp\thirdparty\rexglue-sdk-vulkan
+            C:\Users\Jarrod\wwe2k14-recomp\thirdparty\rexglue-sdk-src\out\build\win-amd64
+          key: pc-sdk-v1-${{ runner.os }}-clang20-${{ hashFiles('patches/rexglue-sdk/full/**', 'tools/build_sdk.ps1', 'tools/sdk_patches/apply_series.ps1', 'tools/sdk_pins.json') }}
+
       # Release key (tag builds only): the release keystore from secrets,
       # like Black. Without these secrets a tag build FAILS with a clear
       # message — a release must not be signed with a throwaway debug key
@@ -342,6 +363,21 @@ jobs:
           }
           if (-not (Test-Path thirdparty\\libadrenotools\\CMakeLists.txt)) { throw "thirdparty/libadrenotools/CMakeLists.txt still missing after clone" }
           "libadrenotools: $(git -C thirdparty\\libadrenotools rev-parse --short HEAD)"
+
+      # Cache the built Android SDK (build dir + install dir), same idea as
+      # the PC SDK above: build_sdk_android.ps1 is incremental, so with the
+      # build dir restored it finds everything up to date and finishes in
+      # seconds instead of rebuilding the SDK for arm64 (~10 min). Restored
+      # after the SDK source checkout, for the same mtime reason. The game
+      # library itself is not cached: its sources change every commit.
+      - name: Cache Android SDK build
+        id: cache-android-sdk
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\Users\Jarrod\wwe2k14-recomp\out\android\sdk-build-arm64
+            C:\Users\Jarrod\wwe2k14-recomp\out\android\sdk-install-arm64
+          key: android-sdk-v1-${{ runner.os }}-ndk29-${{ hashFiles('patches/rexglue-sdk/full/**', 'tools/android/build_sdk_android.ps1', 'tools/android/env.ps1', 'tools/sdk_patches/apply_series.ps1') }}
 
       # The full Android chain: Android SDK -> game lib -> launcher -> APK.
       # -AllowBranch wwe2k14-local because the SDK checkout from apply_series
