@@ -119,11 +119,11 @@ struct FeedSource {
   const char* asset_prefix;  // the file name must start with this ("" = any)
   const char* asset_contains;  // the file name must contain this ("" = any; the Qualcomm branch, 891 for 8xx, 886 for 7xx)
   const char* asset_suffix;  // the file name must end with this ("" = any)
-  const char* asset_excludes;  // comma-separated substrings the file name must not hold ("" = none; RADV's Wayland/glibc builds)
   const char* name;          // shown: "ARMSX2 Turnip"
   const char* note;          // which phones / why this one
   bool recommended;          // the first pick for its family
   bool all_assets;           // every matching asset is an offer (MdiEx: one pack per chip); else the newest match only
+  const char* asset_excludes;  // comma-separated substrings the file name must not hold ("" = none; RADV's Wayland/glibc builds)
 };
 
 // The sources for this phone's GPU, recommended first. Empty = the system driver is the only answer.

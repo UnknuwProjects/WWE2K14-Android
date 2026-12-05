@@ -253,7 +253,7 @@ jobs:
       # shows on the run after that.
       - name: Cache PC SDK build
         id: cache-pc-sdk
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             C:\Users\Jarrod\wwe2k14-recomp\thirdparty\rexglue-sdk-vulkan
@@ -372,7 +372,7 @@ jobs:
       # library itself is not cached: its sources change every commit.
       - name: Cache Android SDK build
         id: cache-android-sdk
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             C:\Users\Jarrod\wwe2k14-recomp\out\android\sdk-build-arm64
