@@ -1826,7 +1826,7 @@ class App {
       }
       if (p.Stuck()) {  // Session 98 review: a game process that outlived its export (or a hung export) must not block PLAY forever
         ImGui::PushStyleColor(ImGuiCol_Text, kBad);
-        ImGui::TextWrapped(T("The export has not moved for over 4 minutes.", "Ekspor tidak bergerak selama lebih dari 4 menit."));
+        ImGui::TextWrapped("%s", T("The export has not moved for over 4 minutes.", "Ekspor tidak bergerak selama lebih dari 4 menit."));
         ImGui::PopStyleColor();
         if (Button(T("STOP THE EXPORT", "HENTIKAN EKSPOR"))) {
           Log("tron previews: STOP pressed (no progress since %.0f, state %s)", p.updated, p.state.c_str());

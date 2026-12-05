@@ -90,9 +90,6 @@ inline void Load() {
   std::lock_guard<std::mutex> lock(g_load_mutex);
   if (g_loaded) return;
   g_loaded = true;
-  // One line per run: the language the game actually started with. If this is not 16, the hook is off
-  // by design and every later line is English - the first thing to check in a report, before the table.
-  REXLOG_INFO("[wwe2k14][indonesian] user_language={} (16 = Indonesian)", UserLanguage());
   // The translation file first: it works from a disc image too, where no repack can exist.
   if (const std::string path = PayloadPath(); !path.empty()) {
     if (LoadPayload(path)) {

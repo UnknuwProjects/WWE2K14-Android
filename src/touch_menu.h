@@ -159,10 +159,11 @@ inline void OnFinger(const Finger& f) {
       // A finger that comes down on the draggable FPS bar is the bar's, not the menu's: starting it
       // not-live keeps the menu ignoring the gesture to its lift (touch_menu_core.h Down), while the
       // filter below lets the synthetic-mouse copy reach ImGui so the bar drags. The coords here are
-      // physical pixels, the same space the bar's rect is in (perf_overlay.h HudHit).
+      // physical pixels and the bar's rect is in display pixels, so the test scales them first.
       core::Down(g, f.id, x, y,
                  touch_state::MenuTouchLive() && REXCVAR_GET(wwe2k14_mouse_menus) &&
-                     !perf_overlay::HudHit(x, y));
+                     !perf_overlay::HudHitPhysical(x, y, float(w->GetActualPhysicalWidth()),
+                                                   float(w->GetActualPhysicalHeight())));
       break;
     case SDL_EVENT_FINGER_MOTION:
       core::Move(g, Cfg(w), f.id, x, y, g.kind == core::Kind::kPending && ColourPicking(), out);
@@ -216,7 +217,9 @@ inline bool SDLCALL Filter(void*, SDL_Event* e) {
     // event, so a finger on the unpinned bar never reaches ImGui and the bar never drags - even though the
     // Java pad already let the touch through. A press that starts on the draggable bar passes, and the rest
     // of that gesture (motion, release) passes with it; every other menu touch is still dropped exactly as
-    // before. The menu itself never acts on the gesture either (OnFinger starts it not-live, above).
+    // before. The menu itself never acts on the gesture either (OnFinger starts it not-live, above). The
+    // button coords are SDL mouse coords in display pixels, the same space as the bar's rect, so HudHit -
+    // not HudHitPhysical - is the right test here.
     static bool bar_gesture = false;  // (this filter runs on one thread: its own state)
     if (mouse && which == SDL_TOUCH_MOUSEID) {
       if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN)

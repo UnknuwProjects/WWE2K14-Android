@@ -420,15 +420,28 @@ inline void ApplyOverlayLive(int overlay, int meters, bool pinned) {
   rex::cvar::SetFlagByName("wwe2k14_perf_pinned", pinned ? "1" : "0");
 }
 
+// A bundled driver only counts when its file is really in the app's library folder (GameActivity passes the folder
+// as --wwe2k14_android_lib_dir): the APK ships without the driver builds, which are built separately, so a row for
+// a missing file would silently fall back to the phone's driver. The launcher applies the same check.
+inline bool PanelDriverPresent(const char* file) {
+  const std::string dir = rex::cvar::GetFlagByName("wwe2k14_android_lib_dir");
+  if (dir.empty()) return false;
+  std::error_code ec;
+  return std::filesystem::is_regular_file(std::filesystem::path(dir) / file, ec);
+}
+
 // The driver this run is using, for the "NOW RUNNING" line (the --wwe2k14_android_driver flag; the file's value
 // is what the next run will use, and the two agree unless the launcher changed the file mid-run, which it cannot).
-inline std::string RunningDriverName() {
+// A bundled name whose file is not in the library folder is not running at all: the game fell back to the phone's
+// driver, so the line says so instead of naming a driver that never loaded. Driver names stay untranslated.
+inline std::string RunningDriverName(bool ind) {
+  const std::string phone = ind ? "Driver bawaan HP" : "Your phone's own driver";
   const std::string file = rex::cvar::GetFlagByName("wwe2k14_android_driver");
-  if (file.empty()) return "Your phone's own driver";
+  if (file.empty()) return phone;
   for (const PanelDriver& d : kPanelDrivers)
-    if (file == d.file) return d.name;
+    if (file == d.file) return PanelDriverPresent(d.file) ? d.name : phone;
   const std::string dir = rex::cvar::GetFlagByName("wwe2k14_android_driver_dir");
-  if (!dir.empty()) return "Imported driver (" + file + ")";
+  if (!dir.empty()) return ind ? "Driver impor (" + file + ")" : "Imported driver (" + file + ")";
   return file;
 }
 
@@ -1063,13 +1076,14 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     const bool ind = cur.language == 16;
     auto T = [&](const char* en, const char* id) { return ind ? id : en; };
     SectionTitle(T("GRAPHICS DRIVER", "DRIVER GRAFIS"), scale);
-    Note(T("Now running: %s", "Sedang berjalan: %s"), RunningDriverName().c_str());
+    Note(T("Now running: %s", "Sedang berjalan: %s"), RunningDriverName(ind).c_str());
     if (ChoiceRow(T("YOUR PHONE'S OWN DRIVER", "DRIVER BAWAAN HP"), cur.driver.empty(), scale) &&
         !cur.driver.empty()) {
       cur.driver.clear();
       SaveString("driver", "");
     }
     for (const PanelDriver& d : kPanelDrivers) {
+      if (!PanelDriverPresent(d.file)) continue;  // no file, no row: offering it would silently fall back to the phone's driver
       if (ChoiceRow(d.name, cur.driver == d.file, scale) && cur.driver != d.file) {
         cur.driver = d.file;
         SaveString("driver", d.file);

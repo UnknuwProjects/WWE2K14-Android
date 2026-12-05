@@ -1014,6 +1014,14 @@ inline void QuitPoll(uint8_t* base) {
 REX_HOOK_RAW(sub_822563F8) {
   using namespace wwe2k14::gfx_menu;
   const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  // One line per run: the language the game actually started with. It lives here, not in Load(), because
+  // Load() only runs when Indonesian is on - this line is needed most when Indonesian was picked but the
+  // game still shows English, which is exactly when Load() never runs. The flags are all applied before
+  // the first guest text lookup, so the value read here is the final one.
+  static std::atomic<bool> said_language = false;
+  if (!said_language.exchange(true, std::memory_order_relaxed))
+    REXLOG_INFO("[wwe2k14][indonesian] user_language={} (16 = Indonesian)",
+                wwe2k14::indonesian_strings::UserLanguage());
   if (const uint32_t s = wwe2k14::music_slots::NameFor(id)) {  // Session 75: the new songs' names (src/music_slots.h)
     ctx.r3.u64 = s;
     if (wwe2k14::screen_text::Enabled()) wwe2k14::screen_text::Note(id, GuestStr(base, s, 120));

@@ -221,6 +221,7 @@ class Library {
   void SetInd(bool v) {
     std::lock_guard lock(sh_->m);
     sh_->ind = v;
+    ind_ = v;  // the static helpers (WriteText) read this: they have no Shared to ask
   }
 
   // A snapshot for drawing (a copy: the worker may be changing the original).
@@ -434,10 +435,10 @@ class Library {
     {
       std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
       out << text;
-      if (!out) return T(*sh_, "could not write ", "tidak bisa menulis ") + U8(p.filename());
+      if (!out) return T(ind_.load(), "could not write ", "tidak bisa menulis ") + U8(p.filename());
     }
     fs::rename(tmp, p, ec);
-    return ec ? T(*sh_, "could not write ", "tidak bisa menulis ") + U8(p.filename()) + ": " + ec.message() : "";
+    return ec ? T(ind_.load(), "could not write ", "tidak bisa menulis ") + U8(p.filename()) + ": " + ec.message() : "";
   }
 
  private:
@@ -506,8 +507,11 @@ class Library {
     sh->cv.notify_one();
   }
 
-  // v0.6.2: the worker's toast wording (the in-game panel's T pattern, read from the shared `ind` flag).
-  static const char* T(const Shared& sh, const char* en, const char* id) { return sh.ind.load() ? id : en; }
+  // v0.6.2: the launcher's language for the worker's toast wording (the in-game panel's T pattern, read from the shared `ind` flag).
+  // The static helpers have no Shared to ask, so SetInd mirrors the flag here (one writer, same value as Shared::ind).
+  inline static std::atomic<bool> ind_{false};
+  static const char* T(bool ind, const char* en, const char* id) { return ind ? id : en; }
+  static const char* T(const Shared& sh, const char* en, const char* id) { return T(sh.ind.load(), en, id); }
 
   static void Push(Shared& sh, bool ok, std::string text) {
     std::lock_guard lock(sh.m);

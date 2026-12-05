@@ -94,10 +94,16 @@ inline void PushFrame(double ms) {
   d.next.store(i + 1, std::memory_order_release);
 }
 
-// The bar's last rect on screen (ImGui display pixels, the same space the Java pad uses), for the Java
-// hit test below: true while the bar is drawn and draggable, so a touch that starts on it falls through to
-// the game surface instead of the pad. Written on the UI thread (OnDraw), read on Android's UI thread.
+// The bar's last rect on screen, in ImGui display pixels (io.DisplaySize space), for the hit tests
+// below: true while the bar is drawn and draggable, so a touch that starts on it falls through to the
+// game surface instead of the pad. Written on the UI thread (OnDraw), read on Android's UI thread. The
+// rect is NOT in the phone's physical pixels: on the user's phone DisplaySize is 889.6x400.3 while the
+// screen is 2400x1080, so a physical-pixel touch compared against this rect directly almost never
+// matches - the bar would not drag with the panel closed, because the pad eats the touch first. Callers
+// with physical pixels go through HudHitPhysical below, which scales them first; the display size is
+// stored beside the rect for that.
 inline std::atomic<float> g_bar_x{0}, g_bar_y{0}, g_bar_w{0}, g_bar_h{0};
+inline std::atomic<float> g_display_w{0}, g_display_h{0};
 inline std::atomic<bool> g_bar_draggable{false};
 
 inline bool HudHit(float x, float y) {
@@ -106,6 +112,17 @@ inline bool HudHit(float x, float y) {
          x < g_bar_x.load(std::memory_order_relaxed) + g_bar_w.load(std::memory_order_relaxed) &&
          y >= g_bar_y.load(std::memory_order_relaxed) &&
          y < g_bar_y.load(std::memory_order_relaxed) + g_bar_h.load(std::memory_order_relaxed);
+}
+
+// The same test for a touch in the phone's physical pixels (the Java pad, the menu finger path): scale
+// into display pixels first, with the display size OnDraw stored and the physical size the caller passes
+// (its own view or window size, so the scale is always the current one). False until the first frame
+// stored a display size, so a touch before the bar is drawn never matches.
+inline bool HudHitPhysical(float x, float y, float phys_w, float phys_h) {
+  const float dw = g_display_w.load(std::memory_order_relaxed);
+  const float dh = g_display_h.load(std::memory_order_relaxed);
+  if (dw <= 0.0f || dh <= 0.0f || phys_w <= 0.0f || phys_h <= 0.0f) return false;
+  return HudHit(x * dw / phys_w, y * dh / phys_h);
 }
 
 #if defined(__ANDROID__)
@@ -416,9 +433,10 @@ class Overlay final : public rex::ui::ImGuiDialog {
 
     // Sized to the screen: the phone's 1440-row screen gets text as large as a 720p window's at its size.
     const float scale = std::max(1.0f, io.DisplaySize.y / 720.0f);
-    // One line per run, for the bar drag's coordinate check: the bar's rect is in these pixels, and the Java
-    // touch is in the panel's physical pixels - if the two ever disagree, HudHit never matches and the bar
-    // never drags. (The filter exemption above assumes they agree, as the whole hit test does.)
+    // One line per run, for the bar drag's coordinate check: the bar's rect is in these pixels, while the
+    // Java touch is in the panel's physical pixels - the two disagree by ~2.7x on the user's phone, so
+    // the Java hit test scales the touch first (HudHitPhysical, nativeHudHit) instead of comparing raw
+    // pixels. (The SDL filter below compares SDL mouse coords, which are already in these pixels.)
     static bool said_size = false;
     if (!said_size) {
       said_size = true;
@@ -501,6 +519,8 @@ class Overlay final : public rex::ui::ImGuiDialog {
       g_bar_y.store(win_pos.y, std::memory_order_relaxed);
       g_bar_w.store(win_size.x, std::memory_order_relaxed);
       g_bar_h.store(win_size.y, std::memory_order_relaxed);
+      g_display_w.store(io.DisplaySize.x, std::memory_order_relaxed);
+      g_display_h.store(io.DisplaySize.y, std::memory_order_relaxed);
       g_bar_draggable.store(!pinned, std::memory_order_relaxed);
       if (!pinned && !dragging_ && ImGui::IsMouseDown(0)) {
         const ImVec2 m = io.MousePos;
@@ -588,9 +608,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_unknuw_wwe2k14_unofficial_GameActivit
 }
 // TouchOverlay.java: true when this touch starts on the bar while it is draggable (unpinned), so the pad
 // lets it fall through to the game surface and the bar can be dragged; false otherwise (pinned, off, or
-// outside the bar), so the pad handles it as usual.
+// outside the bar), so the pad handles it as usual. x, y are the view's physical pixels and view_w,
+// view_h its size; the test scales them to display pixels (HudHitPhysical), since the bar's rect is in
+// io.DisplaySize space and the two disagree by ~2.7x.
 extern "C" JNIEXPORT jboolean JNICALL Java_com_unknuw_wwe2k14_unofficial_TouchOverlay_nativeHudHit(JNIEnv*, jclass,
-                                                                                                    jfloat x, jfloat y) {
-  return wwe2k14::perf_overlay::HudHit(x, y) ? JNI_TRUE : JNI_FALSE;
+                                                                                                    jfloat x, jfloat y,
+                                                                                                    jfloat view_w,
+                                                                                                    jfloat view_h) {
+  return wwe2k14::perf_overlay::HudHitPhysical(x, y, view_w, view_h) ? JNI_TRUE : JNI_FALSE;
 }
 #endif

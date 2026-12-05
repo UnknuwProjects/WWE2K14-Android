@@ -50,7 +50,9 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     static native void nativePanelToggle();
     // The performance overlay (src/perf_overlay.h): true when this touch starts on the bar while it is
     // draggable (unpinned), so the pad lets it fall through to the game surface and the bar can be dragged.
-    static native boolean nativeHudHit(float x, float y);
+    // x, y are this view's physical pixels and viewW, viewH its size; the native side scales them to the
+    // overlay's display pixels, which are not the same (on the user's phone 889.6x400.3 against 2400x1080).
+    static native boolean nativeHudHit(float x, float y, float viewW, float viewH);
 
     static boolean panelOpen() {
         try {
@@ -60,9 +62,9 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         }
     }
 
-    static boolean hudHit(float x, float y) {
+    static boolean hudHit(float x, float y, float viewW, float viewH) {
         try {
-            return nativeHudHit(x, y);
+            return nativeHudHit(x, y, viewW, viewH);
         } catch (UnsatisfiedLinkError e) {
             return false;  // a library without the overlay: never lets a touch through
         }
@@ -379,7 +381,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         // The performance overlay's bar (src/perf_overlay.h): a touch that starts on it while it is draggable
         // is not the pad's — let it fall through to the game surface, where the bar drags it. The first
         // finger only: a second finger's DOWN cannot un-consume a gesture the pad already owns.
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && hudHit(e.getX(), e.getY())) return false;
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && hudHit(e.getX(), e.getY(), getWidth(), getHeight())) return false;
         if (pad.editing()) return onEditTouch(e);
         int before = pad.buttons();
         boolean changed = false;
