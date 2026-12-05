@@ -17,8 +17,16 @@ import java.util.zip.ZipOutputStream;
 public final class SaveZip {
     private SaveZip() {}
 
-    /** Writes `dir` (without cache/) as a .zip; returns the number of files. */
+    /** The string for the player's language (UserFolder.pick's shape, kept local: this class stays plain Java with no Android types). */
+    private static String pick(boolean indonesian, String en, String id) { return indonesian ? id : en; }
+
+    /** Writes `dir` (without cache/) as a .zip; returns the number of files (English errors). */
     public static int export(File dir, OutputStream out) throws IOException {
+        return export(dir, out, false);
+    }
+
+    /** As export, with the player's language for the error shown. */
+    public static int export(File dir, OutputStream out, boolean indonesian) throws IOException {
         int[] count = {0};
         try (ZipOutputStream z = new ZipOutputStream(out)) {
             add(z, dir, "", count);
@@ -43,18 +51,23 @@ public final class SaveZip {
     }
 
     /** Replaces `dir` with the .zip's contents; returns the number of files. Throws (leaving `dir` alone) when the
-     *  .zip is unreadable, empty or names a path outside the folder. */
+     *  .zip is unreadable, empty or names a path outside the folder (English errors). */
     public static int importTo(InputStream in, File dir) throws IOException {
+        return importTo(in, dir, false);
+    }
+
+    /** As importTo, with the player's language for the error shown. */
+    public static int importTo(InputStream in, File dir, boolean indonesian) throws IOException {
         File parent = dir.getCanonicalFile().getParentFile();
         File tmp = new File(parent, dir.getName() + ".import_tmp");
         deleteTree(tmp);
-        if (!tmp.mkdirs()) throw new IOException("cannot make " + tmp);
+        if (!tmp.mkdirs()) throw new IOException(pick(indonesian, "cannot make ", "tidak bisa membuat ") + tmp);
         String root = tmp.getCanonicalPath() + File.separator;
         int count = 0;
         try (ZipInputStream z = new ZipInputStream(in)) {
             for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
                 File out = new File(tmp, e.getName()).getCanonicalFile();
-                if (!out.getPath().startsWith(root)) throw new IOException("bad path in the .zip: " + e.getName());
+                if (!out.getPath().startsWith(root)) throw new IOException(pick(indonesian, "bad path in the .zip: ", "jalur yang salah di dalam .zip: ") + e.getName());
                 if (e.isDirectory()) { out.mkdirs(); continue; }
                 out.getParentFile().mkdirs();
                 try (OutputStream o = new FileOutputStream(out)) {
@@ -68,14 +81,14 @@ public final class SaveZip {
         }
         if (count == 0) {
             deleteTree(tmp);
-            throw new IOException("the .zip holds no files");
+            throw new IOException(pick(indonesian, "the .zip holds no files", ".zip ini tidak berisi file"));
         }
         File backup = new File(parent, dir.getName() + ".before_import");
         deleteTree(backup);
-        if (dir.exists() && !dir.renameTo(backup)) { deleteTree(tmp); throw new IOException("cannot move the old save aside"); }
+        if (dir.exists() && !dir.renameTo(backup)) { deleteTree(tmp); throw new IOException(pick(indonesian, "cannot move the old save aside", "tidak bisa memindahkan data simpanan lama ke samping")); }
         if (!tmp.renameTo(dir)) {
             backup.renameTo(dir);
-            throw new IOException("cannot put the imported save in place");
+            throw new IOException(pick(indonesian, "cannot put the imported save in place", "tidak bisa menaruh data simpanan hasil impor pada tempatnya"));
         }
         // The game's caches stay with the game, not the save: bring the old one back if the import had none.
         File oldCache = new File(backup, "cache"), newCache = new File(dir, "cache");

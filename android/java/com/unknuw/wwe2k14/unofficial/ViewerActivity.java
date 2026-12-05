@@ -68,7 +68,7 @@ public class ViewerActivity extends SDLActivity {
     public void jPickFiles(String destDir, int id, int kind) {
         runOnUiThread(() -> {
             if (charCopying) {
-                nativeCharPicked(id, "", "The last file is still being copied: try again in a moment");
+                nativeCharPicked(id, "", localized("The last file is still being copied: try again in a moment", "File terakhir masih disalin: coba lagi sebentar lagi"));
                 return;
             }
             pendingCharDir = destDir;
@@ -80,7 +80,7 @@ public class ViewerActivity extends SDLActivity {
                 startActivityForResult(i, REQ_CHAR);
             } catch (Exception e) {
                 Log.w(TAG, "viewer: no file picker", e);
-                nativeCharPicked(id, "", "This phone has no file picker for that");
+                nativeCharPicked(id, "", localized("This phone has no file picker for that", "HP ini tidak punya pemilih file untuk itu"));
             }
         });
     }
@@ -101,7 +101,7 @@ public class ViewerActivity extends SDLActivity {
             return;
         }
         if (charCopying) {
-            nativeCharPicked(id, "", "The last file is still being copied: try again in a moment");
+            nativeCharPicked(id, "", localized("The last file is still being copied: try again in a moment", "File terakhir masih disalin: coba lagi sebentar lagi"));
             return;
         }
         final String dir = pendingCharDir;
@@ -167,16 +167,16 @@ public class ViewerActivity extends SDLActivity {
         File tmp = new File(dir, "picked_" + id + "_" + (copySeq++) + ".part");
         try {
             long size = providerSize(uri);
-            if (size > CHAR_MAX_BYTES) return new String[] {"", name + " is too big (" + (size >> 20) + " MB; a character zip or pac is far smaller)"};
+            if (size > CHAR_MAX_BYTES) return new String[] {"", name + localized(" is too big (", " terlalu besar (") + (size >> 20) + localized(" MB; a character zip or pac is far smaller)", " MB; zip atau pac karakter jauh lebih kecil)")};
             byte[] head = new byte[4];
             try (InputStream in = getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new java.io.IOException("cannot read it");
+                if (in == null) throw new java.io.IOException(localized("cannot read it", "tidak bisa membacanya"));
                 int got = 0, n;
                 while (got < 4 && (n = in.read(head, got, 4 - got)) > 0) got += n;
                 if (kind == 2) {
-                    if (got < 4 || !(isPng(head) || isJpg(head))) return new String[] {"", name + " is not a PNG or JPG picture"};
+                    if (got < 4 || !(isPng(head) || isJpg(head))) return new String[] {"", name + localized(" is not a PNG or JPG picture", " bukan gambar PNG atau JPG")};
                 } else if (got < 4 || !(isZip(head) || isPac(head) || isGamePac(head))) {
-                    return new String[] {"", name + " is not a character .pac or a .zip that holds one"};
+                    return new String[] {"", name + localized(" is not a character .pac or a .zip that holds one", " bukan .pac karakter atau .zip yang berisi satu")};
                 }
             }
             if (kind == 2) {
@@ -185,21 +185,21 @@ public class ViewerActivity extends SDLActivity {
                 name = safeName(name.replace(".pac", "_pac").replace(".zip", "_zip"), "");
             } else name = safeName(name, isZip(head) ? ".zip" : ".pac");
             final String shown = name;
-            runOnUiThread(() -> android.widget.Toast.makeText(this, "Moving " + shown + (size > 0 ? " (" + Math.max(1, size >> 20) + " MB)" : "") + "...",
+            runOnUiThread(() -> android.widget.Toast.makeText(this, localized("Moving ", "Memindahkan ") + shown + (size > 0 ? " (" + Math.max(1, size >> 20) + " MB)" : "") + "...",
                     android.widget.Toast.LENGTH_SHORT).show());
             new File(dir).mkdirs();
             long total = 0;
             try (InputStream in = getContentResolver().openInputStream(uri);
                  OutputStream out = new FileOutputStream(tmp)) {
-                if (in == null) throw new java.io.IOException("cannot read it");
+                if (in == null) throw new java.io.IOException(localized("cannot read it", "tidak bisa membacanya"));
                 byte[] buf = new byte[1 << 16];
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     total += n;
-                    if (total > CHAR_MAX_BYTES) throw new java.io.IOException("the file is too big (over 1 GB)");
+                    if (total > CHAR_MAX_BYTES) throw new java.io.IOException(localized("the file is too big (over 1 GB)", "file terlalu besar (lebih dari 1 GB)"));
                     out.write(buf, 0, n);
                 }
-                if (size > 0 && total != size) throw new java.io.IOException("the file came out short");
+                if (size > 0 && total != size) throw new java.io.IOException(localized("the file came out short", "file tidak tersalin penuh"));
             }
             File fin = new File(dir, name);
             if (kind == 1)  // (several picked: two files with one name both stay)
@@ -208,14 +208,14 @@ public class ViewerActivity extends SDLActivity {
                     fin = new File(dir, (dot > 0 ? name.substring(0, dot) : name) + " (" + k + ")" + (dot > 0 ? name.substring(dot) : ""));
                 }
             fin.delete();
-            if (!tmp.renameTo(fin)) throw new java.io.IOException("could not finish the copy");
+            if (!tmp.renameTo(fin)) throw new java.io.IOException(localized("could not finish the copy", "tidak bisa menyelesaikan penyalinan"));
             Log.i(TAG, "viewer: picked file " + fin + " (" + total + " bytes)");
             pendingSourceDelete.put(fin.getAbsolutePath(), uri);  // removed by jModSourceInstalled once the file is installed
             return new String[] {fin.getAbsolutePath(), ""};
         } catch (Exception e) {
             Log.w(TAG, "viewer: pick copy failed", e);
             tmp.delete();
-            return new String[] {"", "Could not read " + name + ": " + e.getMessage()};
+            return new String[] {"", localized("Could not read ", "Tidak bisa membaca ") + name + ": " + e.getMessage()};
         }
     }
 
@@ -236,7 +236,7 @@ public class ViewerActivity extends SDLActivity {
         } catch (Exception ignored) {
         }
         String s = uri.getLastPathSegment();
-        return s != null ? s : "character";
+        return s != null ? s : localized("character", "karakter");
     }
 
     // Only the file's own name: no folders, no control characters, no lone surrogates, no leading dots, ending in `ext` when it has
@@ -318,9 +318,9 @@ public class ViewerActivity extends SDLActivity {
     private void askQuit() {
         if (quitDialog != null && quitDialog.isShowing()) return;
         quitDialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Leave the Arena Viewer?")
-                .setPositiveButton("Leave", (d, w) -> leave())
-                .setNegativeButton("Stay", null)
+                .setTitle(localized("Leave the Arena Viewer?", "Tinggalkan Arena Viewer?"))
+                .setPositiveButton(localized("Leave", "Tinggalkan"), (d, w) -> leave())
+                .setNegativeButton(localized("Stay", "Tetap di sini"), null)
                 .create();
         quitDialog.show();
         styleGameDialog(quitDialog);
@@ -348,6 +348,12 @@ public class ViewerActivity extends SDLActivity {
 
     private File filesDir() {
         return UserFolder.homeDir(this);
+    }
+
+    // The string for the player's language: the Indonesian one when the launcher's language is INDONESIAN, else the
+    // English original. Read fresh each time: the player can change the language in the launcher and come back here.
+    private String localized(String en, String id) {
+        return UserFolder.pick(UserFolder.isIndonesian(this), en, id);
     }
 
     // SDL is linked into libviewer.so (no libSDL3.so); the last library holds SDL_main.

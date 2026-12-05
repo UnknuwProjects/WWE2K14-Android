@@ -121,6 +121,7 @@ struct FeedSource {
   const char* asset_suffix;  // the file name must end with this ("" = any)
   const char* name;          // shown: "ARMSX2 Turnip"
   const char* note;          // which phones / why this one
+  const char* note_id;       // v0.6.2: the note in Indonesian (the launcher follows the language)
   bool recommended;          // the first pick for its family
   bool all_assets;           // every matching asset is an offer (MdiEx: one pack per chip); else the newest match only
   const char* asset_excludes;  // comma-separated substrings the file name must not hold ("" = none; RADV's Wayland/glibc builds)
@@ -135,9 +136,11 @@ inline std::vector<FeedSource> SourcesFor(GpuFamily family, int adreno_model, in
       // own driver, pulled out of a newer phone — and its branch is tied to the tier (891 for 8xx, 886 for 7xx).
       if (adreno_model >= 800) {
         return {{"StevenMXZ/Adreno-Tools-Drivers", "Turnip_", "", ".zip", "StevenMXZ Turnip",
-                 "Adreno 8xx: the gen8 Turnip builds, one file for 6xx/7xx/8xx.", true, false, ""},
+                 "Adreno 8xx: the gen8 Turnip builds, one file for 6xx/7xx/8xx.",
+                 "Adreno 8xx: build Turnip gen8, satu file untuk 6xx/7xx/8xx.", true, false, ""},
                 {"StevenMXZ/Adreno-Tools-Drivers", "v", "891", ".zip", "Qualcomm",
-                 "The Qualcomm package for 8xx: the fallback.", false, false, ""}};
+                 "The Qualcomm package for 8xx: the fallback.",
+                 "Paket Qualcomm untuk 8xx: cadangannya.", false, false, ""}};
       }
       // The 710/720/722/732/735 are the odd 7xx chips: Mesa 27 carries their support upstream, so StevenMXZ's
       // Mesa 27 build is the pick there (ARMSX2's Turnip is the alternative in the report).
@@ -145,15 +148,19 @@ inline std::vector<FeedSource> SourcesFor(GpuFamily family, int adreno_model, in
                         adreno_model == 732 || adreno_model == 735;
       if (edge) {
         return {{"StevenMXZ/Adreno-Tools-Drivers", "Turnip_", "", ".zip", "StevenMXZ Turnip",
-                 "Mesa 27: the 710/720 support is upstream there.", true, false, ""},
+                 "Mesa 27: the 710/720 support is upstream there.",
+                 "Mesa 27: dukungan 710/720 sudah ada di hulu sana.", true, false, ""},
                 {"StevenMXZ/Adreno-Tools-Drivers", "v", "886", ".zip", "Qualcomm",
-                 "The Qualcomm package for 7xx (Android 13 or newer): the fallback.", false, false, ""}};
+                 "The Qualcomm package for 7xx (Android 13 or newer): the fallback.",
+                 "Paket Qualcomm untuk 7xx (Android 13 atau lebih baru): cadangannya.", false, false, ""}};
       }
       std::vector<FeedSource> out = {{"bmdhacks/armsx2-turnip", "turnip-", "", "-android.zip", "ARMSX2 Turnip",
-                                       "ARMSX2's own Turnip, with its own patches.", true, false, ""}};
+                                       "ARMSX2's own Turnip, with its own patches.",
+                                       "Turnip buatan ARMSX2 sendiri, dengan patch-nya sendiri.", true, false, ""}};
       if (adreno_model >= 700)  // 7xx only: v886.6 is a 7xx package; 6xx has no Qualcomm pack here
         out.push_back({"StevenMXZ/Adreno-Tools-Drivers", "v", "886", ".zip", "Qualcomm",
-                       "The Qualcomm package for 7xx (Android 13 or newer): the fallback.", false, false, ""});
+                       "The Qualcomm package for 7xx (Android 13 or newer): the fallback.",
+                       "Paket Qualcomm untuk 7xx (Android 13 atau lebih baru): cadangannya.", false, false, ""});
       return out;
     }
     case GpuFamily::kMali: {
@@ -163,14 +170,17 @@ inline std::vector<FeedSource> SourcesFor(GpuFamily family, int adreno_model, in
       std::vector<FeedSource> out;
       if (MaliSupported(mali_model)) {
         out.push_back({"bmdhacks/malisx2", "malisx2-", "", ".zip", "MaliSX2",
-                       "Written for Mali phones; Vulkan 1.3 on G57 and newer.", true, false, ""});
+                       "Written for Mali phones; Vulkan 1.3 on G57 and newer.",
+                       "Ditulis untuk HP Mali; Vulkan 1.3 di G57 ke atas.", true, false, ""});
       } else if (MaliDriverSupports(mali_model)) {
         out.push_back({"bmdhacks/malisx2", "malisx2-", "", ".zip", "MaliSX2",
-                       "The driver lists this GPU, but ARMSX2 has not offered it yet — untested there.", false, false, ""});
+                       "The driver lists this GPU, but ARMSX2 has not offered it yet — untested there.",
+                       "Driver ini mencantumkan GPU ini, tapi ARMSX2 belum menawarkannya — belum teruji di sana.", false, false, ""});
       }
       if (PanvkSupported(mali_model)) {
         out.push_back({"JimVulkan/mali-panvk", "mali-panvk-", "", ".zip", "PanVK (JimVulkan)",
                        "Mesa's full PanVK driver; Vulkan 1.4, the widest Mali coverage.",
+                       "Driver PanVK lengkap dari Mesa; Vulkan 1.4, cakupan Mali terluas.",
                        !MaliSupported(mali_model), false, ""});
       }
       return out;
@@ -181,48 +191,64 @@ inline std::vector<FeedSource> SourcesFor(GpuFamily family, int adreno_model, in
       // (JimVulkan): Mesa's RADV driver for Xclipse, Vulkan 1.4, Android 14 or newer; the Wayland and glibc
       // builds of the same release are not Android driver packs, so they are excluded.
       return {{"WearyConcern1165/ExynosTools", "MdiEx_", "", ".zip", "MdiEx",
-               "One pack per chip — pick the one matching this phone's chip. Experimental.", false, true, ""},
+               "One pack per chip — pick the one matching this phone's chip. Experimental.",
+               "Satu paket per chip — pilih yang cocok dengan chip HP ini. Eksperimental.", false, true, ""},
               {"JimVulkan/radv-xclipse", "radv-xclipse-", "", ".zip", "RADV Xclipse",
-               "Mesa's RADV driver for Xclipse; Vulkan 1.4. Android 14 or newer. Experimental.", false, false,
+               "Mesa's RADV driver for Xclipse; Vulkan 1.4. Android 14 or newer. Experimental.",
+               "Driver RADV Mesa untuk Xclipse; Vulkan 1.4. Android 14 atau lebih baru. Eksperimental.", false, false,
                "wayland,glibc"}};
     default:
       return {};
   }
 }
 
-// The recommendation line for the phone's GPU, shown above the list.
-inline std::string FamilyNote(GpuFamily family, int adreno_model, int mali_model) {
+// The recommendation line for the phone's GPU, shown above the list. `ind` picks the Indonesian
+// wording (v0.6.2: the launcher follows the language); the default keeps English for other callers.
+inline std::string FamilyNote(GpuFamily family, int adreno_model, int mali_model, bool ind = false) {
   switch (family) {
     case GpuFamily::kAdreno:
       if (adreno_model >= 800)
-        return "ARMSX2 points Adreno 8xx at StevenMXZ's Turnip builds; the Qualcomm package is the fallback.";
+        return ind ? "ARMSX2 mengarahkan Adreno 8xx ke build Turnip StevenMXZ; paket Qualcomm adalah cadangannya."
+                   : "ARMSX2 points Adreno 8xx at StevenMXZ's Turnip builds; the Qualcomm package is the fallback.";
       if (adreno_model == 710 || adreno_model == 720 || adreno_model == 722 || adreno_model == 732 || adreno_model == 735)
-        return "StevenMXZ's Mesa 27 Turnip is the pick for this GPU — the first pack below.";
-      return "ARMSX2 recommends Turnip for this GPU — the first pack below.";
+        return ind ? "Turnip Mesa 27 StevenMXZ adalah pilihan untuk GPU ini — paket pertama di bawah."
+                   : "StevenMXZ's Mesa 27 Turnip is the pick for this GPU — the first pack below.";
+      return ind ? "ARMSX2 merekomendasikan Turnip untuk GPU ini — paket pertama di bawah."
+                 : "ARMSX2 recommends Turnip for this GPU — the first pack below.";
     case GpuFamily::kMali: {
       if (MaliSupported(mali_model))
         return PanvkSupported(mali_model)
-                   ? "MaliSX2 is written for this GPU — recommended. PanVK is the more complete Mesa driver if it misbehaves."
-                   : "MaliSX2 is written for this GPU — recommended.";
+                   ? (ind ? "MaliSX2 ditulis untuk GPU ini — direkomendasikan. PanVK adalah driver Mesa yang lebih lengkap kalau MaliSX2 bermasalah."
+                          : "MaliSX2 is written for this GPU — recommended. PanVK is the more complete Mesa driver if it misbehaves.")
+                   : (ind ? "MaliSX2 ditulis untuk GPU ini — direkomendasikan."
+                          : "MaliSX2 is written for this GPU — recommended.");
       if (MaliDriverSupports(mali_model))
         return PanvkSupported(mali_model)
-                   ? "MaliSX2 lists this GPU but ARMSX2 has not offered it yet — PanVK covers it, and is recommended."
-                   : "MaliSX2 lists this GPU but ARMSX2 has not offered it yet — untested there.";
-      if (PanvkSupported(mali_model)) return "PanVK covers this GPU — recommended.";
-      return "No driver pack for this GPU — the system driver stays.";
+                   ? (ind ? "MaliSX2 mencantumkan GPU ini tapi ARMSX2 belum menawarkannya — PanVK mencakupnya, dan direkomendasikan."
+                          : "MaliSX2 lists this GPU but ARMSX2 has not offered it yet — PanVK covers it, and is recommended.")
+                   : (ind ? "MaliSX2 mencantumkan GPU ini tapi ARMSX2 belum menawarkannya — belum teruji di sana."
+                          : "MaliSX2 lists this GPU but ARMSX2 has not offered it yet — untested there.");
+      if (PanvkSupported(mali_model))
+        return ind ? "PanVK mencakup GPU ini — direkomendasikan." : "PanVK covers this GPU — recommended.";
+      return ind ? "Tidak ada paket driver untuk GPU ini — driver sistem tetap dipakai."
+                 : "No driver pack for this GPU — the system driver stays.";
     }
     case GpuFamily::kXclipse:
-      return "The system driver is recommended on Xclipse — the packs below are to experiment with. RADV needs Android 14 or newer.";
+      return ind ? "Driver sistem direkomendasikan di Xclipse — paket di bawah untuk dicoba-coba. RADV butuh Android 14 atau lebih baru."
+                 : "The system driver is recommended on Xclipse — the packs below are to experiment with. RADV needs Android 14 or newer.";
     case GpuFamily::kPowerVR:
-      return "No custom driver for PowerVR — the system driver stays.";
+      return ind ? "Tidak ada driver kustom untuk PowerVR — driver sistem tetap dipakai."
+                 : "No custom driver for PowerVR — the system driver stays.";
     default:
-      return "This GPU has no driver pack in the list — the system driver stays.";
+      return ind ? "GPU ini tidak punya paket driver dalam daftar — driver sistem tetap dipakai."
+                 : "This GPU has no driver pack in the list — the system driver stays.";
   }
 }
 
 // One pack the feed offers.
 struct Offer {
   std::string repo, name, version, asset, url, sha256, note;
+  std::string note_id;  // v0.6.2: the source's note in Indonesian (copied from FeedSource::note_id)
   bool recommended = false;
 };
 
@@ -327,6 +353,7 @@ inline std::vector<Offer> OffersFromReleases(const std::string& body, const std:
         o.url = url;
         o.sha256 = detail::Sha256InNotes(notes, name);
         o.note = source.note;
+        o.note_id = source.note_id;
         o.recommended = source.recommended;
         out.push_back(std::move(o));
         if (!source.all_assets) break;

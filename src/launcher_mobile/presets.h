@@ -66,7 +66,9 @@ namespace mlauncher {
 // MEDIUM (0, 0) = 720p at the whole size, HIGH (1, 1080).
 struct Preset {
   const char* name;
+  const char* name_id;  // v0.6.2: the preset's name in Indonesian (the launcher follows the language)
   const char* note;
+  const char* note_id;  // v0.6.2: the note in Indonesian; the translations match the panel's (ingame_panel.h)
   int resolution;
   int draw_height;
   int texture_filter;  // 0 standard, 1 8x, 2 16x
@@ -80,9 +82,12 @@ struct Preset {
 };
 
 inline constexpr Preset kPresets[] = {
-    {"LOW", "For weaker phones: the lightest settings, locked to 60 FPS.", 0, 480, 0, false, false, false, 50, 3, 60, true},
-    {"MEDIUM", "The usual look: 720p, all effects on, locked to 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
-    {"HIGH", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.", 1, 1080, 1, true, true, true, 100, 1, 60, true},
+    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 60 FPS.",
+     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 60 FPS.", 0, 480, 0, false, false, false, 50, 3, 60, true},
+    {"MEDIUM", "SEDANG", "The usual look: 720p, all effects on, locked to 60 FPS.",
+     "Tampilan biasa: 720p, semua efek aktif, dikunci 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
+    {"HIGH", "TINGGI", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.",
+     "Untuk HP yang lebih kuat: 1080p, filter 8x, dikunci 60 FPS.", 1, 1080, 1, true, true, true, 100, 1, 60, true},
 };
 inline constexpr int kPresetCount = int(sizeof(kPresets) / sizeof(kPresets[0]));
 
@@ -96,14 +101,16 @@ inline constexpr int kLowPresetCrowd = 50;
 // offered: neither divides 60 evenly, so the pictures would judder.
 struct FpsLock {
   const char* name;
+  const char* name_id;  // v0.6.2: the name in Indonesian (the launcher follows the language)
   const char* note;
+  const char* note_id;  // v0.6.2: the note in Indonesian
   int value;
 };
 inline constexpr FpsLock kFpsLocks[] = {
-    {"OFF", "No lock: FRAME RATE decides.", 0},
-    {"30 FPS", "Steadiest on a weak phone: 30 pictures a second.", 30},
-    {"60 FPS", "The usual 60.", 60},
-    {"120 FPS", "For 120 Hz screens: 120 pictures a second.", 120},
+    {"OFF", "MATI", "No lock: FRAME RATE decides.", "Tanpa kunci: FRAME RATE yang menentukan.", 0},
+    {"30 FPS", "30 FPS", "Steadiest on a weak phone: 30 pictures a second.", "Paling stabil di HP yang lemah: 30 gambar per detik.", 30},
+    {"60 FPS", "60 FPS", "The usual 60.", "60 yang biasa.", 60},
+    {"120 FPS", "120 FPS", "For 120 Hz screens: 120 pictures a second.", "Untuk layar 120 Hz: 120 gambar per detik.", 120},
 };
 inline constexpr int kFpsLockCount = int(sizeof(kFpsLocks) / sizeof(kFpsLocks[0]));
 

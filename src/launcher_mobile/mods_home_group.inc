@@ -76,15 +76,17 @@
       if (tap && ok) StartViewer();
     }
     ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + g.height + D(8)));
-    Note("Walk around the arenas and wrestlers of your own game files. One finger looks, two fingers move, pinch goes forward "
-         "or back, a tap picks a part. Landscape only; Back leaves it.");
-    if (!game_ok_) Note("Choose your game files first.");
+    Note(T("Walk around the arenas and wrestlers of your own game files. One finger looks, two fingers move, pinch goes forward "
+           "or back, a tap picks a part. Landscape only; Back leaves it.",
+           "Jalan-jalan di arena dan pegulat dari file game kamu sendiri. Satu jari melihat, dua jari bergerak, cubit untuk maju "
+           "atau mundur, ketukan memilih bagian. Hanya landscape; Back keluar."));
+    if (!game_ok_) Note(T("Choose your game files first.", "Pilih file game kamu dulu."));
   }
 
   // A category page's head: "< MODS", back to the home (Back does the same). True when tapped (the page is not drawn this frame).
   bool ModsBackRow() {
     const float h = D(46), px = D(22);
-    const char* label = "MODS";
+    const char* label = T("MODS", "MOD");
     const float w = D(14) + D(12) + D(10) + MenuTextSize(px, label).x + D(16);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool tap = ImGui::InvisibleButton("##modsback", ImVec2(w, h)) && !drag_cancelled_;
@@ -111,9 +113,11 @@
   // GAMEPLAY: S111 (Jarrod: "We don't have a toggle for permanent blood on the android launcher. We should add it to the top of the MODS
   // page, with a 'Gameplay Mods' category"): the PC launcher's PERMANENT BLOOD (settings_pages.inc), the same key and flag.
   void GameplayGroup() {
-    GroupTitle("GAMEPLAY MODS");
-    if (Toggle("PERMANENT BLOOD", s_.permanent_blood,
-               "The blood on the mat and the floor stays for the whole match instead of fading after about 10 seconds. "
-               "Needs the game's blood option on."))
+    GroupTitle(T("GAMEPLAY MODS", "MOD GAMEPLAY"));
+    if (Toggle(T("PERMANENT BLOOD", "DARAH PERMANEN"), s_.permanent_blood,
+               T("The blood on the mat and the floor stays for the whole match instead of fading after about 10 seconds. "
+                 "Needs the game's blood option on.",
+                 "Darah di matras dan lantai tetap selama seluruh match, bukan memudar setelah sekitar 10 detik. "
+                 "Butuh opsi darah game aktif.")))
       Save();
   }

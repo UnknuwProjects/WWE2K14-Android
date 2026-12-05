@@ -301,11 +301,14 @@ inline bool WriteRung(const fs::path& path, const RungState& s, const std::strin
   return bool(f);
 }
 
-inline const char* RungWords(int rung) {
+// `ind` picks the Indonesian wording (v0.6.2: the launcher follows the language); the default keeps English
+// (the SAFE MODE card and the report's rung line share this; the report passes no `ind`).
+inline const char* RungWords(int rung, bool ind = false) {
   switch (rung) {
-    case 1: return "plain graphics mode, one shader worker";
-    case 2: return "plain graphics mode, shadows off, crowd 30%, 30 FPS";
-    case 3: return "no further step is built in: share the report so the cause can be found";
+    case 1: return ind ? "mode grafis polos, satu shader worker" : "plain graphics mode, one shader worker";
+    case 2: return ind ? "mode grafis polos, bayangan mati, penonton 30%, 30 FPS" : "plain graphics mode, shadows off, crowd 30%, 30 FPS";
+    case 3: return ind ? "tidak ada langkah lebih lanjut: bagikan laporan supaya penyebabnya bisa ditemukan"
+                       : "no further step is built in: share the report so the cause can be found";
     default: return "normal";
   }
 }

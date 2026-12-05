@@ -1,0 +1,250 @@
+source,file,line,indonesian,kept_original_reason
+!,CaseButton.java,65,!,Symbol button label; no words to translate.
+Writing a case zip...,CaseButton.java,112,Menulis case zip...,case zip kept: feature name.
+This build has no case zip,CaseButton.java,116,Build ini tidak punya case zip,case zip kept: feature name; build kept: standard loanword.
+"A case zip is written when you tap the corner button. Zips stay in the WWE 2K14 folder (cases/). To upload them, ",CaseButton.java,127,"Case zip ditulis saat kamu mengetuk tombol sudut. Zip tersimpan di folder WWE 2K14 (cases/). Untuk mengunggahnya, ","case zip, WWE 2K14 kept: feature/product names; folder kept: standard loanword."
+"type your WebDAV address, user and password; they are kept only on this phone.",CaseButton.java,128,"ketik alamat WebDAV, nama pengguna, dan kata sandimu; semuanya hanya tersimpan di HP ini.",WebDAV kept: protocol name.
+https://.../folder,CaseButton.java,131,https://.../folder,"URL placeholder, not words."
+user,CaseButton.java,132,Pengguna,
+password,CaseButton.java,133,Kata sandi,
+Hide the button (three quick taps still write a case),CaseButton.java,138,Sembunyikan tombol (tiga ketukan cepat tetap menulis case),case kept: feature name.
+Report button,CaseButton.java,144,Tombol laporan,
+Save,CaseButton.java,146,Simpan,
+Cancel,CaseButton.java,147,Batal,
+The upload address must start with https://,CaseButton.java,155,Alamat unggahan harus diawali dengan https://,https:// kept: URL scheme.
+Could not make the drivers folder,DriverImport.java,45,Tidak bisa membuat folder driver,"driver, folder kept: standard loanwords."
+Could not make the drivers folder,DriverImport.java,48,Tidak bisa membuat folder driver,"driver, folder kept: standard loanwords."
+No driver (.so) in ,DriverImport.java,80,Tidak ada driver (.so) di dalam ,driver kept: standard loanword.
+Several .so files in ,DriverImport.java,81,Ada beberapa file .so di dalam ,file kept: standard loanword.
+ and no meta.json saying which is the driver,DriverImport.java,81, dan tidak ada meta.json yang menyebutkan mana drivernya,"meta.json, driver kept: file name and loanword."
+: its meta.json names ,DriverImport.java,85,: meta.json-nya menyebutkan ,meta.json kept: file name.
+", which is not in it",DriverImport.java,85,", yang tidak ada di dalamnya",
+ is not a driver: pick a driver .zip or a .so,DriverImport.java,94, bukan driver: pilih .zip driver atau .so,driver kept: standard loanword.
+Could not store the driver,DriverImport.java,116,Tidak bisa menyimpan driver,driver kept: standard loanword.
+Driver added and chosen: ,DriverImport.java,120,Driver ditambahkan dan dipilih: ,Driver kept: standard loanword.
+Could not read ,DriverImport.java,123,Tidak bisa membaca ,
+is too short to be a library,DriverImport.java,133,terlalu pendek untuk menjadi library,library kept: standard loanword.
+is not a library (no ELF header),DriverImport.java,135,bukan library (tidak ada header ELF),library kept: standard loanword; ELF kept: format name.
+is not a 64-bit library,DriverImport.java,136,bukan library 64-bit,library kept: standard loanword.
+is not for 64-bit ARM phones,DriverImport.java,138,bukan untuk HP ARM 64-bit,ARM kept: architecture name.
+is not a shared library,DriverImport.java,139,bukan shared library,shared library kept: standard loanword.
+bigger than ,DriverImport.java,200,lebih besar dari ,
+Quit to the launcher?,GameActivity.java,394,Keluar ke launcher?,launcher kept: feature name/loanword.
+Anything not saved in the game is lost.,GameActivity.java,395,Apa pun yang belum disimpan di dalam game akan hilang.,game kept: standard loanword.
+Quit,GameActivity.java,396,Keluar,
+Keep playing,GameActivity.java,397,Lanjutkan bermain,
+Move touch controls,GameActivity.java,399,Pindahkan kontrol sentuh,kontrol kept: standard loanword (touch controls).
+You quit the game,GameActivity.java,417,Kamu keluar dari game,game kept: standard loanword.
+Diagnostic run: starting,GameActivity.java,474,Uji diagnostik: starting,starting kept: native stage token from state.json.
+Diagnostic run (arm ,GameActivity.java,499,Uji diagnostik (arm ,arm kept: diagnostic run unit name (arm<ID>).
+Building tron previews: starting the game,GameActivity.java,526,Membuat pratinjau tron: memulai game,"tron, game kept: feature name and loanword."
+The game decodes every titantron and stage movie into pictures and videos. Keep it on screen until the export starts.,GameActivity.java,540,Game mendekode setiap titantron dan film panggung menjadi gambar dan video. Biarkan tetap di layar sampai export dimulai.,"titantron kept: wrestling term; game, export kept: standard loanwords."
+Building tron previews  ,GameActivity.java,556,Membuat pratinjau tron  ,tron kept: feature name.
+"\nYou can leave the app now: it keeps going, and the launcher comes back by itself.",GameActivity.java,560,"\nKamu bisa meninggalkan aplikasi sekarang: proses terus berjalan, dan launcher akan kembali sendiri.",launcher kept: feature name/loanword.
+Tron previews ready,GameActivity.java,562,Pratinjau tron siap,Tron kept: feature name.
+Tron previews failed,GameActivity.java,562,Pratinjau tron gagal,Tron kept: feature name.
+. Back to the launcher...,GameActivity.java,565,. Kembali ke launcher...,launcher kept: feature name/loanword.
+Starting...,GameActivity.java,613,Memulai...,
+Elapsed 0:00\n,GameActivity.java,620,Berlalu 0:00\n,
+" is not a video the game plays (MP4, MOV, MKV or BIK2)",LauncherActivity.java,440," bukan video yang bisa dimainkan game (MP4, MOV, MKV atau BIK2)",game kept: standard loanword; MP4/MOV/MKV/BIK2 kept: format names.
+Not enough free storage for this video: it needs ,LauncherActivity.java,446,Ruang kosong tidak cukup untuk video ini: butuh ,video kept: standard loanword.
+ MB and the phone has ,LauncherActivity.java,446, MB dan HP punya ,MB kept: unit.
+ MB free.,LauncherActivity.java,447, MB kosong.,MB kept: unit.
+cannot read,LauncherActivity.java,452,tidak bisa dibaca,
+The video could not be moved (the file came out short),LauncherActivity.java,458,Video tidak bisa dipindahkan (file tidak tersalin penuh),Video kept: standard loanword.
+The video could not be saved,LauncherActivity.java,464,Video tidak bisa disimpan,Video kept: standard loanword.
+"Installed, but the original file could not be removed, so it stays as a copy.",LauncherActivity.java,469,"Terpasang, tapi file asli tidak bisa dihapus, jadi tetap tersimpan sebagai salinan.",file kept: standard loanword.
+The video could not be moved: ,LauncherActivity.java,472,Video tidak bisa dipindahkan: ,Video kept: standard loanword.
+OK,LauncherActivity.java,484,OK,OK kept: universal confirmation label.
+Cancel,LauncherActivity.java,485,Batal,
+The songs could not be moved: ,LauncherActivity.java,509,Lagu tidak bisa dipindahkan: ,
+Not enough free storage for these songs: they need ,LauncherActivity.java,519,Ruang kosong tidak cukup untuk lagu-lagu ini: butuh ,
+ MB and the phone has ,LauncherActivity.java,519, MB dan HP punya ,MB kept: unit.
+ MB free.,LauncherActivity.java,520, MB kosong.,MB kept: unit.
+ song(s) added,LauncherActivity.java,557, lagu ditambahkan,
+" not a song file (mp3, m4a, wav, flac, ogg, opus, aac, wma)",LauncherActivity.java,557," bukan file lagu (mp3, m4a, wav, flac, ogg, opus, aac, wma)",file kept: standard loanword; mp3/m4a/wav/flac/ogg/opus/aac/wma kept: format names.
+ and ,LauncherActivity.java,558, dan ,
+ more,LauncherActivity.java,558, lagi,
+ failed,LauncherActivity.java,558, gagal,
+The pictures could not be moved: ,LauncherActivity.java,570,Gambar tidak bisa dipindahkan: ,
+Not enough free storage for these pictures: the phone has ,LauncherActivity.java,579,Ruang kosong tidak cukup untuk gambar-gambar ini: HP punya ,
+ MB free.,LauncherActivity.java,580, MB kosong.,MB kept: unit.
+ picture(s) added,LauncherActivity.java,642, gambar ditambahkan,
+ not a picture the phone can open,LauncherActivity.java,642, bukan gambar yang bisa dibuka HP,
+ and ,LauncherActivity.java,643, dan ,
+ more,LauncherActivity.java,643, lagi,
+ failed,LauncherActivity.java,643, gagal,
+No log to share yet,LauncherActivity.java,664,Belum ada log untuk dibagikan,log kept: standard loanword.
+WWE 2K14 log,LauncherActivity.java,670,Log WWE 2K14,WWE 2K14 kept: product name; log kept: standard loanword.
+Share the log,LauncherActivity.java,673,Bagikan log,log kept: standard loanword.
+This phone has no folder picker: use the WWE 2K14 folder instead.,LauncherActivity.java,726,HP ini tidak punya pemilih folder: pakai folder WWE 2K14 saja.,folder kept: standard loanword; WWE 2K14 kept: product name.
+"Allow All files access for WWE 2K14, then come back",LauncherActivity.java,742,"Izinkan akses semua file untuk WWE 2K14, lalu kembali",WWE 2K14 kept: product name; file kept: standard loanword.
+This phone has no All files access screen: your files stay where they are.,LauncherActivity.java,753,HP ini tidak punya layar akses semua file: file kamu tetap di tempatnya.,file kept: standard loanword.
+All files access was not allowed: your files stay where they are.,LauncherActivity.java,770,Akses semua file tidak diizinkan: file kamu tetap di tempatnya.,file kept: standard loanword.
+"Files are still being copied in (DLC, songs or a save): move your files when that is done.",LauncherActivity.java,800,"File masih disalin masuk (DLC, lagu, atau data simpanan): pindahkan file kamu setelah selesai.",DLC kept: feature name; File kept: standard loanword.
+"The game is still running: close it, then move your files.",LauncherActivity.java,801,"Game masih berjalan: tutup dulu, lalu pindahkan file kamu.","Game, file kept: standard loanwords."
+"The Arena Viewer / Superstar Importer is still open: close it, then move your files.",LauncherActivity.java,802,"Arena Viewer / Superstar Importer masih terbuka: tutup dulu, lalu pindahkan file kamu.","Arena Viewer, Superstar Importer kept: feature names; file kept: standard loanword."
+Finishing the move of your files...,LauncherActivity.java,807,Menyelesaikan pemindahan file kamu...,file kept: standard loanword.
+Moving your files...,LauncherActivity.java,807,Memindahkan file kamu...,file kept: standard loanword.
+Moving your files: ,LauncherActivity.java,813,Memindahkan file kamu: ,file kept: standard loanword.
+ of ,LauncherActivity.java,813, dari ,
+unexpected download address,LauncherActivity.java,914,Alamat unduhan tidak dikenal,
+unexpected download address,LauncherActivity.java,919,Alamat unduhan tidak dikenal,
+GitHub answered ,LauncherActivity.java,927,GitHub menjawab ,GitHub kept: service name.
+the driver pack is too big,LauncherActivity.java,934,Paket driver terlalu besar,driver kept: standard loanword.
+the download did not match the release's checksum; nothing was changed,LauncherActivity.java,943,Unduhan tidak cocok dengan checksum rilis; tidak ada yang diubah,checksum kept: standard loanword.
+The driver could not be downloaded,LauncherActivity.java,958,Driver tidak bisa diunduh,Driver kept: standard loanword.
+unexpected download address,LauncherActivity.java,987,Alamat unduhan tidak dikenal,
+GitHub answered ,LauncherActivity.java,1002,GitHub menjawab ,GitHub kept: service name.
+the download did not match GitHub's checksum; nothing was changed,LauncherActivity.java,1024,Unduhan tidak cocok dengan checksum GitHub; tidak ada yang diubah,"GitHub, checksum kept: service name and loanword."
+the download could not be saved,LauncherActivity.java,1025,Unduhan tidak bisa disimpan,
+The update file is gone: download it again,LauncherActivity.java,1044,File update hilang: unduh lagi,"update, File kept: standard loanwords."
+"Allow installs from this app, then come back and press INSTALL again",LauncherActivity.java,1048,"Izinkan instalasi dari aplikasi ini, lalu kembali dan tekan INSTALL lagi",INSTALL kept: native launcher button label.
+The update could not be started: ,LauncherActivity.java,1058,Update tidak bisa dimulai: ,Update kept: standard loanword.
+The Arena Viewer could not be started (the WWE 2K14 folder is not writable).,LauncherActivity.java,1109,Arena Viewer tidak bisa dimulai (folder WWE 2K14 tidak bisa ditulis).,"Arena Viewer, WWE 2K14 kept: feature/product names; folder kept: standard loanword."
+Android would not keep access to that file. Choose it again from the phone's own storage (not a cloud or app folder).,LauncherActivity.java,1156,Android tidak mau menyimpan akses ke file itu. Pilih lagi dari penyimpanan HP sendiri (bukan folder cloud atau aplikasi).,"Android, cloud kept: platform name and loanword; folder, file kept: standard loanwords."
+Moving ,LauncherActivity.java,1169,Memindahkan ,
+ file(s)...,LauncherActivity.java,1169, file...,file kept: standard loanword.
+Save exported (,LauncherActivity.java,1187,Data simpanan diekspor (,
+ files),LauncherActivity.java,1187, file),file kept: standard loanword.
+Export failed: ,LauncherActivity.java,1190,Ekspor gagal: ,
+Save imported (,LauncherActivity.java,1203,Data simpanan diimpor (,
+ files); the old one is kept as a backup,LauncherActivity.java,1203, file); data lama disimpan sebagai cadangan,file kept: standard loanword.
+Import failed: ,LauncherActivity.java,1206,Impor gagal: ,
+Adding ,LauncherActivity.java,1218,Menambahkan ,
+Could not read ,LauncherActivity.java,1227,Tidak bisa membaca ,
+cannot read,LauncherActivity.java,1222,tidak bisa dibaca,
+Moving ,LauncherActivity.java,1242,Memindahkan ,
+ song(s)...,LauncherActivity.java,1242, lagu...,
+Moving ,LauncherActivity.java,1261,Memindahkan ,
+ picture(s)...,LauncherActivity.java,1261, gambar...,
+Moving the video...,LauncherActivity.java,1272,Memindahkan video...,video kept: standard loanword.
+That place has no folder the game can use: choose one on the phone's storage or its SD card.,LauncherActivity.java,1296,Tempat itu tidak punya folder yang bisa dipakai game: pilih yang ada di penyimpanan HP atau kartu SD.,"folder, game kept: standard loanwords; SD kept: standard abbreviation."
+"Installed, but the original file could not be removed, so it stays as a copy.",LauncherActivity.java,1334,"Terpasang, tapi file asli tidak bisa dihapus, jadi tetap tersimpan sebagai salinan.",file kept: standard loanword.
+The files could not be moved: ,LauncherActivity.java,1343,File tidak bisa dipindahkan: ,File kept: standard loanword.
+Not enough free storage for these files: they need ,LauncherActivity.java,1353,Ruang kosong tidak cukup untuk file-file ini: butuh ,file kept: standard loanword.
+ MB and the phone has ,LauncherActivity.java,1353, MB dan HP punya ,MB kept: unit.
+ MB free. Free some space and try again.,LauncherActivity.java,1354, MB kosong. Kosongkan ruang lalu coba lagi.,MB kept: unit.
+Moved ,LauncherActivity.java,1379,Dipindahkan ,
+ of ,LauncherActivity.java,1379, dari ,
+" file(s), ",LauncherActivity.java,1379," file, ",file kept: standard loanword.
+ failed),LauncherActivity.java,1380, gagal),
+ (the original of ,LauncherActivity.java,1381, (file asli ,file kept: standard loanword.
+" could not be removed, so it stays as a copy)",LauncherActivity.java,1381," tidak bisa dihapus, jadi tetap tersimpan sebagai salinan)",
+file,LauncherActivity.java,1140,file,"Generic fallback file name, kept as-is."
+COMPILING SHADERS,PrecompileBar.java,11,MENGOMPILASI SHADER,SHADER kept: standard loanword (all caps preserved).
+"This runs once after an install, an update or a graphics setting change.\n",PrecompileBar.java,12,"Ini hanya berjalan sekali setelah instalasi, update, atau perubahan pengaturan grafis.\n",update kept: standard loanword.
+Keep this app open: the game starts by itself when it finishes.,PrecompileBar.java,13,Biarkan aplikasi ini tetap terbuka: game akan mulai sendiri setelah selesai.,game kept: standard loanword.
+about a minute left,PrecompileBar.java,38,tersisa sekitar satu menit,
+about ,PrecompileBar.java,38,tersisa sekitar ,
+ min left,PrecompileBar.java,38, mnt,
+SHADERS READY,PrecompileBar.java,44,SHADER SIAP,SHADER kept: standard loanword (all caps preserved).
+Starting the game...,PrecompileBar.java,44,Memulai game...,game kept: standard loanword.
+Elapsed ,PrecompileBar.java,45,Berlalu ,
+shaders,PrecompileBar.java,51,shader,shader kept: standard loanword.
+pipelines,PrecompileBar.java,55,pipeline,pipeline kept: standard loanword.
+Starting...,PrecompileBar.java,57,Memulai...,
+finishing...,PrecompileBar.java,61,menyelesaikan...,
+cannot make ,SaveZip.java,51,tidak bisa membuat ,
+bad path in the .zip: ,SaveZip.java,57,jalur yang salah di dalam .zip: ,
+the .zip holds no files,SaveZip.java,71,.zip ini tidak berisi file,
+cannot move the old save aside,SaveZip.java,75,tidak bisa memindahkan data simpanan lama ke samping,
+cannot put the imported save in place,SaveZip.java,78,tidak bisa menaruh data simpanan hasil impor pada tempatnya,
+LT,TouchPad.java,66,LT,"Gamepad button name, kept as-is."
+LB,TouchPad.java,66,LB,"Gamepad button name, kept as-is."
+RT,TouchPad.java,66,RT,"Gamepad button name, kept as-is."
+RB,TouchPad.java,66,RB,"Gamepad button name, kept as-is."
+A,TouchPad.java,68,A,"Gamepad button name, kept as-is."
+B,TouchPad.java,68,B,"Gamepad button name, kept as-is."
+X,TouchPad.java,68,X,"Gamepad button name, kept as-is."
+Y,TouchPad.java,68,Y,"Gamepad button name, kept as-is."
+L3,TouchPad.java,69,L3,"Gamepad button name, kept as-is."
+R3,TouchPad.java,69,R3,"Gamepad button name, kept as-is."
+VIEW,TouchPad.java,69,VIEW,"Gamepad button name, kept as-is."
+START,TouchPad.java,69,START,"Gamepad button name, kept as-is."
+DONE,TouchPad.java,171,SELESAI,
+RESET,TouchPad.java,171,RESET,RESET kept: standard loanword in Indonesian UIs (as Zoom in the glossary).
+CANCEL,TouchPad.java,171,BATAL,
+"DRAG A CONTROL TO MOVE IT, TAP IT TO RESIZE IT",TouchPad.java,636,"SERET KONTROL UNTUK MEMINDAHKANNYA, KETUK UNTUK MENGUBAH UKURANNYA",KONTROL kept: standard loanword (all caps preserved).
+under a minute,TronExportService.java,93,kurang dari satu menit,
+about 1 minute,TronExportService.java,93,sekitar 1 menit,
+about ,TronExportService.java,93,sekitar ,
+ minutes,TronExportService.java,93, menit,
+Starting the game,TronExportService.java,97,Memulai game,game kept: standard loanword.
+%.0f MB written,TronExportService.java,103,%.0f MB ditulis,MB kept: unit.
+ left,TronExportService.java,104, tersisa,
+Tron previews stopped,TronExportService.java,132,Pratinjau tron dihentikan,Tron kept: feature name.
+ of ,TronExportService.java,133, dari ,
+ done). Build them again to finish.,TronExportService.java,133, selesai). Buat lagi untuk menyelesaikan.,
+Tron previews ready,TronExportService.java,136,Pratinjau tron siap,Tron kept: feature name.
+ of ,TronExportService.java,137, dari ,
+ videos and pictures made,TronExportService.java,137, video dan gambar dibuat,video kept: standard loanword.
+ in ,TronExportService.java,137, dalam ,
+Tron previews failed,TronExportService.java,141,Pratinjau tron gagal,Tron kept: feature name.
+None could be made (,TronExportService.java,142,Tidak ada yang bisa dibuat (,
+). Open the launcher and use SHARE for the game's log.,TronExportService.java,142,). Buka launcher dan gunakan SHARE untuk log game.,"SHARE kept: native launcher button label; launcher, log, game kept: feature name/loanwords."
+The game ended before the export finished,TronExportService.java,146,Game berakhir sebelum export selesai,"Game, export kept: standard loanwords."
+ of ,TronExportService.java,146, dari ,
+ done),TronExportService.java,146, selesai),
+. Build them again to finish.,TronExportService.java,147,. Buat lagi untuk menyelesaikan.,
+Tron previews stopped,TronExportService.java,145,Pratinjau tron dihentikan,Tron kept: feature name.
+The app was closed before the export started,TronExportService.java,226,Aplikasi ditutup sebelum export dimulai,export kept: standard loanword.
+Building tron previews,TronExportService.java,279,Membuat pratinjau tron,Tron kept: feature name.
+Finishing: ,TronExportService.java,281,Menyelesaikan: ,
+Starting the game. Keep it on screen until the export starts.,TronExportService.java,283,Memulai game. Biarkan tetap di layar sampai export dimulai.,"game, export kept: standard loanwords."
+\nYou can leave the app; this keeps going.,TronExportService.java,286,\nKamu bisa meninggalkan aplikasi; proses ini terus berjalan.,
+Tron previews: progress,TronExportService.java,302,Pratinjau tron: progres,Tron kept: feature name.
+While BUILD TRON PREVIEWS runs,TronExportService.java,303,Saat BUILD TRON PREVIEWS berjalan,BUILD TRON PREVIEWS kept: native launcher button label.
+Tron previews: finished,TronExportService.java,308,Pratinjau tron: selesai,Tron kept: feature name.
+When BUILD TRON PREVIEWS ends,TronExportService.java,309,Saat BUILD TRON PREVIEWS berakhir,BUILD TRON PREVIEWS kept: native launcher button label.
+The WWE 2K14 folder is not writable: nothing was moved.,UserFolder.java,511,Folder WWE 2K14 tidak bisa ditulis: tidak ada yang dipindahkan.,WWE 2K14 kept: product name.
+The move stopped (,UserFolder.java,518,Pemindahan berhenti (,
+). Nothing was changed.,UserFolder.java,518,). Tidak ada yang diubah.,
+Finished cleaning up the old folder after the move of your files (,UserFolder.java,534,Selesai membersihkan folder lama setelah pemindahan file kamu (,file kept: standard loanword.
+ left-over item(s) removed).,UserFolder.java,534, item tersisa dihapus).,
+All files access is off: your files stay where they are.,UserFolder.java,543,Akses semua file nonaktif: file kamu tetap di tempatnya.,file kept: standard loanword.
+Could not make the folder ,UserFolder.java,544,Tidak bisa membuat folder ,folder kept: standard loanword.
+The app cannot write in ,UserFolder.java,549,Aplikasi tidak bisa menulis di ,
+). Choose another folder.,UserFolder.java,549,). Pilih folder lain.,folder kept: standard loanword.
+Your files are in ,UserFolder.java,556,File kamu ada di ,File kept: standard loanword.
+Choose a folder outside the one your files are in now: nothing was changed.,UserFolder.java,559,Pilih folder di luar folder tempat file kamu sekarang: tidak ada yang diubah.,"folder, file kept: standard loanwords."
+Both places hold ,UserFolder.java,605,Kedua tempat berisi ,
+ and ,UserFolder.java,605, dan ,
+): move or rename ,UserFolder.java,605,): pindahkan atau ganti nama ,
+one of them,UserFolder.java,606,salah satunya,
+one of each,UserFolder.java,606,salah satu dari masing-masing,
+" first, or choose another folder. Nothing was changed.",UserFolder.java,606," dulu, atau pilih folder lain. Tidak ada yang diubah.",folder kept: standard loanword.
+The WWE 2K14 folder is not writable: nothing was moved.,UserFolder.java,610,Folder WWE 2K14 tidak bisa ditulis: tidak ada yang dipindahkan.,WWE 2K14 kept: product name.
+Not enough free storage to move your files: they need ,UserFolder.java,631,Ruang kosong tidak cukup untuk memindahkan file kamu: butuh ,file kept: standard loanword.
+ MB and ,UserFolder.java,631, MB dan ,MB kept: unit.
+ has ,UserFolder.java,632, punya ,
+ MB free. Nothing was changed.,UserFolder.java,632, MB kosong. Tidak ada yang diubah.,MB kept: unit.
+Your files could not be moved (,UserFolder.java,651,File kamu tidak bisa dipindahkan (,File kept: standard loanword.
+). Nothing was changed.,UserFolder.java,651,). Tidak ada yang diubah.,
+Your files are now in ,UserFolder.java,668,File kamu sekarang ada di ,File kept: standard loanword.
+ Nothing came from ,UserFolder.java,669, Tidak ada yang berasal dari ,
+": it could not be reached, so whatever is there stays there.",UserFolder.java,669,": folder itu tidak bisa dijangkau, jadi apa pun yang ada di sana tetap di sana.",folder kept: standard loanword.
+ Already there and used as they are: ,UserFolder.java,670, Sudah ada di sana dan dipakai apa adanya: ,
+could not finish ,UserFolder.java,638,tidak bisa menyelesaikan ,
+could not write the journal in ,UserFolder.java,646,tidak bisa menulis jurnal di ,
+could not write the choice in ,UserFolder.java,681,tidak bisa menulis pilihan di ,
+cannot make ,UserFolder.java,712,tidak bisa membuat ,
+cannot list ,UserFolder.java,714,tidak bisa membaca daftar ,
+The last file is still being copied: try again in a moment,ViewerActivity.java,71,File terakhir masih disalin: coba lagi sebentar lagi,File kept: standard loanword.
+This phone has no file picker for that,ViewerActivity.java,83,HP ini tidak punya pemilih file untuk itu,file kept: standard loanword.
+The last file is still being copied: try again in a moment,ViewerActivity.java,104,File terakhir masih disalin: coba lagi sebentar lagi,File kept: standard loanword.
+ is too big (,ViewerActivity.java,170, terlalu besar (,
+ MB; a character zip or pac is far smaller),ViewerActivity.java,170, MB; zip atau pac karakter jauh lebih kecil),"MB kept: unit; zip, pac kept: format names."
+cannot read it,ViewerActivity.java,173,tidak bisa membacanya,
+ is not a PNG or JPG picture,ViewerActivity.java,177, bukan gambar PNG atau JPG,"PNG, JPG kept: format names."
+ is not a character .pac or a .zip that holds one,ViewerActivity.java,179, bukan .pac karakter atau .zip yang berisi satu,".pac, .zip kept: format names."
+Moving ,ViewerActivity.java,188,Memindahkan ,
+cannot read it,ViewerActivity.java,194,tidak bisa membacanya,
+the file is too big (over 1 GB),ViewerActivity.java,199,file terlalu besar (lebih dari 1 GB),"file, GB kept: standard loanword and unit."
+the file came out short,ViewerActivity.java,202,file tidak tersalin penuh,file kept: standard loanword.
+could not finish the copy,ViewerActivity.java,211,tidak bisa menyelesaikan penyalinan,
+Could not read ,ViewerActivity.java,218,Tidak bisa membaca ,
+character,ViewerActivity.java,239,karakter,
+Leave the Arena Viewer?,ViewerActivity.java,321,Tinggalkan Arena Viewer?,Arena Viewer kept: feature name.
+Leave,ViewerActivity.java,322,Tinggalkan,
+Stay,ViewerActivity.java,323,Tetap di sini,

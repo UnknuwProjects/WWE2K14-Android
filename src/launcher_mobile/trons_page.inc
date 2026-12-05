@@ -121,7 +121,7 @@
     if (!wwe2k14::tron_auto_on::AfterChange(c, err, s_.music)) return "";
     Save();
     Log("trons: USE MY VIDEOS turned on (a tron was given a video)");
-    return ". USE MY VIDEOS is now on";
+    return Ind() ? ". PAKAI VIDEO SAYA sekarang aktif" : ". USE MY VIDEOS is now on";
   }
 
   // ---- the picker (LauncherActivity.jPickVideo): the copy lands in TronPickDir, OnTronVideoPicked moves it where `p` says
@@ -149,18 +149,19 @@
         const std::string name = tpage::NameFromFile(e.a);
         err = tslots::AddSlot(dir, name, move_to, &added);
         const std::string shown = wwe2k14::tron_slots_core::CleanName(name);
-        done = "Added " + (shown.empty() ? "a custom tron" : shown) + " (custom tron " + std::to_string(added) + ")";
+        done = std::string(Ind() ? "Ditambahkan " : "Added ") + (shown.empty() ? (Ind() ? "tron kustom" : "a custom tron") : shown) +
+               (Ind() ? " (tron kustom " : " (custom tron ") + std::to_string(added) + ")";
         break;
       }
       case tpage::Purpose::kAssign:
         err = move_to(pu.tron);
-        done = TronWhoLabel(pu.tron) + " now plays " + e.a;
+        done = TronWhoLabel(pu.tron) + (Ind() ? " sekarang memainkan " : " now plays ") + e.a;
         break;
       case tpage::Purpose::kRefill:
         err = tslots::RefillSlot(dir, pu.tron, move_to);
-        done = "Custom tron " + std::to_string(pu.tron) + " has its video again";
+        done = std::string(Ind() ? "Tron kustom " : "Custom tron ") + std::to_string(pu.tron) + (Ind() ? " punya videonya lagi" : " has its video again");
         break;
-      default: err = "the picker's answer had no purpose (" + e.b + ")"; break;
+      default: err = std::string(Ind() ? "jawaban picker tidak punya tujuan (" : "the picker's answer had no purpose (") + e.b + ")"; break;
     }
     std::error_code ec;
     fs::remove(staged, ec);  // (gone already when it was moved)
@@ -169,7 +170,7 @@
     const std::string on = TronVideosOn(err, pu.kind == tpage::Purpose::kAdd      ? tao::Change::kAdd
                                              : pu.kind == tpage::Purpose::kRefill ? tao::Change::kRefill
                                                                                   : tao::Change::kAssign);
-    ShowToast(err.empty() ? done + on : "Not done: " + err, 7000);
+    ShowToast(err.empty() ? done + on : std::string(T("Not done: ", "Tidak selesai: ")) + err, 7000);
     if (err.empty() && added >= 0) tp_tab_ = 1, TronSelect(-1, added);
     TronsChanged();
   }
@@ -184,7 +185,8 @@
     const int id = std::atoi(e.b.c_str() + 9);  // "tronname:"
     const std::string err = tslots::RenameSlot(TronModsDir(), id, e.a);
     Log("trons: rename custom tron %d -> '%s': %s", id, e.a.c_str(), err.empty() ? "ok" : err.c_str());
-    ShowToast(err.empty() ? "Named: " + wwe2k14::tron_slots_core::CleanName(e.a) : "Not renamed: " + err, 5000);
+    ShowToast(err.empty() ? std::string(T("Named: ", "Dinamai: ")) + wwe2k14::tron_slots_core::CleanName(e.a)
+                  : std::string(T("Not renamed: ", "Tidak diganti nama: ")) + err, 5000);
     TronsChanged();
   }
 
@@ -212,7 +214,7 @@
     if (!tp_player_) tp_player_ = std::make_unique<view::VideoPlayer>();
     std::string err;
     if (!tp_player_->Open(path, err)) {
-      tp_player_err_ = err.empty() ? std::string("this video cannot be shown here") : err;
+      tp_player_err_ = err.empty() ? std::string(T("this video cannot be shown here", "video ini tidak bisa ditampilkan di sini")) : err;
       Log("trons: card video %s: %s", path.c_str(), tp_player_err_.c_str());
       return;
     }
@@ -249,10 +251,12 @@
     TronTabs();
     if (tp_tab_ == 0) TronRoster();
     else TronSlots();
-    GroupTitle("IN THE GAME");
-    if (Toggle("USE MY VIDEOS", s_.music,
-               s_.music ? "On: your trons play in the game. The same switch as USE MY MUSIC."
-                        : "Off: the game's own trons play; your videos stay in the mods folder. The same switch as USE MY MUSIC."))
+    GroupTitle(T("IN THE GAME", "DI DALAM GAME"));
+    if (Toggle(T("USE MY VIDEOS", "PAKAI VIDEO SAYA"), s_.music,
+               s_.music ? T("On: your trons play in the game. The same switch as USE MY MUSIC.",
+                           "Aktif: tron kamu diputar di game. Sakelar yang sama dengan PAKAI MUSIK SAYA.")
+                        : T("Off: the game's own trons play; your videos stay in the mods folder. The same switch as USE MY MUSIC.",
+                            "Mati: tron game sendiri yang diputar; videomu tetap di folder mod. Sakelar yang sama dengan PAKAI MUSIK SAYA.")))
       Save(false);
     TronsGroup();  // Session 98: TRON PREVIEWS (the game's own trons as videos: PLAY above, the Arena Viewer)
   }
@@ -276,7 +280,8 @@
       panel(ch);
       dl->AddRectFilled(a, b, IM_COL32(10, 10, 12, 255), D(3));
       ImGui::SetCursorScreenPos(ImVec2(b.x + pad, o.y + pad));
-      Note("Pick a superstar below, or a tron of yours in NEW TRONS.");
+      Note(T("Pick a superstar below, or a tron of yours in NEW TRONS.",
+                 "Pilih superstar di bawah, atau tron kamu di TRON BARU."));
       ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + ch));
       ImGui::Dummy(ImVec2(1, D(8)));
       return;
@@ -301,10 +306,10 @@
       const ImVec2 ia(a.x + (tw - iw) / 2, a.y + (th - ih) / 2);
       dl->AddImage(tp_tex_.Ref(), ia, ImVec2(ia.x + iw, ia.y + ih), ImVec2(0, 0), ImVec2(1, v1));
     } else {
-      const std::string why = !tp_player_err_.empty() ? "No picture: " + tp_player_err_
+      const std::string why = !tp_player_err_.empty() ? std::string(T("No picture: ", "Tidak ada gambar: ")) + tp_player_err_
                               : !pv.why.empty()       ? pv.why
-                              : tp_thumb_wait_        ? std::string("Loading...")
-                                                      : std::string("No picture");
+                              : tp_thumb_wait_        ? std::string(T("Loading...", "Memuat..."))
+                                                      : std::string(T("No picture", "Tidak ada gambar"));
       // (left of PLAY's column, under the pencil, inside the picture: the review's shot had it running under PLAY)
       dl->PushClipRect(a, b, true);
       WrapText(dl, ImVec2(a.x + D(8), a.y + D(48)), why.c_str(), 0.78f, tw - D(20) - 2 * play_r - D(6), ImGui::GetColorU32(kDim));
@@ -371,7 +376,8 @@
       dl->AddRect(b0, b1, custom ? kMenuRed : IM_COL32(110, 112, 120, 255), D(9), 0, D(1.5f));
       dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.82f, ImVec2(b0.x + D(7), b0.y + D(3)),
                   custom ? IM_COL32_WHITE : ImGui::GetColorU32(kDim), badge);
-      const std::string line = row ? tpage::TronLine(row->tron, row->shared.size()) : "CUSTOM TRON " + std::to_string(slot->id);
+      const std::string line = row ? tpage::TronLine(row->tron, row->shared.size())
+                                 : std::string(T("CUSTOM TRON ", "TRON KUSTOM ")) + std::to_string(slot->id);
       const float lw = ImGui::CalcTextSize(line.c_str()).x * 0.82f;
       if (b1.x + D(8) + lw <= o.x + aw - pad) {
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.82f, ImVec2(b1.x + D(8), b0.y + D(3)), ImGui::GetColorU32(kDim), line.c_str());
@@ -388,13 +394,14 @@
       y += wrapped(ImVec2(x + lw, y), s, IM_COL32_WHITE, value) + D(5);
     };
     fact("FORMAT", custom ? tpage::FormatLabel(ext) : std::string("BINK 2 (GAME'S OWN)"));
-    if (tp_tex_.tex) fact("SIZE", tpage::SizeLabel(tp_tex_.w, tp_tex_.h));
-    fact("LENGTH", tpage::LengthLabel(tp_duration_));
+    if (tp_tex_.tex) fact(T("SIZE", "UKURAN"), tpage::SizeLabel(tp_tex_.w, tp_tex_.h));
+    fact(T("LENGTH", "DURASI"), tpage::LengthLabel(tp_duration_));
     // S114 TRONBLACK review: what the switch being off means for THIS tron (the game gets the mods folder only with it on: MakeContext; a
     // NEW TRONS slot then has no video and no original, so its big screen stays empty)
     if (!s_.music)
       y += wrapped(ImVec2(x, y), 0.78f, ImGui::GetColorU32(kBad),
-                   row ? "USE MY VIDEOS is off (below): the game plays its own tron" : "USE MY VIDEOS is off (below): the game shows nothing for this tron") +
+                   row ? T("USE MY VIDEOS is off (below): the game plays its own tron", "PAKAI VIDEO SAYA mati (di bawah): game memainkan tronnya sendiri")
+                         : T("USE MY VIDEOS is off (below): the game shows nothing for this tron", "PAKAI VIDEO SAYA mati (di bawah): game tidak menampilkan apa-apa untuk tron ini")) +
            D(5);
     const float ch = std::max({th + 2 * pad, D(132), y - o.y + pad});
     split.SetCurrentChannel(dl, 0);
@@ -410,22 +417,25 @@
     if (row) {
       std::string upper = row->name;
       for (char& c : upper) c = char(std::toupper(static_cast<unsigned char>(c)));
-      if (Button(("PICK A VIDEO FOR " + upper).c_str(), !TronZipRunning())) {
+      if (Button((std::string(T("PICK A VIDEO FOR ", "PILIH VIDEO UNTUK ")) + upper).c_str(), !TronZipRunning())) {
         tpage::Purpose p;
         p.kind = tpage::Purpose::kAssign, p.tron = row->tron;
         TronPick(p);
         tp_edit_open_ = false;
       }
-      if (!row->shared.empty()) Note(("Tron " + std::to_string(row->tron) + " is shared: the others who play it get the new video too.").c_str());
-      if (!tp_model_.filled.empty()) Note("Or give him one of your new trons (a copy goes to his number):");
+      if (!row->shared.empty()) Note((std::string("Tron ") + std::to_string(row->tron) + T(" is shared: the others who play it get the new video too.",
+                                                                                     " dipakai bersama: yang lain yang memainkannya juga mendapat video baru.")).c_str());
+      if (!tp_model_.filled.empty()) Note(T("Or give him one of your new trons (a copy goes to his number):",
+                                           "Atau berikan satu tron baru kamu (salinan masuk ke nomornya):"));
       for (const auto& s : tp_model_.filled) {
         ImGui::PushID(s.id);
-        if (Choice(("USE  " + s.name).c_str(), false)) {
+        if (Choice((std::string(T("USE  ", "PAKAI  ")) + s.name).c_str(), false)) {
           TronBeforeChange();
           const std::string err = tfiles::Assign(TronModsDir(), row->tron, s.file, false, false);
           Log("trons: tron %d <- custom tron %d: %s", row->tron, s.id, err.empty() ? "ok" : err.c_str());
           const std::string on = TronVideosOn(err);
-          ShowToast(err.empty() ? row->name + " now plays " + s.name + on : "Not done: " + err, 5000);
+          ShowToast(err.empty() ? row->name + (Ind() ? " sekarang memainkan " : " now plays ") + s.name + on
+                  : std::string(T("Not done: ", "Tidak selesai: ")) + err, 5000);
           tp_edit_open_ = false;
           TronsChanged();
           ImGui::PopID();
@@ -434,15 +444,15 @@
         ImGui::PopID();
       }
     } else if (slot) {
-      if (Button("PICK A NEW VIDEO", !TronZipRunning())) {
+      if (Button(T("PICK A NEW VIDEO", "PILIH VIDEO BARU"), !TronZipRunning())) {
         tpage::Purpose p;
         p.kind = tpage::Purpose::kAssign, p.tron = slot->id;
         TronPick(p);
         tp_edit_open_ = false;
       }
-      if (Button("RENAME")) platform::PromptText("Name in the lists", slot->name, "tronname:" + std::to_string(slot->id));
+      if (Button(T("RENAME", "GANTI NAMA"))) platform::PromptText(T("Name in the lists", "Nama di daftar"), slot->name, "tronname:" + std::to_string(slot->id));
     }
-    if (Button("CANCEL")) tp_edit_open_ = false;
+    if (Button(T("CANCEL", "BATAL"))) tp_edit_open_ = false;
   }
 
   // The two tabs: SUPERSTARS | NEW TRONS (the open one red).
@@ -451,6 +461,7 @@
     const float aw = ImGui::GetContentRegionAvail().x, h = D(48), gap = D(6), w = (aw - gap) / 2;
     const ImVec2 o = ImGui::GetCursorScreenPos();
     const char* names[2] = {"SUPERSTARS", "NEW TRONS"};
+    const char* names_id[2] = {"SUPERSTAR", "TRON BARU"};
     for (int i = 0; i < 2; ++i) {
       const ImVec2 a(o.x + i * (w + gap), o.y), b(a.x + w, a.y + h);
       ImGui::SetCursorScreenPos(a);
@@ -462,9 +473,9 @@
       dl->AddRectFilled(a, b, on ? IM_COL32(150, 18, 26, 255) : held ? IM_COL32(120, 16, 22, 255) : IM_COL32(30, 31, 37, 215), D(3));
       if (on) dl->AddRectFilled(ImVec2(a.x, b.y - D(3)), b, IM_COL32_WHITE);
       float px = D(20);
-      if (const float tw = MenuTextSize(px, names[i]).x; tw > w - D(16) && tw > 0) px *= (w - D(16)) / tw;
-      const ImVec2 ts = MenuTextSize(px, names[i]);
-      MenuText(dl, ImVec2(a.x + (w - ts.x) / 2, a.y + (h - ts.y) / 2), px, on ? IM_COL32_WHITE : IM_COL32(200, 200, 206, 255), names[i]);
+      if (const float tw = MenuTextSize(px, T(names[i], names_id[i])).x; tw > w - D(16) && tw > 0) px *= (w - D(16)) / tw;
+      const ImVec2 ts = MenuTextSize(px, T(names[i], names_id[i]));
+      MenuText(dl, ImVec2(a.x + (w - ts.x) / 2, a.y + (h - ts.y) / 2), px, on ? IM_COL32_WHITE : IM_COL32(200, 200, 206, 255), T(names[i], names_id[i]));
       if (tap) tp_tab_ = i, tp_confirm_ = -1;
     }
     ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + h));
@@ -493,7 +504,7 @@
       const bool dheld = ImGui::IsItemActive() && !drag_cancelled_;
       const bool sure = tp_confirm_ == key;
       dl->AddRectFilled(d0, ImVec2(d0.x + dw, d0.y + dh), dheld ? IM_COL32(255, 60, 66, 255) : sure ? IM_COL32(235, 40, 48, 255) : kMenuRed, D(3));
-      const char* t = sure ? "SURE?" : "DELETE";
+      const char* t = sure ? T("SURE?", "YAKIN?") : T("DELETE", "HAPUS");
       const ImVec2 ts = MenuTextSize(D(17), t);
       MenuText(dl, ImVec2(d0.x + (dw - ts.x) / 2, d0.y + (dh - ts.y) / 2), D(17), IM_COL32_WHITE, t);
       right = d0.x - D(8);
@@ -540,7 +551,7 @@
       const bool has = !tp_query_.empty();
       dl->PushClipRect(o, ImVec2(o.x + sw - D(44), o.y + h), true);
       dl->AddText(ImVec2(o.x + D(42), o.y + (h - ImGui::GetTextLineHeight()) / 2), has ? IM_COL32_WHITE : ImGui::GetColorU32(kDim),
-                  has ? tp_query_.c_str() : "Search a name or a number");
+                  has ? tp_query_.c_str() : T("Search a name or a number", "Cari nama atau nomor"));
       dl->PopClipRect();
       bool cleared = false;
       if (has) {
@@ -552,14 +563,14 @@
         dl->AddLine(ImVec2(c.x - D(6), c.y + D(6)), ImVec2(c.x + D(6), c.y - D(6)), IM_COL32_WHITE, D(2.5f));
         if (cleared) tp_query_.clear(), TronRefilter();
       }
-      if (tap && !cleared) platform::PromptText("Search superstars", tp_query_, "tronsearch");
+      if (tap && !cleared) platform::PromptText(T("Search superstars", "Cari superstar"), tp_query_, "tronsearch");
     }
     {  // CUSTOM ONLY
       const ImVec2 a(o.x + aw - chip, o.y);
       ImGui::SetCursorScreenPos(a);
       const bool tap = ImGui::InvisibleButton("##tpcustom", ImVec2(chip, h)) && !drag_cancelled_;
       dl->AddRectFilled(a, ImVec2(a.x + chip, a.y + h), tp_custom_only_ ? IM_COL32(150, 18, 26, 255) : IM_COL32(30, 31, 37, 215), D(3));
-      const char* t = "CUSTOM ONLY";
+      const char* t = T("CUSTOM ONLY", "HANYA KUSTOM");
       float px = D(16);
       if (const float tw = MenuTextSize(px, t).x; tw > chip - D(12) && tw > 0) px *= (chip - D(12)) / tw;
       const ImVec2 ts = MenuTextSize(px, t);
@@ -570,7 +581,8 @@
     ImGui::Dummy(ImVec2(1, D(6)));
     {
       char head[160];
-      std::snprintf(head, sizeof head, "%d of %d superstars have a custom tron. Tap one for the card above; DELETE gives him the game's own again.",
+      std::snprintf(head, sizeof head, T("%d of %d superstars have a custom tron. Tap one for the card above; DELETE gives him the game's own again.",
+                                            "%d dari %d superstar punya tron kustom. Ketuk satu untuk kartu di atas; HAPUS mengembalikannya ke tron game sendiri."),
                     tpage::CountCustom(tp_rows_), int(tp_rows_.size()));
       Note(head);
     }
@@ -583,7 +595,7 @@
         continue;
       }
       std::string sub = "tron " + std::to_string(r.tron);
-      if (!r.shared.empty()) sub += ", shared with " + std::to_string(r.shared.size());
+      if (!r.shared.empty()) sub += std::string(T(", shared with ", ", dipakai bersama ")) + std::to_string(r.shared.size());
       if (r.custom) sub += "  -  " + tpage::FormatLabel(r.ext);
       if (TronListRow(r.id, r.name, sub, r.id == tp_sel_id_, r.custom ? 1 : 0, r.custom)) TronSelect(r.id, -1);
       if (tp_del_hit_) {
@@ -594,27 +606,30 @@
           TronBeforeChange();
           const int n = tfiles::Revert(TronModsDir(), r.tron);
           Log("trons: %s (tron %d) back to the game's own: %d video(s) removed", r.name.c_str(), r.tron, n);
-          ShowToast(r.name + ": the game's own tron again", 5000);
+          ShowToast(r.name + T(": the game's own tron again", ": tron game sendiri lagi"), 5000);
           TronsChanged();
           break;  // (the rows are read again)
         }
       }
     }
-    if (tp_shown_.empty()) Note(tp_custom_only_ ? "No superstar has a custom tron yet: tap one with CUSTOM ONLY off, then the pencil above."
-                                                : "No superstar matches.");
+    if (tp_shown_.empty()) Note(tp_custom_only_ ? T("No superstar has a custom tron yet: tap one with CUSTOM ONLY off, then the pencil above.",
+                                                        "Belum ada superstar yang punya tron kustom: ketuk satu dengan HANYA KUSTOM mati, lalu pensil di atas.")
+                                                : T("No superstar matches.", "Tidak ada superstar yang cocok."));
   }
 
   // NEW TRONS: the custom tron slots (src\tron_slots_ui_core.h: only filled ones are rows; a broken one is a problem with its fix).
   void TronSlots() {
-    Note("A new tron gets a number of its own: it replaces nothing. Give it to a superstar you imported (SUPERSTARS > his TRON) or to "
-         "anyone through the game's entrance editor (its MOVIE row). MP4, MOV or MKV; a .bik2 too.");
-    if (Button("ADD A VIDEO", !TronZipRunning())) {
+    Note(T("A new tron gets a number of its own: it replaces nothing. Give it to a superstar you imported (SUPERSTARS > his TRON) or to "
+           "anyone through the game's entrance editor (its MOVIE row). MP4, MOV or MKV; a .bik2 too.",
+           "Tron baru mendapat nomor sendiri: tidak mengganti apa-apa. Berikan ke superstar yang kamu impor (SUPERSTAR > TRON-nya) atau ke "
+           "siapa pun lewat editor entrance game (baris MOVIE-nya). MP4, MOV atau MKV; .bik2 juga."));
+    if (Button(T("ADD A VIDEO", "TAMBAH VIDEO"), !TronZipRunning())) {
       tpage::Purpose p;
       p.kind = tpage::Purpose::kAdd;
       TronPick(p);
     }
     for (const auto& s : tp_model_.filled) {
-      const std::string sub = "custom tron " + std::to_string(s.id) + "  -  " + tpage::FormatLabel(tfiles::TronExt(s.file));
+      const std::string sub = std::string(T("custom tron ", "tron kustom ")) + std::to_string(s.id) + "  -  " + tpage::FormatLabel(tfiles::TronExt(s.file));
       if (TronListRow(100000 + s.id, s.name, sub, tp_sel_id_ < 0 && tp_sel_slot_ == s.id, -1, true)) TronSelect(-1, s.id);
       if (tp_del_hit_) {
         tp_del_hit_ = false;
@@ -625,7 +640,8 @@
           const std::string name = s.name;
           const std::string err = tslots::RemoveSlot(TronModsDir(), s.id);
           Log("trons: remove custom tron %d (%s): %s", s.id, name.c_str(), err.empty() ? "ok" : err.c_str());
-          ShowToast(err.empty() ? "Removed: " + name + ". A superstar who had it shows an idle big screen." : "Not removed: " + err, 6000);
+          ShowToast(err.empty() ? std::string(T("Removed: ", "Dihapus: ")) + name + T(". A superstar who had it shows an idle big screen.", ". Superstar yang memakainya menampilkan layar besar diam.")
+                  : std::string(T("Not removed: ", "Tidak dihapus: ")) + err, 6000);
           if (tp_sel_slot_ == s.id) tp_sel_slot_ = -1;
           TronsChanged();
           break;  // (the list is read again)
@@ -637,15 +653,16 @@
       ImGui::PushStyleColor(ImGuiCol_Text, kBad);
       ImGui::TextWrapped("%s", p.text.c_str());
       ImGui::PopStyleColor();
-      if (p.kind == tslots::Problem::kVideoMissing && Button("ADD ITS VIDEO", !TronZipRunning())) {
+      if (p.kind == tslots::Problem::kVideoMissing && Button(T("ADD ITS VIDEO", "TAMBAH VIDEONYA"), !TronZipRunning())) {
         tpage::Purpose pu;
         pu.kind = tpage::Purpose::kRefill, pu.tron = p.id;
         TronPick(pu);
       }
-      if (p.kind == tslots::Problem::kNameMissing && Button("GIVE IT A NAME"))
-        platform::PromptText("Name in the lists", "Custom tron " + std::to_string(p.id), "tronname:" + std::to_string(p.id));
+      if (p.kind == tslots::Problem::kNameMissing && Button(T("GIVE IT A NAME", "BERI NAMA")))
+        platform::PromptText(T("Name in the lists", "Nama di daftar"), std::string(T("Custom tron ", "Tron kustom ")) + std::to_string(p.id), "tronname:" + std::to_string(p.id));
       ImGui::PopID();
     }
-    if (tp_model_.filled.empty() && tp_model_.problems.empty()) Note("None yet: ADD A VIDEO.");
-    else Note((std::to_string(tp_model_.filled.size()) + " new tron(s). DELETE removes the video; its number goes to a new one only when all 116 are used.").c_str());
+    if (tp_model_.filled.empty() && tp_model_.problems.empty()) Note(T("None yet: ADD A VIDEO.", "Belum ada: TAMBAH VIDEO."));
+    else Note((std::to_string(tp_model_.filled.size()) + T(" new tron(s). DELETE removes the video; its number goes to a new one only when all 116 are used.",
+                                                                             " tron baru. HAPUS menghilangkan video; nomornya dipakai tron baru hanya saat semua 116 terpakai.")).c_str());
   }

@@ -1055,7 +1055,7 @@ REX_HOOK_RAW(sub_822563F8) {
       }
     }
   }
-  if (wwe2k14::indonesian_strings::Enabled()) {  // Phase 1: Indonesian (user_language 16) from the slot-09 table
+  if (wwe2k14::indonesian_strings::Enabled()) {  // Indonesian (user_language 16) from the translation file, or the slot-09 table
     if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
       if (const uint32_t guest = IndonesianTextFor(id, *s)) {
         ctx.r3.u64 = guest;

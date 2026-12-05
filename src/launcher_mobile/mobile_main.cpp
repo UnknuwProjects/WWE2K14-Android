@@ -112,6 +112,10 @@ enum Page { kHome, kGameFiles, kGraphics, kTouch, kDlc, kWm30, kSaves, kHelp, kM
 constexpr const char* kPageNames[kPageCount] = {"HOME",   "GAME FILES", "GRAPHICS", "TOUCH CONTROLS",
                                                 "DLC",    "30 YEARS",   "SAVES",    "LOGS AND UPDATES", "MODS",
                                                 "LIBRARY"};
+// v0.6.2: the page titles in Indonesian (the launcher follows the language).
+constexpr const char* kPageNamesId[kPageCount] = {"BERANDA", "FILE GAME", "GRAFIS", "KONTROL SENTUH",
+                                                 "DLC",     "30 TAHUN",  "SAVE",   "LOG DAN UPDATE",   "MOD",
+                                                 "PUSTAKA"};
 
 // A disc image by its extension, any case.
 inline bool IsIso(const fs::path& p) {
@@ -239,7 +243,7 @@ class App {
     ResumeAfterDiag();        // Session 95
     ResumeAfterTrons();       // Session 98 (BUILD TRON PREVIEWS)
     // Session 73: how the last game run ended (src\blackbox.h; LauncherActivity wrote Android's reason first).
-    last_run_ = check::LastRun(files_);
+    last_run_ = check::LastRun(files_, -1, Ind());
     if (!last_run_.empty()) {
       Log("last game run: %s", last_run_.c_str());
       ShowToast(trons_toast_.empty() ? last_run_ : trons_toast_ + "\n" + last_run_, 12000);  // (Session 98: both after a tron export)
@@ -348,6 +352,13 @@ class App {
   const TestSteps& test() const { return test_; }
   const char* PageName() const { return kPageNames[page_]; }
 
+  // The launcher follows the picked language at once (the in-game panel's pattern, ingame_panel.h):
+  // every user-facing string goes through T(en, id), and T reads s_.language on each call, so the
+  // moment the LANGUAGE row is picked the next frame already draws Indonesian. Other languages keep
+  // English; only Indonesian is added. Log lines never go through T.
+  bool Ind() const { return s_.language == 16; }
+  const char* T(const char* en, const char* id) const { return Ind() ? id : en; }
+
   // Session 72: the next frame must come at once: ImGui still holds input it has not used (it
   // spreads a tap's finger position, down and up over three frames), or a gamepad button is held (the menus repeat).
   bool Busy() const {
@@ -386,7 +397,7 @@ class App {
     log_view_.clear();
     std::ifstream in(files_ / "logs" / "launcher.log", std::ios::binary);
     if (!in) {
-      log_view_ = "The launcher log could not be opened.";
+      log_view_ = Ind() ? "Log launcher tidak bisa dibuka." : "The launcher log could not be opened.";
       return;
     }
     in.seekg(0, std::ios::end);
@@ -482,7 +493,9 @@ class App {
     game_error_.clear();
     if (!s_.game_uri.empty()) {
       read_path_ = platform::OpenGameFile(s_.game_uri);
-      if (read_path_.empty()) game_error_ = "The chosen file can't be opened or read in place (moved, deleted, on a removed card, or in a cloud folder: copy it to the phone's own storage and choose it again)";
+      if (read_path_.empty())
+        game_error_ = T("The chosen file can't be opened or read in place (moved, deleted, on a removed card, or in a cloud folder: copy it to the phone's own storage and choose it again)",
+                        "File yang dipilih tidak bisa dibuka atau dibaca di tempatnya (dipindah, dihapus, di kartu yang sudah dilepas, atau di folder cloud: salin ke penyimpanan HP sendiri lalu pilih lagi)");
       else address_ = s_.game_uri;
     }
     if (read_path_.empty()) {
@@ -501,8 +514,9 @@ class App {
     game_ok_ = !read_path_.empty() && files_reader_.Exists("default.xex");
     game_is_image_ = files_reader_.is_image();  // (S112 FRAMEIOCLEAR) GAME FILES shows it; it stat'ed the root every frame
     if (!read_path_.empty() && !game_ok_)
-      game_error_ = files_reader_.image_error().empty() ? "No default.xex in these game files"
-                                                        : "Not a readable disc image: " + files_reader_.image_error();
+      game_error_ = files_reader_.image_error().empty()
+                          ? T("No default.xex in these game files", "Tidak ada default.xex di file game ini")
+                          : T("Not a readable disc image: ", "Bukan disc image yang bisa dibaca: ") + files_reader_.image_error();
     Log("game files: %s (%s) %s", read_path_.empty() ? "none" : read_path_.c_str(),
         game_from_usb_ ? "USB folder" : "picked", game_ok_ ? "ok" : game_error_.c_str());
     font_tried_ = false, gfont_tex_.Reset();
@@ -733,14 +747,14 @@ class App {
                IM_COL32(240, 161, 0, 230), port);
     }
     y += logo_h + D(28) + byline_extra;
-    if (SlantButton("PLAY", ImVec2(hero_min.x + (hw - play_w) / 2, y), ImVec2(play_w, play_h), !TronZipRunning(), D(44))) Play();
+    if (SlantButton(T("PLAY", "MAIN"), ImVec2(hero_min.x + (hw - play_w) / 2, y), ImVec2(play_w, play_h), !TronZipRunning(), D(44))) Play();
     y += play_h + D(14);
     if (apply) {
-      if (SlantButton("APPLY & PLAY", ImVec2(hero_min.x + (hw - play_w) / 2, y), ImVec2(play_w, apply_h),
+      if (SlantButton(T("APPLY & PLAY", "TERAPKAN & MAIN"), ImVec2(hero_min.x + (hw - play_w) / 2, y), ImVec2(play_w, apply_h),
                       game_ok_ && !TronZipRunning(), D(32)))
         Play();
       y += apply_h + D(4);
-      const char* ap = "New settings apply when the game starts";
+      const char* ap = T("New settings apply when the game starts", "Pengaturan baru berlaku saat game dimulai");
       const ImVec2 ts = ImGui::CalcTextSize(ap);
       ImGui::SetCursorScreenPos(ImVec2(hero_min.x + (hw - std::min(ts.x, hw)) / 2, y));
       ImGui::PushStyleColor(ImGuiCol_Text, kDim);
@@ -749,7 +763,8 @@ class App {
       y += ImGui::GetTextLineHeight() + D(6);
     }
     {
-      const std::string st = game_ok_ ? "Game files: " + GameName() : "Choose your game files to play";
+      const std::string st = game_ok_ ? std::string(T("Game files: ", "File game: ")) + GameName()
+                                    : T("Choose your game files to play", "Pilih file game kamu untuk bermain");
       const ImVec2 ts = ImGui::CalcTextSize(st.c_str());
       ImGui::SetCursorScreenPos(ImVec2(hero_min.x + (hw - std::min(ts.x, hw)) / 2, y));
       ImGui::PushStyleColor(ImGuiCol_Text, game_ok_ ? kDim : kBad);
@@ -760,18 +775,19 @@ class App {
     // The cards: GAME FILES, MODS, UPDATES — each with a one-line summary of what is there (Generals' Home).
     // Portrait: stacked on the band under the hero, below the band's leaning red edge. Landscape: stacked in
     // the band on the left, the hero on the right.
-    const std::string game_summary = game_ok_ ? "Ready: " + GameName() : std::string("No game files yet");
+    const std::string game_summary =
+        game_ok_ ? std::string(T("Ready: ", "Siap: ")) + GameName() : std::string(T("No game files yet", "Belum ada file game"));
     std::string update_summary;
     ImVec4 update_color = kDim;
     switch (update_.state) {
-      case launcher::UpdateInfo::kChecking: update_summary = "Checking..."; break;
-      case launcher::UpdateInfo::kLatest: update_summary = "No newer release"; break;
-      case launcher::UpdateInfo::kFailed: update_summary = "Update check failed"; update_color = kBad; break;
+      case launcher::UpdateInfo::kChecking: update_summary = T("Checking...", "Memeriksa..."); break;
+      case launcher::UpdateInfo::kLatest: update_summary = T("No newer release", "Tidak ada rilis yang lebih baru"); break;
+      case launcher::UpdateInfo::kFailed: update_summary = T("Update check failed", "Pemeriksaan update gagal"); update_color = kBad; break;
       case launcher::UpdateInfo::kAvailable:
-        update_summary = "New release: " + (update_.name.empty() ? update_.tag : update_.name);
+        update_summary = std::string(T("New release: ", "Rilis baru: ")) + (update_.name.empty() ? update_.tag : update_.name);
         update_color = kGood;
         break;
-      default: update_summary = "Check for updates in LOGS AND UPDATES"; break;
+      default: update_summary = T("Check for updates in LOGS AND UPDATES", "Periksa update di LOG DAN UPDATE"); break;
     }
     const float cards_top = landscape_
                                 ? safe_min_.y + std::max(D(10), ((safe_max_.y - TabBarHeight()) - safe_min_.y - cards_h) / 2)
@@ -781,9 +797,9 @@ class App {
       const float y0 = cards_top + (card_h + card_gap) * float(i);
       const float yc = y0 + card_h / 2;
       const float x1 = landscape_ ? band.Right(yc) - D(16) : safe_max_.x - D(16);
-      if (i == 0) NavCard("GAME FILES", game_summary, game_ok_ ? kGood : kBad, kGameFiles, ImVec2(card_x, y0), x1 - card_x, card_h);
-      else if (i == 1) NavCard("MODS", ModsSummary(), kDim, kMods, ImVec2(card_x, y0), x1 - card_x, card_h);
-      else NavCard("UPDATES", update_summary, update_color, kHelp, ImVec2(card_x, y0), x1 - card_x, card_h);
+      if (i == 0) NavCard(T("GAME FILES", "FILE GAME"), game_summary, game_ok_ ? kGood : kBad, kGameFiles, ImVec2(card_x, y0), x1 - card_x, card_h);
+      else if (i == 1) NavCard(T("MODS", "MOD"), ModsSummary(), kDim, kMods, ImVec2(card_x, y0), x1 - card_x, card_h);
+      else NavCard(T("UPDATES", "UPDATE"), update_summary, update_color, kHelp, ImVec2(card_x, y0), x1 - card_x, card_h);
     }
     // The version: at the band's foot (portrait), the screen's bottom right (landscape) — above the tab bar now.
     const float foot_y = safe_max_.y - TabBarHeight() - ImGui::GetTextLineHeight() - D(8);
@@ -810,7 +826,7 @@ class App {
     band.x0 = 0, band.y0 = 0, band.h = safe_min_.y + head, band.straight_left = true;
     band.slant = band.h * 0.5f;
     const float title_x = safe_min_.x + D(16);
-    float title_px = D(32), title_w = MenuTextSize(title_px, kPageNames[page_]).x;
+    float title_px = D(32), title_w = MenuTextSize(title_px, T(kPageNames[page_], kPageNamesId[page_])).x;
     const float room = size.x - title_x - band.slant - D(16);
     if (title_w > room) title_px *= room / title_w, title_w = room;
     band.w = std::clamp(title_x + title_w + D(28) + band.slant, std::min(size.x, D(300)), size.x);
@@ -821,7 +837,9 @@ class App {
     dl->AddLine(ImVec2(0, band.h), ImVec2(band.w - band.slant, band.h), kLineRed, D(2));
     dl->AddLine(ImVec2(band.w, 0), ImVec2(band.w - band.slant, band.h), kLineRed, D(2));
 
-    MenuText(dl, ImVec2(title_x, safe_min_.y + (head - title_px) / 2), title_px, IM_COL32_WHITE, kPageNames[page_]);
+    MenuText(dl, ImVec2(title_x, safe_min_.y + (head - title_px) / 2), title_px, IM_COL32_WHITE,
+             T(kPageNames[page_], kPageNamesId[page_]));
+
 
     // The page: at most ~760 dp wide, centred (landscape gets wider pages, not a different layout).
     const float pad = D(16), max_w = D(760);
@@ -868,12 +886,14 @@ class App {
     dl->AddLine(ImVec2(0, y0), ImVec2(size.x, y0), kLineRed, D(2));
     static constexpr Page kTabs[] = {kHome, kGraphics, kTouch, kLibrary, kHelp};
     static constexpr const char* kTabNames[] = {"HOME", "GRAPHICS", "CONTROLS", "LIBRARY", "HELP"};
+    // v0.6.2: the tab labels in Indonesian (the launcher follows the language).
+    static constexpr const char* kTabNamesId[] = {"BERANDA", "GRAFIS", "KONTROL", "PUSTAKA", "BANTUAN"};
     const int n = int(std::size(kTabs));
     const float w = (safe_max_.x - safe_min_.x) / float(n);
     float px = D(20);  // shrink the labels until the widest fits its cell (a narrow portrait phone)
     for (;;) {
       float widest = 0;
-      for (const char* t : kTabNames) widest = std::max(widest, MenuTextSize(px, t).x);
+      for (int i = 0; i < n; ++i) widest = std::max(widest, MenuTextSize(px, T(kTabNames[i], kTabNamesId[i])).x);
       if (widest <= w - D(12) || px <= D(12)) break;
       px -= 1;
     }
@@ -892,9 +912,9 @@ class App {
                                {x0 + w - D(4) - sk, y0 + h - D(6)}, {x0 + D(4), y0 + h - D(6)}};
         dl->AddConvexPolyFilled(bar, 4, IM_COL32(203, 1, 0, on ? 255 : 120));
       }
-      const ImVec2 ts = MenuTextSize(px, kTabNames[i]);
+      const ImVec2 ts = MenuTextSize(px, T(kTabNames[i], kTabNamesId[i]));
       MenuText(dl, ImVec2(x0 + (w - ts.x) / 2, y0 + (h - ts.y) / 2), px,
-               on ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 160), kTabNames[i]);
+               on ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 160), T(kTabNames[i], kTabNamesId[i]));
       if (pressed) GoPage(tab);
     }
   }
@@ -928,24 +948,24 @@ class App {
 
   // The LIBRARY hub's one-line summaries (the same wording the Home cards use, Generals' Home style).
   std::string GameFilesSummary() const {
-    return game_ok_ ? "Ready: " + GameName() : std::string("No game files yet");
+    return game_ok_ ? std::string(T("Ready: ", "Siap: ")) + GameName() : std::string(T("No game files yet", "Belum ada file game"));
   }
 
   std::string DlcSummary() {
     if (!dlc_scanned_) ScanDlc();
-    return packs_.empty() ? std::string("No packs")
-                          : std::to_string(packs_.size()) + (packs_.size() == 1 ? " pack" : " packs");
+    return packs_.empty() ? std::string(T("No packs", "Belum ada paket"))
+                          : std::to_string(packs_.size()) + (packs_.size() == 1 ? T(" pack", " paket") : T(" packs", " paket"));
   }
 
   std::string Wm30Summary() {
-    if (!game_ok_) return "Choose your game files first";
+    if (!game_ok_) return T("Choose your game files first", "Pilih file game kamu dulu");
     EnsureWm30();
-    if (!wm30_.ok) return "The list could not be read";
-    return std::to_string(wm30_.matches.size()) + " matches";
+    if (!wm30_.ok) return T("The list could not be read", "Daftar tidak bisa dibaca");
+    return std::to_string(wm30_.matches.size()) + T(" matches", " match");
   }
 
   std::string SavesSummary() const {
-    if (!save_exists_) return "No save yet";
+    if (!save_exists_) return T("No save yet", "Belum ada save");
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%d files, %.1f MB", save_files_, double(save_bytes_) / (1024.0 * 1024.0));
     return buf;
@@ -967,8 +987,8 @@ class App {
         for (const auto& e : fs::directory_iterator(dir, ec))
           if (e.is_regular_file(ec)) ++mods_summary_total_;
     }
-    return mods_summary_total_ == 0 ? std::string("No mods yet")
-                                     : std::to_string(mods_summary_total_) + " installed";
+    return mods_summary_total_ == 0 ? std::string(T("No mods yet", "Belum ada mod"))
+                                     : std::to_string(mods_summary_total_) + T(" installed", " terpasang");
   }
   std::chrono::steady_clock::time_point mods_summary_checked_{};
   int mods_summary_total_ = 0;
@@ -984,18 +1004,18 @@ class App {
   // The LIBRARY hub: GAME FILES, DLC, MODS, 30 YEARS and SAVES as cards with a live one-line summary each,
   // so the player sees what is there before opening it (Generals' Home). The content pages are unchanged.
   void LibraryPage() {
-    GroupTitle("LIBRARY");
+    GroupTitle(T("LIBRARY", "PUSTAKA"));
     auto card = [&](const char* title, const std::string& summary, ImVec4 color, Page page) {
       const ImVec2 pos = ImGui::GetCursorScreenPos();
       const float w = ImGui::GetContentRegionAvail().x;
       NavCard(title, summary, color, page, pos, w, D(84));
       ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + D(84) + D(10)));
     };
-    card("GAME FILES", GameFilesSummary(), game_ok_ ? kGood : kBad, kGameFiles);
+    card(T("GAME FILES", "FILE GAME"), GameFilesSummary(), game_ok_ ? kGood : kBad, kGameFiles);
     card("DLC", DlcSummary(), kDim, kDlc);
-    card("MODS", ModsSummary(), kDim, kMods);
-    card("30 YEARS", Wm30Summary(), kDim, kWm30);
-    card("SAVES", SavesSummary(), kDim, kSaves);
+    card(T("MODS", "MOD"), ModsSummary(), kDim, kMods);
+    card(T("30 YEARS", "30 TAHUN"), Wm30Summary(), kDim, kWm30);
+    card(T("SAVES", "SAVE"), SavesSummary(), kDim, kSaves);
   }
 
   // Touch: a vertical drag scrolls the page and cancels the press it began on (ImGui has no touch scrolling); S112 SCROLLFEEL: the page
@@ -1047,7 +1067,7 @@ class App {
     char fmt[64];
     std::snprintf(fmt, sizeof(fmt), "%%d%%%% (%dx%d)", rw, rh);
     int pct = shown;
-    if (Slider("Render scale", pct, 50, 400, fmt)) {
+    if (Slider(T("Render scale", "Skala render"), pct, 50, 400, fmt)) {
       pct = std::clamp((pct + 2) / 5 * 5, 50, 400);  // 5% steps
       if (pct != s_.render_percent) {
         s_.render_percent = pct;
@@ -1057,9 +1077,11 @@ class App {
       }
     }
     if (s_.render_percent == 0)
-      Note("Follows the resolution above. Drag to fine-tune it; picking a preset or a resolution follows it again.");
+      Note(T("Follows the resolution above. Drag to fine-tune it; picking a preset or a resolution follows it again.",
+                 "Mengikuti resolusi di atas. Seret untuk menyetelnya; memilih preset atau resolusi akan mengikutinya lagi."));
     else
-      Note("Applies when the game starts; changing it prepares the shaders once at the next PLAY.");
+      Note(T("Applies when the game starts; changing it prepares the shaders once at the next PLAY.",
+                 "Berlaku saat game dimulai; mengubahnya menyiapkan shader sekali saat MAIN berikutnya."));
   }
 
   // The APPLY & PLAY bar at a section page's foot: a black plate with a red rule, the note and the red slant
@@ -1071,9 +1093,9 @@ class App {
     dl->AddLine(pos, ImVec2(pos.x + w, pos.y), kLineRed, D(2));
     ImGui::SetCursorScreenPos(ImVec2(pos.x + D(12), pos.y + D(6)));
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-    ImGui::TextUnformatted("Settings changed: they apply when the game starts.");
+    ImGui::TextUnformatted(T("Settings changed: they apply when the game starts.", "Pengaturan berubah: berlaku saat game dimulai."));
     ImGui::PopStyleColor();
-    if (SlantButton("APPLY & PLAY", ImVec2(pos.x + D(12), pos.y + D(32)), ImVec2(w - D(24), D(46)),
+    if (SlantButton(T("APPLY & PLAY", "TERAPKAN & MAIN"), ImVec2(pos.x + D(12), pos.y + D(32)), ImVec2(w - D(24), D(46)),
                     game_ok_ && !TronZipRunning(), D(28)))
       Play();
   }
@@ -1252,28 +1274,33 @@ class App {
   }
 
   void GameFilesPage() {
-    GroupTitle("YOUR GAME");
+    GroupTitle(T("YOUR GAME", "GAME KAMU"));
     if (game_ok_) {
-      ImGui::TextColored(kGood, "Ready: %s", GameName().c_str());
-      Note(game_from_usb_ ? "From the USB folder (below)." : "The file you chose. The app keeps permission to read it.");
-      Note(game_is_image_ ? "Disc image (.iso)" : "Extracted game folder");
+      ImGui::TextColored(kGood, T("Ready: %s", "Siap: %s"), GameName().c_str());
+      Note(game_from_usb_ ? T("From the USB folder (below).", "Dari folder USB (di bawah).")
+                          : T("The file you chose. The app keeps permission to read it.",
+                              "File yang kamu pilih. Aplikasi tetap punya izin membacanya."));
+      Note(game_is_image_ ? T("Disc image (.iso)", "Disc image (.iso)") : T("Extracted game folder", "Folder game hasil ekstrak"));
     } else {
-      ImGui::TextColored(kBad, "%s", game_error_.empty() ? "No game files yet" : game_error_.c_str());
+      ImGui::TextColored(kBad, "%s", game_error_.empty() ? T("No game files yet", "Belum ada file game") : game_error_.c_str());
     }
     ImGui::Dummy(ImVec2(0, D(6)));
-    Note("Your own WWE 2K14 for Xbox 360, as a disc image (.iso). Nothing from the game comes with this app.");
+    Note(T("Your own WWE 2K14 for Xbox 360, as a disc image (.iso). Nothing from the game comes with this app.",
+               "WWE 2K14 milikmu sendiri untuk Xbox 360, sebagai disc image (.iso). Tidak ada bagian game yang disertakan aplikasi ini."));
     ImGui::Dummy(ImVec2(0, D(6)));
-    if (Button("CHOOSE GAME FILE (.ISO)")) platform::PickGameFile();
-    if (!s_.game_uri.empty() && Button("FORGET THE CHOSEN FILE")) {
+    if (Button(T("CHOOSE GAME FILE (.ISO)", "PILIH FILE GAME (.ISO)"))) platform::PickGameFile();
+    if (!s_.game_uri.empty() && Button(T("FORGET THE CHOSEN FILE", "LUPAKAN FILE YANG DIPILIH"))) {
       s_.game_uri.clear(), s_.game_name.clear();
       Save();
       RefreshGame();
     }
-    GroupTitle("OR COPY IT OVER USB");
-    Note("Connect the phone to a PC and copy the .iso (or the extracted game folder's contents) into:");
+    GroupTitle(T("OR COPY IT OVER USB", "ATAU SALIN LEWAT USB"));
+    Note(T("Connect the phone to a PC and copy the .iso (or the extracted game folder's contents) into:",
+           "Hubungkan HP ke PC lalu salin .iso (atau isi folder game hasil ekstrak) ke:"));
     ImGui::TextWrapped("%s", U8(UsbGameDir()).c_str());  // S113 ANDSTORE: the folder in use
-    Note("A chosen file is used first; without one, the app looks in that folder.");
-    if (Button("LOOK AGAIN")) RefreshGame();
+    Note(T("A chosen file is used first; without one, the app looks in that folder.",
+           "File yang dipilih dipakai dulu; kalau tidak ada, aplikasi mencari di folder itu."));
+    if (Button(T("LOOK AGAIN", "LIHAT LAGI"))) RefreshGame();
   }
 
   // Session 72 (Android drivers): the chosen driver must still be in the app (an update can drop one), and a trial
@@ -1339,7 +1366,8 @@ class App {
     Log("driver: removed %s (%s)%s", d.folder.c_str(), name.c_str(), ec ? (" - " + ec.message()).c_str() : "");
     if (s_.driver == id) s_.driver.clear(), Save();
     ScanDrivers();
-    ShowToast(ec ? "Could not remove " + name : "Removed " + name);
+    ShowToast(ec ? std::string(T("Could not remove ", "Tidak bisa menghapus ")) + name
+                  : std::string(T("Removed ", "Dihapus ")) + name);
   }
   void CheckDriver() {
     std::error_code ec;
@@ -1357,7 +1385,9 @@ class App {
       fs::remove(DriverTrialPath(), ec);
       if (!s_.driver.empty()) {
         Log("driver: %s did not get the game running last time: back to the phone's driver", s_.driver.c_str());
-        ShowToast(std::string(DriverName(s_.driver)) + " did not start the game: back to your phone's own driver");
+        ShowToast(std::string(DriverName(s_.driver)) +
+                    T(" did not start the game: back to your phone's own driver",
+                      " tidak memulai game: kembali ke driver bawaan HP"));
         s_.driver.clear();
         Save();
       }
@@ -1405,20 +1435,24 @@ class App {
 
   void GraphicsPage() {
     if (!driver_ask_.empty()) {  // Session 73 (idea 10)
-      GroupTitle("YOUR LAST GAME");
-      Note(("Did the game look right with " + DriverName(driver_ask_) +
-            "? White or missing textures, wrong colours or broken models mean this driver draws wrongly on this phone.")
+      GroupTitle(T("YOUR LAST GAME", "GAME TERAKHIR KAMU"));
+      Note((std::string(T("Did the game look right with ", "Apakah gamenya terlihat benar dengan ")) + DriverName(driver_ask_) +
+            T("? White or missing textures, wrong colours or broken models mean this driver draws wrongly on this phone.",
+              "? Tekstur putih atau hilang, warna salah, atau model rusak berarti driver ini menggambar dengan salah di HP ini."))
                .c_str());
-      if (Button("YES, IT LOOKED RIGHT")) {
+      if (Button(T("YES, IT LOOKED RIGHT", "YA, TERLIHAT BENAR"))) {
         IdListAdd(s_.drivers_ok, driver_ask_);
         Log("driver: %s looked right (the player)", driver_ask_.c_str());
         driver_ask_.clear();
         Save();
       }
-      if (Button("NO, IT LOOKED BROKEN")) {
+      if (Button(T("NO, IT LOOKED BROKEN", "TIDAK, TERLIHAT RUSAK"))) {
         IdListAdd(s_.drivers_bad, driver_ask_);
         Log("driver: %s looked broken (the player): back to the phone's driver", driver_ask_.c_str());
-        ShowToast(DriverName(driver_ask_) + " is marked as drawing wrongly here: back to your phone's own driver", 8000);
+        ShowToast(DriverName(driver_ask_) +
+                      T(" is marked as drawing wrongly here: back to your phone's own driver",
+                        " ditandai menggambar dengan salah di sini: kembali ke driver bawaan HP"),
+                    8000);
         if (s_.driver == driver_ask_) s_.driver.clear();
         driver_ask_.clear();
         Save();
@@ -1462,12 +1496,12 @@ class App {
     };
     Pair(
         [&] {
-          GroupTitle("PRESET");  // v0.6.0: LOW / MEDIUM / HIGH write the full graphics config at once
+          GroupTitle(T("PRESET", "PRESET"));  // v0.6.0: LOW / MEDIUM / HIGH write the full graphics config at once
           const int preset_match = PresetMatch(s_);
-          if (Choice("AUTO  (default)", s_.quality_tier == 0)) LeaveLow(0);
+          if (Choice(T("AUTO  (default)", "OTOMATIS  (bawaan)"), s_.quality_tier == 0)) LeaveLow(0);
           for (int i = 0; i < kPresetCount; ++i) {
             const Preset& p = kPresets[i];
-            if (Choice(p.name, s_.quality_tier != 0 && preset_match == i, p.note)) {
+            if (Choice(T(p.name, p.name_id), s_.quality_tier != 0 && preset_match == i, T(p.note, p.note_id))) {
               if (i == 0) {  // LOW: the crowd it moves is given back on the way out if untouched (as before)
                 if (s_.quality_tier != 1) low_prev_crowd_ = s_.crowd_density;
                 ApplyPreset(s_, 0);  // (also clears the render-scale override: the slider follows the preset again)
@@ -1481,99 +1515,118 @@ class App {
               Log("settings: preset %s applied", p.name);
             }
           }
-          if (preset_match < 0 && s_.quality_tier != 0) Note("CUSTOM: your settings don't match a preset. Pick one to apply it.");
+          if (preset_match < 0 && s_.quality_tier != 0)
+            Note(T("CUSTOM: your settings don't match a preset. Pick one to apply it.",
+                 "KUSTOM: pengaturanmu tidak cocok dengan preset mana pun. Pilih satu untuk menerapkannya."));
         },
         [&] {
-          GroupTitle("RESOLUTION");
+          GroupTitle(T("RESOLUTION", "RESOLUSI"));
           for (int i = 0; i < kResolutionCount; ++i) {
-            const std::string label = std::string(kResolutions[i].name) + (i == kDefaultResolution ? "  (default)" : "") +
-                                      (kResolutions[i].resolution == 1 ? "  (heavy)" : "");
+            const std::string label = std::string(kResolutions[i].name) + (i == kDefaultResolution ? T("  (default)", "  (bawaan)") : "") +
+                                      (kResolutions[i].resolution == 1 ? T("  (heavy)", "  (berat)") : "");
             if (Choice(label.c_str(), s_.resolution == i)) s_.resolution = i, s_.render_percent = 0, Save();
           }
           RenderScaleSlider();  // v0.6.0: the fine tune next to the row (the row is the one-tap size)
         });
     Pair(
         [&] {
-          GroupTitle("FRAME RATE");
+          GroupTitle(T("FRAME RATE", "FRAME RATE"));
           for (const auto& f : kFrameRates)
-            if (Choice(f.name, s_.frame_rate == f.value, f.note)) s_.frame_rate = f.value, Save();
-          GroupTitle("FPS LOCK");  // v0.6.0: the cap that holds the rate steady
+            if (Choice(T(f.name, f.name_id), s_.frame_rate == f.value, T(f.note, f.note_id))) s_.frame_rate = f.value, Save();
+          GroupTitle(T("FPS LOCK", "KUNCI FPS"));  // v0.6.0: the cap that holds the rate steady
           // v0.6.0: LOW offers 30 and 60 only (30 is the lowest); the other
           // presets and tweaked settings offer all four. LOW's own lock is
           // 30, so the current choice is never one of the hidden ones.
           const int lock_preset = PresetMatch(s_);
           for (const auto& l : kFpsLocks)
             if (FpsLockShown(lock_preset, l.value) &&
-                Choice(l.name, s_.fps_lock == l.value, l.note))
+                Choice(T(l.name, l.name_id), s_.fps_lock == l.value, T(l.note, l.note_id)))
               s_.fps_lock = l.value, Save();
           if (lock_preset == 0)
-            Note("LOW offers 30 and 60 only: 30 is the steadiest on a weak phone.");
-          Note("Caps the frame rate so it holds steady instead of swinging. While set, it wins over FRAME RATE's step rate; the entrance look still follows FRAME RATE. Takes effect when the game starts.");
+            Note(T("LOW offers 30 and 60 only: 30 is the steadiest on a weak phone.",
+                 "RENDAH hanya menyediakan 30 dan 60: 30 paling stabil di HP yang lemah."));
+          Note(T("Caps the frame rate so it holds steady instead of swinging. While set, it wins over FRAME RATE's step rate; the entrance look still follows FRAME RATE. Takes effect when the game starts.",
+               "Membatasi frame rate supaya stabil, tidak naik-turun. Saat dipasang, ia mengalahkan step rate FRAME RATE; tampilan entrance tetap mengikuti FRAME RATE. Berlaku saat game dimulai."));
         },
         [&] {
-          GroupTitle("UPSCALING");
-          if (Toggle("SGSR Upscaling", s_.sgsr)) Save();
+          GroupTitle(T("UPSCALING", "UPSCALING"));
+          if (Toggle(T("SGSR Upscaling", "SGSR Upscaling"), s_.sgsr)) Save();
         });
     Pair(
         [&] {
-          GroupTitle("SCREEN SHAPE");
+          GroupTitle(T("SCREEN SHAPE", "BENTUK LAYAR"));
           if (Choice("16:9", s_.aspect == 0)) s_.aspect = 0, Save();
-          if (Choice("FILL THE SCREEN", s_.aspect == 1, "Widens the view without stretching it. Still new: watch the far edges for anything popping in and out. Menus stay 16:9."))
+          if (Choice(T("FILL THE SCREEN", "ISI LAYAR"), s_.aspect == 1,
+                     T("Widens the view without stretching it. Still new: watch the far edges for anything popping in and out. Menus stay 16:9.",
+                       "Melebarkan tampilan tanpa meregangkannya. Masih baru: perhatikan pinggir layar, mungkin ada yang muncul-hilang. Menu tetap 16:9.")))
             s_.aspect = 1, Save();
         },
         [&] {
           // Session 85: the PC launcher's SHADOWS, DEPTH OF FIELD and CROWD DENSITY (Jarrod's order).
-          GroupTitle("EFFECTS");
-          if (Toggle("Shadows", s_.shadows)) Save();
-          if (Toggle("Depth of field", s_.depth_of_field)) Save();
-          if (Toggle("Vintage look (retro arenas)", s_.film_grain)) Save();  // S100 parity S3; S103 VTG2: sepia + darkening + grain + dark edges, one switch
-          if (Slider("Crowd density", s_.crowd_density, 0, 100, "%d%%")) {
+          GroupTitle(T("EFFECTS", "EFEK"));
+          if (Toggle(T("Shadows", "Bayangan"), s_.shadows)) Save();
+          if (Toggle(T("Depth of field", "Depth of field"), s_.depth_of_field)) Save();
+          if (Toggle(T("Vintage look (retro arenas)", "Tampilan vintage (arena retro)"), s_.film_grain)) Save();  // S100 parity S3; S103 VTG2: sepia + darkening + grain + dark edges, one switch
+          if (Slider(T("Crowd density", "Kepadatan penonton"), s_.crowd_density, 0, 100, "%d%%")) {
             s_.crowd_density = (std::clamp(s_.crowd_density, 0, 100) + 5) / 10 * 10;
             Save();
           }
-          Note("100% is the normal look; 0% is an empty arena. Takes effect when the game starts.");
+          Note(T("100% is the normal look; 0% is an empty arena. Takes effect when the game starts.",
+                 "100% tampilan normal; 0% arena kosong. Berlaku saat game dimulai."));
         });
     Pair(
         [&] {
-          GroupTitle("LANGUAGE");
+          GroupTitle(T("LANGUAGE", "BAHASA"));
           for (const auto& l : kLanguages)
-            if (Choice(l.name, s_.language == l.id)) s_.language = l.id, Save();
+            if (Choice(T(l.name, l.name_id), s_.language == l.id)) {
+              // The launcher switches at once: the language row only changes s_.language and saves it,
+              // and T() reads it on the next frame. The lines that are stored, not drawn (the Indonesian
+              // note, the last run, the phone check), are refreshed here so they follow too.
+              s_.language = l.id, Save();
+              RefreshIndonesianNote();
+              if (!last_run_.empty()) last_run_ = check::LastRun(files_, -1, true);
+              if (!check_.empty()) RunCheck();
+            }
           if (s_.language == indonesian::kLanguageId && !indonesian_note_.empty()) Note(indonesian_note_.c_str());
         },
         [&] {
           // Session 90 (Jarrod): the PC launcher's Advanced TRUE NATIVE, on the phone too. S101 (Jarrod, 2026-11-13: "yes hide true
           // native"): hidden; owner mode draws everything, the setting stays on (mobile_settings.h forces it on load).
-          GroupTitle("TEXTURE FILTERING");
+          GroupTitle(T("TEXTURE FILTERING", "FILTER TEKSTUR"));
           static constexpr const char* kFilters[] = {"STANDARD", "8X", "16X"};
+          static constexpr const char* kFiltersId[] = {"STANDAR", "8X", "16X"};
           ImGui::PushID("tf");
           for (int i = 0; i < 3; ++i)
-            if (Choice(kFilters[i], s_.texture_filter == i)) s_.texture_filter = i, Save();
+            if (Choice(T(kFilters[i], kFiltersId[i]), s_.texture_filter == i)) s_.texture_filter = i, Save();
           ImGui::PopID();
-          Note("The one setting that applies at once, even while playing. Everything else on this page applies when the game starts.");
+          Note(T("The one setting that applies at once, even while playing. Everything else on this page applies when the game starts.",
+               "Satu-satunya pengaturan yang langsung berlaku, bahkan saat bermain. Semua yang lain di halaman ini berlaku saat game dimulai."));
         });
     ImGui::PopStyleVar();
-    GroupTitle("GRAPHICS DRIVER");
+    GroupTitle(T("GRAPHICS DRIVER", "DRIVER GRAFIS"));
     // Generals' driver picker: the phone's GPU sits next to the choice, as the info the choice is made on.
-    Note(("Your GPU: " + (GpuName().empty() ? std::string("not read yet") : GpuName()) + ".").c_str());
-    if (Choice("YOUR PHONE'S OWN DRIVER  (default)", s_.driver.empty())) s_.driver.clear(), Save();
+    Note((std::string(T("Your GPU: ", "GPU kamu: ")) + (GpuName().empty() ? std::string(T("not read yet", "belum dibaca")) : GpuName()) + ".").c_str());
+    if (Choice(T("YOUR PHONE'S OWN DRIVER  (default)", "DRIVER BAWAAN HP  (bawaan)"), s_.driver.empty())) s_.driver.clear(), Save();
     for (size_t i = 0; i < std::size(kDrivers); ++i) {
       const auto& d = kDrivers[i];
       if (i >= driver_bundled_.size() || !driver_bundled_[i]) continue;
       if (Choice(d.name, s_.driver == d.file)) s_.driver = d.file, Save();
-      Note(d.note);
-      if (IdListHas(s_.drivers_bad, d.file)) Note("You said it drew wrongly on this phone.");
+      Note(T(d.note, d.note_id));
+      if (IdListHas(s_.drivers_bad, d.file)) Note(T("You said it drew wrongly on this phone.", "Kamu bilang driver ini menggambar dengan salah di HP ini."));
     }
     // Part 8: the player's own drivers.
     const UserDriver* remove = nullptr;
     for (const auto& d : user_drivers_) {
       const std::string id = kUserDriverPrefix + d.folder;
       ImGui::PushID(d.folder.c_str());
-      if (Choice((d.name + "  (yours)").c_str(), s_.driver == id)) s_.driver = id, Save();
+      if (Choice((d.name + T("  (yours)", "  (milikmu)")).c_str(), s_.driver == id)) s_.driver = id, Save();
       std::string about = d.description;
       if (!d.version.empty()) about += (about.empty() ? "" : " ") + std::string("(") + d.version + ")";
-      if (!d.author.empty()) about += (about.empty() ? "By " : ". By ") + d.author;
-      Note(((about.empty() ? std::string() : about + ". ") + "You added this one; it is not tested by the project.").c_str());
-      if (s_.driver == id && Button("REMOVE THIS DRIVER")) remove = &d;
+      if (!d.author.empty()) about += (about.empty() ? (Ind() ? "Oleh " : "By ") : (Ind() ? ". Oleh " : ". By ")) + d.author;
+      Note(((about.empty() ? std::string() : about + ". ") +
+            T("You added this one; it is not tested by the project.", "Kamu yang menambahkan ini; belum diuji oleh proyek ini."))
+               .c_str());
+      if (s_.driver == id && Button(T("REMOVE THIS DRIVER", "HAPUS DRIVER INI"))) remove = &d;
       ImGui::PopID();
     }
     if (remove) RemoveUserDriver(*remove);
@@ -1581,49 +1634,57 @@ class App {
     // releases (ARMSX2's list and the other public packs — Turnip, MaliSX2/PanVK, MdiEx/RADV Xclipse, Qualcomm).
     // A pack downloads and imports through DriverImport, like a picked file, into getFilesDir()/drivers/; the
     // phone's own driver stays the default and a pack is opt-in, with the trial and the fallback watching it.
-    GroupTitle("MORE DRIVERS");
+    GroupTitle(T("MORE DRIVERS", "DRIVER LAINNYA"));
     {
       const std::string gpu = GpuName();
       const driver_feed::GpuFamily family = driver_feed::DetectFamily(gpu);
       const int adreno_model = driver_feed::AdrenoModel(gpu);
       const int mali_model = driver_feed::MaliModel(gpu);
-      Note(driver_feed::FamilyNote(family, adreno_model, mali_model).c_str());
+      Note(driver_feed::FamilyNote(family, adreno_model, mali_model, Ind()).c_str());
       const std::vector<driver_feed::FeedSource> sources =
           driver_feed::SourcesFor(family, adreno_model, mali_model);
       if (!sources.empty()) {
         if (!feed_checked_) {
-          if (Button("CHECK FOR DRIVERS")) FetchDriverFeed();
+          if (Button(T("CHECK FOR DRIVERS", "PERIKSA DRIVER"))) FetchDriverFeed();
         } else if (feed_pending_ > 0) {
-          Note("Checking GitHub for the newest packs...");
+          Note(T("Checking GitHub for the newest packs...", "Memeriksa GitHub untuk paket terbaru..."));
         } else if (feed_offers_.empty()) {
-          Note("GitHub had no pack for this GPU just now.");
-          if (Button("CHECK AGAIN")) FetchDriverFeed();
+          Note(T("GitHub had no pack for this GPU just now.", "GitHub tidak punya paket untuk GPU ini sekarang."));
+          if (Button(T("CHECK AGAIN", "PERIKSA LAGI"))) FetchDriverFeed();
         } else {
-          if (!feed_downloading_.empty()) Note(("Downloading " + feed_downloading_ + "...").c_str());
+          if (!feed_downloading_.empty()) Note((std::string(T("Downloading ", "Mengunduh ")) + feed_downloading_ + "...").c_str());
           for (const auto& o : feed_offers_) {
             ImGui::PushID(o.url.c_str());
-            Note((o.name + " " + o.version + " (" + o.repo + ")" + (o.recommended ? " - recommended" : "") + ". " +
-                  o.note)
+            Note((o.name + " " + o.version + " (" + o.repo + ")" + (o.recommended ? T(" - recommended", " - direkomendasikan") : "") + ". " +
+                  (Ind() ? o.note_id : o.note))
                      .c_str());
-            if (feed_downloading_.empty() && Button(("GET " + o.name + " " + o.version).c_str())) {
+            if (feed_downloading_.empty() && Button((std::string(T("GET ", "AMBIL ")) + o.name + " " + o.version).c_str())) {
               feed_downloading_ = o.asset;
               platform::DownloadDriver(o.url, o.sha256);
             }
             ImGui::PopID();
           }
-          if (feed_downloading_.empty() && Button("CHECK AGAIN")) FetchDriverFeed();
+          if (feed_downloading_.empty() && Button(T("CHECK AGAIN", "PERIKSA LAGI"))) FetchDriverFeed();
         }
-        Note("After it downloads, the pack is added above and chosen. Try another driver if the picture is wrong "
-             "or slow — one that does not suit your phone is skipped, and a game that does not start with it "
-             "goes back to your phone's own driver next time.");
+        Note(T("After it downloads, the pack is added above and chosen. Try another driver if the picture is wrong "
+               "or slow — one that does not suit your phone is skipped, and a game that does not start with it "
+               "goes back to your phone's own driver next time.",
+               "Setelah terunduh, paket ditambahkan di atas dan dipilih. Coba driver lain kalau gambarnya salah "
+               "atau lambat — driver yang tidak cocok dengan HP kamu dilewati, dan game yang tidak bisa dimulai "
+               "dengan driver itu kembali ke driver bawaan HP lain kali."));
       }
     }
-    if (Button("ADD YOUR OWN DRIVER (.ZIP OR .SO)")) platform::ImportDriver(platform::DriversDir());
-    Note("A driver package as Android emulators' driver managers use them (a .zip with the driver and its meta.json), "
-         "or the driver's .so on its own, for 64-bit ARM. It is copied into the app.");
-    Note("Try another driver if the picture is wrong or slow. One that does not suit your phone is skipped "
-         "(the game uses your phone's own driver), and if the game does not start with it, the launcher goes back "
-         "to your phone's own driver next time.");
+    if (Button(T("ADD YOUR OWN DRIVER (.ZIP OR .SO)", "TAMBAH DRIVER SENDIRI (.ZIP ATAU .SO)"))) platform::ImportDriver(platform::DriversDir());
+    Note(T("A driver package as Android emulators' driver managers use them (a .zip with the driver and its meta.json), "
+           "or the driver's .so on its own, for 64-bit ARM. It is copied into the app.",
+           "Paket driver seperti yang dipakai manajer driver emulator Android (file .zip berisi driver dan meta.json-nya), "
+           "atau file .so driver itu sendiri, untuk ARM 64-bit. Paket disalin ke dalam aplikasi."));
+    Note(T("Try another driver if the picture is wrong or slow. One that does not suit your phone is skipped "
+           "(the game uses your phone's own driver), and if the game does not start with it, the launcher goes back "
+           "to your phone's own driver.",
+           "Coba driver lain kalau gambarnya salah atau lambat. Driver yang tidak cocok dengan HP kamu dilewati "
+           "(game memakai driver bawaan HP), dan kalau game tidak bisa dimulai dengan driver itu, launcher kembali "
+           "ke driver bawaan HP."));
   }
 
   // S112 SCROLLFEEL review: the page draws at the panel's rate while it scrolls, so the moved-controls file is looked at when its answer
@@ -1636,33 +1697,40 @@ class App {
   }
   bool touch_layout_saved_ = false;
   void TouchPage() {
-    GroupTitle("SHOW TOUCH CONTROLS");
+    GroupTitle(T("SHOW TOUCH CONTROLS", "TAMPILKAN KONTROL SENTUH"));
     static constexpr const char* kModes[] = {"AUTOMATIC (hidden with a controller)", "ALWAYS", "OFF"};
+    static constexpr const char* kModesId[] = {"OTOMATIS (tersembunyi saat ada controller)", "SELALU", "MATI"};
     for (int i = 0; i < 3; ++i)
-      if (Choice(kModes[i], s_.touch_mode == i)) s_.touch_mode = i, Save();
-    GroupTitle("LOOK AND FEEL");
-    if (Slider("Size", s_.touch_size, 60, 150, "%d%%")) Save();
-    if (Slider("Opacity", s_.touch_opacity, 20, 100, "%d%%")) Save();
-    if (Toggle("Vibrate on press", s_.touch_vibrate, "A short buzz for each button")) Save();
+      if (Choice(T(kModes[i], kModesId[i]), s_.touch_mode == i)) s_.touch_mode = i, Save();
+    GroupTitle(T("LOOK AND FEEL", "TAMPILAN DAN NUANSA"));
+    if (Slider(T("Size", "Ukuran"), s_.touch_size, 60, 150, "%d%%")) Save();
+    if (Slider(T("Opacity", "Opasitas"), s_.touch_opacity, 20, 100, "%d%%")) Save();
+    if (Toggle(T("Vibrate on press", "Getar saat ditekan"), s_.touch_vibrate, T("A short buzz for each button", "Getaran singkat untuk tiap tombol"))) Save();
     // S114 PADVIS: the menu touch (default on, as the PC mouse); the game reads --wwe2k14_menu_touch (src\touch_padvis.h).
-    GroupTitle("MENUS");
-    if (Toggle("MENU TOUCH", s_.menu_touch,
-               "Tap a menu item to pick it, tap it again to go in. The touch controls hide on the menus; the small controller icon in "
-               "the corner brings them back. Off: the touch controls show on the menus too"))
+    GroupTitle(T("MENUS", "MENU"));
+    if (Toggle(T("MENU TOUCH", "SENTUH MENU"), s_.menu_touch,
+               T("Tap a menu item to pick it, tap it again to go in. The touch controls hide on the menus; the small controller icon in "
+                 "the corner brings them back. Off: the touch controls show on the menus too",
+                 "Ketuk item menu untuk memilihnya, ketuk lagi untuk masuk. Kontrol sentuh bersembunyi di menu; ikon controller kecil di "
+                 "pojok membawanya kembali. Mati: kontrol sentuh tampil di menu juga")))
       Save();
     // Session 74 (players asked for it): drag the controls to new places (TouchEditActivity saves the file; in a game,
     // Back -> MOVE TOUCH CONTROLS does the same).
-    GroupTitle("POSITIONS");
-    if (Button("MOVE THE CONTROLS")) platform::EditTouchLayout(s_.touch_size, s_.touch_opacity);
-    if (touch_layout_saved_ && Button("PUT THE CONTROLS BACK")) {
+    GroupTitle(T("POSITIONS", "POSISI"));
+    if (Button(T("MOVE THE CONTROLS", "PINDAHKAN KONTROL"))) platform::EditTouchLayout(s_.touch_size, s_.touch_opacity);
+    if (touch_layout_saved_ && Button(T("PUT THE CONTROLS BACK", "KEMBALIKAN KONTROL"))) {
       std::error_code ec;
       fs::remove(TouchLayoutPath(), ec);
       ReadTouchLayout();
     }
-    Note("Drag a control to where your thumb wants it (A B X Y move together); tap a control and slide the bar above it "
-         "to change its own size. Then DONE. In a game, Back opens the same editor (MOVE TOUCH CONTROLS).");
-    Note("An Xbox layout drawn over the game: sticks, d-pad, A B X Y, bumpers, triggers, stick clicks, and Start / "
-         "View at the top centre. A connected controller hides it (automatic).");
+    Note(T("Drag a control to where your thumb wants it (A B X Y move together); tap a control and slide the bar above it "
+           "to change its own size. Then DONE. In a game, Back opens the same editor (MOVE TOUCH CONTROLS).",
+           "Seret kontrol ke tempat yang diinginkan jempolmu (A B X Y bergerak bersama); ketuk kontrol lalu geser bar di atasnya "
+           "untuk mengubah ukurannya sendiri. Lalu DONE. Di dalam game, Back membuka editor yang sama (MOVE TOUCH CONTROLS)."));
+    Note(T("An Xbox layout drawn over the game: sticks, d-pad, A B X Y, bumpers, triggers, stick clicks, and Start / "
+           "View at the top centre. A connected controller hides it (automatic).",
+           "Layout Xbox yang digambar di atas game: stick, d-pad, A B X Y, bumper, trigger, klik stick, dan Start / "
+           "View di tengah atas. Controller yang terhubung menyembunyikannya (otomatis)."));
   }
 
   void ScanDlc() {
@@ -1691,14 +1759,15 @@ class App {
   }
 
   void DlcPage() {
-    GroupTitle("DOWNLOADABLE CONTENT");
-    if (Toggle("Use DLC", s_.dlc, "Packs below load with the game")) Save();
-    if (Button("ADD DLC FILES", !FolderChanging())) platform::AddDlc(DlcDir());  // (S113 ANDSTORE review: not into a folder that is moving)
-    Note(("Pick the packs as they sit on the console's drive (copied with FATXplorer, for example). They are copied into " +
-          U8(DlcDir()) + "; over USB, put them there yourself.").c_str());
-    if (Button("LOOK AGAIN")) ScanDlc();
-    GroupTitle("PACKS");
-    if (packs_.empty()) Note("No packs yet.");
+    GroupTitle(T("DOWNLOADABLE CONTENT", "KONTEN UNDUHAN"));
+    if (Toggle(T("Use DLC", "Pakai DLC"), s_.dlc, T("Packs below load with the game", "Paket di bawah dimuat bersama game"))) Save();
+    if (Button(T("ADD DLC FILES", "TAMBAH FILE DLC"), !FolderChanging())) platform::AddDlc(DlcDir());  // (S113 ANDSTORE review: not into a folder that is moving)
+    Note((std::string(T("Pick the packs as they sit on the console's drive (copied with FATXplorer, for example). They are copied into ",
+                       "Pilih paket seperti apa adanya di drive konsol (disalin dengan FATXplorer, misalnya). Paket disalin ke ")) +
+          U8(DlcDir()) + T("; over USB, put them there yourself.", "; lewat USB, taruh sendiri di sana.")).c_str());
+    if (Button(T("LOOK AGAIN", "LIHAT LAGI"))) ScanDlc();
+    GroupTitle(T("PACKS", "PAKET"));
+    if (packs_.empty()) Note(T("No packs yet.", "Belum ada paket."));
     std::vector<int> off = ParseIds(s_.dlc_off);
     for (size_t i = 0; i < packs_.size(); ++i) {
       const auto& p = packs_[i];
@@ -1706,7 +1775,7 @@ class App {
       bool on = ready && std::find(off.begin(), off.end(), p.pack_id) == off.end();
       const std::string title = (p.package && !p.package_name.empty() ? p.package_name : p.folder) +
                                 (p.pack_id >= 0 ? "  (pack " + std::to_string(p.pack_id) + ")" : "");
-      const std::string note = ready ? (pack_names_[i].empty() ? std::string("ready") : pack_names_[i])
+      const std::string note = ready ? (pack_names_[i].empty() ? std::string(T("ready", "siap")) : pack_names_[i])
                                      : std::string(wwe2k14::dlc::StatusName(p.status)) + ": " + p.reason;
       ImGui::PushID(int(i));
       ImGui::BeginDisabled(!ready || !s_.dlc);
@@ -1743,46 +1812,54 @@ class App {
   // Session 98 (first phone test: the viewer's VIDEOS panel said "No tron export found"): the PC launcher's Build previews, for the
   // phone. The game runs once in its tron export mode (src\tron_export.h: pictures + MP4 videos) and comes back by itself.
   void TronsGroup() {
-    GroupTitle("TRON PREVIEWS");
+    GroupTitle(T("TRON PREVIEWS", "PREVIEW TRON"));
     if (trons_running_) {  // Session 98: the export runs behind this launcher (TronExportService)
       const TronsProgress& p = trons_prog_;
       if (p.state == "running") {
-        ImGui::TextWrapped("Building now: %d / %d  %s%s%s", std::min(p.done + 1, p.total), p.total, p.phase.c_str(),
+        ImGui::TextWrapped(T("Building now: %d / %d  %s%s%s", "Membuat sekarang: %d / %d  %s%s%s"), std::min(p.done + 1, p.total), p.total, p.phase.c_str(),
                            p.phase.empty() ? "" : ": ", p.item.c_str());
         ImGui::ProgressBar(p.Fraction(), ImVec2(-1, D(10)), "");
-        Note(p.Detail().c_str());
+        Note(p.Detail(Ind()).c_str());
       } else {
-        Note("Building now: the game is starting.");
+        Note(T("Building now: the game is starting.", "Membuat sekarang: game sedang dimulai."));
         ImGui::ProgressBar(0.f, ImVec2(-1, D(10)), "");
       }
       if (p.Stuck()) {  // Session 98 review: a game process that outlived its export (or a hung export) must not block PLAY forever
         ImGui::PushStyleColor(ImGuiCol_Text, kBad);
-        ImGui::TextWrapped("The export has not moved for over 4 minutes.");
+        ImGui::TextWrapped(T("The export has not moved for over 4 minutes.", "Ekspor tidak bergerak selama lebih dari 4 menit."));
         ImGui::PopStyleColor();
-        if (Button("STOP THE EXPORT")) {
+        if (Button(T("STOP THE EXPORT", "HENTIKAN EKSPOR"))) {
           Log("tron previews: STOP pressed (no progress since %.0f, state %s)", p.updated, p.state.c_str());
           platform::KillGame();
           trons_poll_ms_ = 0;  // (the next frame's poll sees the process gone and reports the run)
         }
-        Note("Ends the game's process. What is made so far stays; build them again to finish.");
+        Note(T("Ends the game's process. What is made so far stays; build them again to finish.",
+                 "Mengakhiri proses game. Yang sudah dibuat tetap ada; buat lagi untuk menyelesaikan."));
         return;
       }
-      Note("It keeps going in the background; the notification shows the progress. PLAY, the Arena Viewer and another build wait "
-           "until it is done.");
-      Button("BUILD TRON PREVIEWS", false);
+      Note(T("It keeps going in the background; the notification shows the progress. PLAY, the Arena Viewer and another build wait "
+             "until it is done.",
+             "Lanjut di latar belakang; notifikasi menunjukkan progres. MAIN, Arena Viewer dan build lain menunggu "
+             "sampai selesai."));
+      Button(T("BUILD TRON PREVIEWS", "BUAT PREVIEW TRON"), false);
       return;
     }
     const int n = TronPreviewCount();
     const int nv = TronVideoCount();
-    Note(n > 0 ? (std::to_string(n) + " titantron pictures and " + std::to_string(nv) +
-                  " videos made. The viewer plays them on the stage screens and shows them in ASSETS > VIDEOS." +
-                  (nv == 0 ? " No videos yet: build them again for moving screens." : "")).c_str()
-               : "The viewer's stage screens and its ASSETS > VIDEOS need the titantrons and stage movies. Your own game makes them, once.");
+    Note(n > 0 ? (std::to_string(n) + T(" titantron pictures and ", " gambar titantron dan ") + std::to_string(nv) +
+                  T(" videos made. The viewer plays them on the stage screens and shows them in ASSETS > VIDEOS.",
+                    " video dibuat. Viewer memutarnya di layar panggung dan menampilkannya di ASSETS > VIDEOS.") +
+                  (nv == 0 ? T(" No videos yet: build them again for moving screens.", " Belum ada video: buat lagi untuk layar bergerak.") : "")).c_str()
+               : T("The viewer's stage screens and its ASSETS > VIDEOS need the titantrons and stage movies. Your own game makes them, once.",
+                   "Layar panggung viewer dan ASSETS > VIDEOS-nya butuh titantron dan film panggung. Gamemu sendiri yang membuatnya, sekali."));
     if (!trons_last_.empty()) Note(trons_last_.c_str());  // Session 98: the last run's result and where its time went
-    if (Button(n > 0 ? "BUILD TRON PREVIEWS AGAIN" : "BUILD TRON PREVIEWS", game_ok_ && !TronZipRunning())) StartTronExport();
-    Note(("The game starts, then decodes every titantron and stage movie into pictures and videos (several minutes, up to about 15). "
+    if (Button(n > 0 ? T("BUILD TRON PREVIEWS AGAIN", "BUAT PREVIEW TRON LAGI") : T("BUILD TRON PREVIEWS", "BUAT PREVIEW TRON"), game_ok_ && !TronZipRunning())) StartTronExport();
+    Note((std::string(T("The game starts, then decodes every titantron and stage movie into pictures and videos (several minutes, up to about 15). "
           "Once the progress bar moves you can leave the app: a notification shows the progress, and this launcher comes back by "
-          "itself. Needs up to about " + std::to_string(kTronsNeedMb) + " MB of storage.").c_str());
+          "itself. Needs up to about ",
+          "Game dimulai, lalu mendekode setiap titantron dan film panggung menjadi gambar dan video (beberapa menit, sampai sekitar 15). "
+          "Setelah bar progres bergerak kamu bisa meninggalkan aplikasi: notifikasi menunjukkan progres, dan launcher ini kembali "
+          "sendiri. Butuh penyimpanan sampai sekitar ")) + std::to_string(kTronsNeedMb) + T(" MB of storage.", " MB.")).c_str());
     TronZipImportUi();  // Session 98: IMPORT TRON PREVIEWS (ZIP), the PC launcher's EXPORT FOR PHONE
   }
 
@@ -1831,11 +1908,11 @@ class App {
       const double part = item_frames > 0 && done < total ? std::min(1.0, item_frame / item_frames) : 0.0;
       return float(std::min(1.0, (done + part) / total));
     }
-    std::string Detail() const {
+    std::string Detail(bool ind) const {
       char b[160];
-      std::snprintf(b, sizeof b, "%.0f MB written", mb);
+      std::snprintf(b, sizeof b, ind ? "%.0f MB ditulis" : "%.0f MB written", mb);
       std::string s = b;
-      if (eta >= 0) s += ", about " + std::to_string(std::max(1, int(eta / 60.0 + 0.5))) + " min left";
+      if (eta >= 0) s += (ind ? ", sekitar " : ", about ") + std::to_string(std::max(1, int(eta / 60.0 + 0.5))) + (ind ? " mnt lagi" : " min left");
       return s;
     }
   };
@@ -1866,9 +1943,11 @@ class App {
       auto min = [&](const char* key) { return t.value(key, 0.0) / 60000.0; };
       char b[512];
       std::snprintf(b, sizeof b,
-                    "Time by step%s: decode %.1f min, encode %.1f min, file writes %.1f min, conversion %.1f min, PNG %.1f min, "
-                    "open / read / close %.1f min, other %.1f min (%.1f min in all, %d items, %.0f MB).",
-                    j.value("complete", false) ? "" : " (run not finished)", min("decode_ms"), min("encode_ms"), min("mux_ms"),
+                    Ind() ? "Waktu per langkah%s: decode %.1f mnt, encode %.1f mnt, tulis file %.1f mnt, konversi %.1f mnt, PNG %.1f mnt, "
+                            "buka / baca / tutup %.1f mnt, lain-lain %.1f mnt (%.1f mnt total, %d item, %.0f MB)."
+                          : "Time by step%s: decode %.1f min, encode %.1f min, file writes %.1f min, conversion %.1f min, PNG %.1f min, "
+                            "open / read / close %.1f min, other %.1f min (%.1f min in all, %d items, %.0f MB).",
+                    j.value("complete", false) ? "" : (Ind() ? " (run belum selesai)" : " (run not finished)"), min("decode_ms"), min("encode_ms"), min("mux_ms"),
                     min("convert_ms"), min("png_ms"), min("open_ms") + min("read_ms") + min("close_ms"), min("other_ms"),
                     min("wall_ms"), t.value("items", 0), t.value("bytes", 0.0) / 1048576.0);
       return b;
@@ -1891,10 +1970,12 @@ class App {
     if (!trons_toast_.empty()) ShowToast(trons_toast_, 10000);
   }
   // Session 98: nothing else starts the game (or the viewer) while an export runs behind the launcher.
-  bool TronsBlock(const char* what) {
+  bool TronsBlock(const char* what, const char* what_id) {
     if (TronZipRunning()) {  // Session 98 (review of the zip import): the previews are being replaced
       Log("%s refused: a tron previews import is running", what);
-      ShowToast(std::string("The tron previews are being imported. ") + what + " works again when the import finishes.", 6000);
+      ShowToast(std::string(T("The tron previews are being imported. ", "Tron preview sedang diimpor. ")) +
+                    (Ind() ? what_id : what) + T(" works again when the import finishes.", " bisa dipakai lagi setelah impor selesai."),
+                6000);
       return true;
     }
     if (!trons_running_) return false;
@@ -1902,8 +1983,11 @@ class App {
     const std::string counts = trons_prog_.total > 0 ? " (" + std::to_string(trons_prog_.done) + " of " +
                                                            std::to_string(trons_prog_.total) + " done)"
                                                      : "";
-    ShowToast("Tron previews are still being built" + counts + ". " + what + " works again when they finish" +
-                  (trons_prog_.Stuck() ? " (it looks stuck: MODS > TRON PREVIEWS has STOP THE EXPORT)." : "."),
+    ShowToast(std::string(T("Tron previews are still being built", "Tron preview masih dibuat")) + counts + ". " +
+                  (Ind() ? what_id : what) + T(" works again when they finish", " bisa dipakai lagi setelah selesai") +
+                  (trons_prog_.Stuck() ? T(" (it looks stuck: MODS > TRON PREVIEWS has STOP THE EXPORT).",
+                                           " (kelihatannya macet: MOD > TRON PREVIEW punya BERHENTIKAN EKSPOR).")
+                                       : "."),
               6000);
     return true;
   }
@@ -1913,19 +1997,19 @@ class App {
   std::string trons_last_;  // the last finished run: its result + TronsTimingLine
 
   void StartTronExport() {
-    if (TronsBlock("BUILD TRON PREVIEWS")) return;
+    if (TronsBlock("BUILD TRON PREVIEWS", "MEMBUAT TRON PREVIEW")) return;
     StopPreview();
     if (!game_ok_) {
       GoPage(kGameFiles);
-      ShowToast("Choose your game files first");
+      ShowToast(T("Choose your game files first", "Pilih file game kamu dulu"));
       return;
     }
-    if (const std::string pages = check::PageSizeProblem(); !pages.empty()) {  // (the same refusals as PLAY)
+    if (const std::string pages = check::PageSizeProblem(Ind()); !pages.empty()) {  // (the same refusals as PLAY)
       Log("BUILD TRON PREVIEWS refused: %s", pages.c_str());
       ShowToast(pages, 10000);
       return;
     }
-    if (const std::string cpu = check::CpuProblem(); !cpu.empty()) {
+    if (const std::string cpu = check::CpuProblem(Ind()); !cpu.empty()) {
       Log("BUILD TRON PREVIEWS refused: %s", cpu.c_str());
       ShowToast(cpu, 12000);
       return;
@@ -1940,8 +2024,11 @@ class App {
       const auto space = fs::space(files_, ec);
       const uint64_t need = kTronsNeedMb * 1024ull * 1024ull;
       if (!ec && space.available + have < need) {
-        const std::string why = "Not enough free storage for the tron previews: they need about " + std::to_string(kTronsNeedMb) +
-                                " MB, " + std::to_string((unsigned long long)((space.available + have) / (1024 * 1024))) + " MB free";
+        const std::string why = std::string(T("Not enough free storage for the tron previews: they need about ",
+                                              "Ruang kosong tidak cukup untuk tron preview: butuh sekitar ")) +
+                                  std::to_string(kTronsNeedMb) + " MB, " +
+                                  std::to_string((unsigned long long)((space.available + have) / (1024 * 1024))) +
+                                  T(" MB free", " MB kosong");
         Log("BUILD TRON PREVIEWS refused: %s", why.c_str());
         ShowToast(why, 10000);
         return;
@@ -2001,13 +2088,19 @@ class App {
     const std::string timing = TronsTimingLine();
     if (!timing.empty()) Log("tron previews: %s", timing.c_str());
     // (shown in Start together with the last run's own line: a crashed export must not lose either)
-    trons_toast_ = index && n > 0 ? "Tron previews ready: " + std::to_string(n) + " titantrons" +
-                                        (p.total > 0 ? " (" + std::to_string(p.ok) + " of " + std::to_string(p.total) + " items made)" : "")
-                                  : n > 0 ? "Tron previews: the run ended early (" + std::to_string(n) + " pictures so far" +
-                                                (p.total > 0 ? ", " + std::to_string(p.done) + " of " + std::to_string(p.total) + " items" : "") +
-                                                "): build them again to finish"
-                                          : std::string("Tron previews: none were made (see SHARE for the game's log)");
-    trons_last_ = "Last build: " + trons_toast_.substr(trons_toast_.find(':') + 2) + (timing.empty() ? "" : ". " + timing);
+    const bool ind = Ind();
+    trons_toast_ = index && n > 0 ? std::string(ind ? "Preview tron siap: " : "Tron previews ready: ") + std::to_string(n) +
+                                        (ind ? " titantron" : " titantrons") +
+                                        (p.total > 0 ? " (" + std::to_string(p.ok) + (ind ? " dari " : " of ") + std::to_string(p.total) +
+                                                       (ind ? " item dibuat)" : " items made)") : "")
+                                  : n > 0 ? std::string(ind ? "Preview tron: run berhenti lebih awal (" : "Tron previews: the run ended early (") +
+                                                std::to_string(n) + (ind ? " gambar sejauh ini" : " pictures so far") +
+                                                (p.total > 0 ? ", " + std::to_string(p.done) + (ind ? " dari " : " of ") + std::to_string(p.total) +
+                                                               (ind ? " item" : " items") : "") +
+                                                (ind ? "): buat lagi untuk menyelesaikan" : "): build them again to finish")
+                                          : std::string(ind ? "Preview tron: tidak ada yang dibuat (lihat SHARE untuk log game)"
+                                                            : "Tron previews: none were made (see SHARE for the game's log)");
+    trons_last_ = std::string(ind ? "Build terakhir: " : "Last build: ") + trons_toast_.substr(trons_toast_.find(':') + 2) + (timing.empty() ? "" : ". " + timing);
   }
   std::string trons_toast_;
   // S112 SCROLLFEEL review: trons_pending.txt as the launcher last wrote / read it (the launcher is its only writer and remover:
@@ -2034,40 +2127,44 @@ class App {
   void TronZipImportUi() {
     const bool running = TronZipRunning();
     const bool exporting = trons_running_ || trons_pending_;
-    if (Button("IMPORT TRON PREVIEWS (ZIP)", !running && !exporting)) platform::PickTronZip();
+    if (Button(T("IMPORT TRON PREVIEWS (ZIP)", "IMPOR PREVIEW TRON (ZIP)"), !running && !exporting)) platform::PickTronZip();
     if (running) {
       const uint64_t t = tronzip_->prog.total, d = tronzip_->prog.done;
       ImGui::ProgressBar(t ? float(double(d) / double(t)) : 0.f, ImVec2(-1, D(10)), "");
-      Note(t ? ("Importing " + tronzip_->name + ": " + std::to_string(d >> 20) + " of " + std::to_string(t >> 20) + " MB").c_str()
-             : ("Checking " + tronzip_->name + "...").c_str());
+      Note(t ? (std::string(T("Importing ", "Mengimpor ")) + tronzip_->name + ": " + std::to_string(d >> 20) + T(" of ", " dari ") + std::to_string(t >> 20) + " MB").c_str()
+             : (std::string(T("Checking ", "Memeriksa ")) + tronzip_->name + "...").c_str());
     } else {
-      Note("Already built them on your PC? In the PC launcher's MODS > TRONS, press Export for phone..., copy the zip to this "
-           "phone and pick it here: no need to build them again. It replaces the previews above.");
+      Note(T("Already built them on your PC? In the PC launcher's MODS > TRONS, press Export for phone..., copy the zip to this "
+             "phone and pick it here: no need to build them again. It replaces the previews above.",
+             "Sudah dibuat di PC? Di MODS > TRONS launcher PC, tekan Export for phone..., salin zip ke HP ini dan pilih di sini: "
+             "tidak perlu membuatnya lagi. Ini mengganti preview di atas."));
     }
   }
   void StartTronZipImport(const std::string& address, const std::string& name) {
     if (TronZipRunning()) return;
     if (trons_running_ || trons_pending_) {
-      ShowToast("The tron previews are being built: import the zip when that has finished.", 6000);
+      ShowToast(T("The tron previews are being built: import the zip when that has finished.",
+                      "Preview tron sedang dibuat: impor zip setelah selesai."), 6000);
       return;
     }
     const std::string path = platform::OpenPickedZip(address);
     if (path.empty()) {
       Log("IMPORT TRON PREVIEWS: %s cannot be read in place", address.c_str());
-      ShowToast("That zip cannot be read here. Copy it to the phone's own storage (Download, for example) and pick it from there.", 10000);
+      ShowToast(T("That zip cannot be read here. Copy it to the phone's own storage (Download, for example) and pick it from there.",
+                      "Zip itu tidak bisa dibaca di sini. Salin ke penyimpanan HP sendiri (Download, misalnya) dan pilih dari sana."), 10000);
       return;
     }
     auto job = std::make_shared<TronZipJob>();
-    job->name = name.empty() ? std::string("the zip") : name;
+    job->name = name.empty() ? std::string(Ind() ? "zip-nya" : "the zip") : name;
     tronzip_ = job;
     Log("IMPORT TRON PREVIEWS: %s (%s)", job->name.c_str(), address.c_str());
-    std::thread([job, path, dir = TronsDir()] { wwe2k14::NameThread(L"mob_trons");
+    std::thread([job, path, dir = TronsDir(), ind = Ind()] { wwe2k14::NameThread(L"mob_trons");
       try {
         job->err = tron_zip::Import(path, dir, job->result, &job->prog);
       } catch (const std::exception& e) {
-        job->err = std::string("the import stopped: ") + e.what();
+        job->err = std::string(ind ? "impor berhenti: " : "the import stopped: ") + e.what();
       } catch (...) {
-        job->err = "the import stopped";
+        job->err = ind ? "impor berhenti" : "the import stopped";
       }
       job->done = true;
     }).detach();
@@ -2081,14 +2178,17 @@ class App {
     const auto& r = tronzip_->result;
     if (!tronzip_->err.empty()) {
       Log("IMPORT TRON PREVIEWS failed: %s", tronzip_->err.c_str());
-      ShowToast("Tron previews not imported: " + tronzip_->err, 10000);
+      ShowToast(std::string(T("Tron previews not imported: ", "Preview tron tidak diimpor: ")) + tronzip_->err, 10000);
       return;
     }
     Log("IMPORT TRON PREVIEWS: %d files (%d videos, %d pictures, %llu bytes) from %s made %s; %d other files skipped", r.counts.files,
         r.counts.videos, r.counts.pictures, (unsigned long long)r.counts.bytes, r.source.c_str(), r.created.c_str(), r.skipped);
-    const std::string from = r.source == "pc" ? "your PC" : r.source == "phone" ? "another phone" : "the zip";
-    ShowToast("Imported " + std::to_string(r.counts.videos) + " videos from " + from + " (" + std::to_string(r.counts.pictures) +
-                  " pictures)",
+    const std::string from = r.source == "pc" ? (Ind() ? "PC kamu" : "your PC")
+                             : r.source == "phone" ? (Ind() ? "HP lain" : "another phone")
+                                                   : (Ind() ? "zip" : "the zip");
+    ShowToast(std::string(T("Imported ", "Diimpor ")) + std::to_string(r.counts.videos) +
+                  T(" videos from ", " video dari ") + from + " (" + std::to_string(r.counts.pictures) +
+                  T(" pictures)", " gambar)"),
               8000);
   }
   const void* tronzip_reported_ = nullptr;
@@ -2176,7 +2276,7 @@ class App {
     stars_sig_.clear(), stars_fit_key_.clear();
     if (ok && !moved.empty()) Log("superstars: %s", moved.c_str()), ShowToast(moved, 10000);  // (review S5b)  // (the SUPERSTARS list and its sentence are read again)
     if (!ok) {
-      stars_fail_ = err.empty() ? std::string("the build stopped") : err;
+      stars_fail_ = err.empty() ? std::string(Ind() ? "build berhenti" : "the build stopped") : err;
       Log("superstars: the build failed: %s", stars_fail_.c_str());
       return;  // (the card says so: PLAY WITHOUT THEM / CANCEL)
     }
@@ -2229,42 +2329,45 @@ class App {
     } else if (importer::SeatCountsLanded() != stars_seats_landed_) {
       StarsFit();  // (a background seat count landed: its number; the 2-s ask is gone)
     }
-    GroupTitle("SUPERSTARS");
-    Note("Community characters (.pac, or a .zip that holds them) added to the roster as new superstars (DOWNLOADED SUPERSTARS).");
-    if (Toggle("USE MY SUPERSTARS", s_.superstars, s_.superstars ? "On: your pack is in the game" : "Off: the game's own roster only")) Save(false);
+    GroupTitle(T("SUPERSTARS", "SUPERSTAR"));
+    Note(T("Community characters (.pac, or a .zip that holds them) added to the roster as new superstars (DOWNLOADED SUPERSTARS).",
+           "Karakter komunitas (.pac, atau .zip yang berisi mereka) ditambahkan ke roster sebagai superstar baru (DOWNLOADED SUPERSTARS)."));
+    if (Toggle(T("USE MY SUPERSTARS", "PAKAI SUPERSTAR SAYA"), s_.superstars, s_.superstars ? T("On: your pack is in the game", "Aktif: paketmu ada di game") : T("Off: the game's own roster only", "Mati: hanya roster game sendiri"))) Save(false);
     const bool stars_free = !stars_job_;  // Session 101 (review S3): nothing edits the pack while a PLAY builds it
-    if (Button("IMPORT MANY", game_ok_ && !TronZipRunning() && stars_free)) StartViewer({"--importer", "--importer-bulk"});
+    if (Button(T("IMPORT MANY", "IMPOR BANYAK"), game_ok_ && !TronZipRunning() && stars_free)) StartViewer({"--importer", "--importer-bulk"});
     char head[96];
     std::snprintf(head, sizeof head, "%s", importer::screen::CountLine(stars_.stars, stars_seats_).c_str());  // S110 SEAT-C: "N imported, S of M seated"
     Note(head);
-    if (!stars_.stars.empty() && !s_.superstars) Note("USE MY SUPERSTARS is off: switch it on to put them in the game.");
-    else if (!stars_.stars.empty() && stars_fit_.build) Note((stars_fit_.why + " PLAY builds them into the game first.").c_str());
+    if (!stars_.stars.empty() && !s_.superstars) Note(T("USE MY SUPERSTARS is off: switch it on to put them in the game.",
+                                                        "PAKAI SUPERSTAR SAYA mati: nyalakan untuk memasukkannya ke game."));
+    else if (!stars_.stars.empty() && stars_fit_.build) Note((stars_fit_.why + std::string(T(" PLAY builds them into the game first.", " MAIN memasukkannya ke game dulu."))).c_str());
     else if (!stars_.stars.empty() && !stars_last_.empty()) Note(stars_last_.c_str());  // (S110 SEAT-C: the sentence says what to do)
-    else if (!stars_fit_.why.empty()) Note((stars_fit_.why + (stars_fit_.build && s_.superstars ? " PLAY takes it out first." : "")).c_str());
+    else if (!stars_fit_.why.empty()) Note((stars_fit_.why + (stars_fit_.build && s_.superstars ? std::string(T(" PLAY takes it out first.", " MAIN mengeluarkannya dulu.")) : "")).c_str());
     if (stars_mig_ == importer::Migration::Kept) Note(importer::screen::MigrationLine(stars_mig_).c_str());  // (while it is pending, the check above says it)
     for (const size_t oi : stars_order_) {  // (S110 SEAT-C: seated first, in seat order; then not seated, by name: DisplayOrder, made with the pack)
       const int i = int(oi);
       const importer::Superstar& x = stars_.stars[oi];
       char label[160], note[160];
       if (x.slot >= 0) std::snprintf(label, sizeof label, "%d   %s", x.slot, x.name.c_str());
-      else std::snprintf(label, sizeof label, "NOT SEATED   %s", x.name.c_str());
-      std::snprintf(note, sizeof note, "based on %s", assets::CharacterLabel(x.base_id).c_str());
+      else std::snprintf(label, sizeof label, T("NOT SEATED   %s", "TANPA SLOT   %s"), x.name.c_str());
+      std::snprintf(note, sizeof note, T("based on %s", "berdasarkan %s"), assets::CharacterLabel(x.base_id).c_str());
       ImGui::PushID(i);
       if (Choice(label, stars_sel_ == i, note)) stars_sel_ = stars_sel_ == i ? -1 : i;
       ImGui::PopID();
       if (stars_sel_ == i) {
         if (x.slot < 0) Note(importer::screen::NotSeatedWhy(importer::screen::SeatedCount(stars_.stars), stars_seats_.seats, int(stars_.stars.size())).c_str());
-        if (Button("EDIT IN THE IMPORTER", game_ok_ && stars_free)) {
+        if (Button(T("EDIT IN THE IMPORTER", "EDIT DI IMPORTER"), game_ok_ && stars_free)) {
           // (S110 SEAT-C review: by his library key, as the PC launcher; one with no seat has no slot; an old pack's entry has no key yet)
           if (!x.key.empty()) StartViewer({"--importer", "--importer-edit", x.key});
           else if (x.slot >= 0) StartViewer({"--importer", "--importer-edit", std::to_string(x.slot)});
           else StartViewer({"--importer"});
         }
         if (!stars_confirm_) {
-          if (Button("REMOVE FROM THE PACK", stars_free)) stars_confirm_ = true;
+          if (Button(T("REMOVE FROM THE PACK", "HAPUS DARI PAKET"), stars_free)) stars_confirm_ = true;
         } else {
-          Note("Remove this superstar? This deletes the library folder made for the game. The source file you imported stays in the mods folder.");
-          if (Button("YES, REMOVE", stars_free)) {
+          Note(T("Remove this superstar? This deletes the library folder made for the game. The source file you imported stays in the mods folder.",
+               "Hapus superstar ini? Ini menghapus folder library yang dibuat untuk game. File sumber yang kamu impor tetap ada di folder mod."));
+          if (Button(T("YES, REMOVE", "YA, HAPUS"), stars_free)) {
             importer::PackState st;
             std::string err;
             // (importer review: by slot, read fresh - the importer may have changed the list since)
@@ -2275,12 +2378,12 @@ class App {
             if (read && it != st.stars.end()) {
               st.stars.erase(it);
               st.needs_build = true;
-              if (!importer::SavePack(ModsDir(), st, err)) ShowToast("Not removed: " + err, 5000);
-            } else ShowToast("Not removed: " + (err.empty() ? std::string("he is no longer in the pack") : err), 5000);
+              if (!importer::SavePack(ModsDir(), st, err)) ShowToast(std::string(T("Not removed: ", "Tidak dihapus: ")) + err, 5000);
+            } else ShowToast(std::string(T("Not removed: ", "Tidak dihapus: ")) + (err.empty() ? std::string(T("he is no longer in the pack", "dia sudah tidak ada di paket")) : err), 5000);
             stars_sel_ = -1, stars_confirm_ = false, stars_checked_ = {}, stars_sig_.clear();
             break;  // (the list changed under the loop)
           }
-          if (Button("CANCEL")) stars_confirm_ = false;
+          if (Button(T("CANCEL", "BATAL"))) stars_confirm_ = false;
         }
       }
     }
@@ -2385,12 +2488,13 @@ class App {
       RefreshSongs(true);
     }
     if (mlib_) {
+      mlib_->SetInd(Ind());  // the worker's toasts follow the picked language
       const int pend = mlib_->Pending();  // a song finished: list it again at once
       if (pend != last_pending_) last_pending_ = pend, lib_checked_ = {}, songs_checked_ = {}, theme_of_.clear();  // (S112 LAUNCHOPT: + NEW SONGS, themes)
       for (const musiclib::Message& m : mlib_->TakeMessages()) {
         Log("music: %s", m.text.c_str());
         ShowToast(m.text, 6000);
-        if (m.ok && !s_.music) s_.music = true, Save(false), ShowToast(m.text + ". USE MY MUSIC is now on.", 6000);
+        if (m.ok && !s_.music) s_.music = true, Save(false), ShowToast(m.text + T(". USE MY MUSIC is now on.", ". PAKAI MUSIK SAYA sekarang aktif."), 6000);
         lib_checked_ = {}, songs_checked_ = {}, theme_of_.clear();  // (S112 LAUNCHOPT: a theme may have been given or set)
       }
     }
@@ -2409,7 +2513,7 @@ class App {
       else if (SDL_GetTicks() - preview_started_ms_ > 3000) {              // it never started
         const std::string why = preview_player_->LastError();
         preview_.OnEnded();
-        ShowToast(why.empty() ? "That song could not be played" : why, 5000);
+        ShowToast(why.empty() ? T("That song could not be played", "Lagu itu tidak bisa diputar") : why, 5000);
       }
     }
     if ((page_ != kMods || mods_cat_ != mods_home::kMusic) && !preview_.playing().empty()) StopPreview();  // (the sidebar and the other pages are silent; S112 MODSHOME: MODS > MUSIC only)
@@ -2440,7 +2544,7 @@ class App {
     ImGui::Begin("##musicprog", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
     char head[96];
-    std::snprintf(head, sizeof head, "Converting songs: song %d of %d", std::min(pr.done + 1, std::max(pr.total, 1)), std::max(pr.total, 1));
+    std::snprintf(head, sizeof head, T("Converting songs: song %d of %d", "Mengonversi lagu: lagu %d dari %d"), std::min(pr.done + 1, std::max(pr.total, 1)), std::max(pr.total, 1));
     ImGui::TextUnformatted(head);
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
     ImGui::TextUnformatted(pr.name.empty() ? "..." : pr.name.c_str());
@@ -2462,7 +2566,7 @@ class App {
       ImGui::Text("%s%s", pr.stage.c_str(), pr.frac >= 0 ? (" " + std::to_string(int(pr.frac * 100)) + "%").c_str() : "...");
       ImGui::PopStyleColor();
     }
-    if (ImGui::Button("CANCEL", ImVec2(D(130), D(44))) && !drag_cancelled_) mlib_->Cancel();
+    if (ImGui::Button(T("CANCEL", "BATAL"), ImVec2(D(130), D(44))) && !drag_cancelled_) mlib_->Cancel();
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
@@ -2604,16 +2708,16 @@ class App {
       y += line * 0.86f + D(5);
       float x = tx;
       if (e.current && ready) {
-        const char* tag = "CURRENT";
+        const char* tag = T("CURRENT", "SAAT INI");
         const ImVec2 ts = font->CalcTextSizeA(fs1 * 0.66f, FLT_MAX, 0, tag);
         dl->AddRectFilled(ImVec2(x, y - D(1)), ImVec2(x + ts.x + D(12), y + ts.y + D(3)), kMenuRed);
         dl->AddText(font, fs1 * 0.66f, ImVec2(x + D(6), y + D(1)), IM_COL32_WHITE, tag);
         x += ts.x + D(20);
       }
       const std::string num = musiclib::LoudnessText(e.meta) + "  " + musiclib::GainText(e.meta);
-      dl->AddText(font, fs1 * 0.72f, ImVec2(x, y + D(1)), dim, (can_play ? num : std::string("plays as it is (no preview)")).c_str());
+      dl->AddText(font, fs1 * 0.72f, ImVec2(x, y + D(1)), dim, (can_play ? num : std::string(T("plays as it is (no preview)", "diputar apa adanya (tanpa preview)"))).c_str());
     } else if (e.state == State::kConverting) {
-      dl->AddText(font, fs1 * 0.86f, ImVec2(tx, y), dim, ("converting" + Dots(SDL_GetTicks())).c_str());
+      dl->AddText(font, fs1 * 0.86f, ImVec2(tx, y), dim, (std::string(T("converting", "mengonversi")) + Dots(SDL_GetTicks())).c_str());
     } else {
       dl->PopClipRect();  // (a refusal can be a sentence: it wraps instead of being cut)
       dl->PushClipRect(ImVec2(tx, p.y), ImVec2(tx + tw, p.y + h), true);
@@ -2629,26 +2733,28 @@ class App {
     ImGui::PushID(e.file.c_str());
     ImGui::PushID("actions");
     const std::string shown = e.title();
-    if (ready && Button("USE THIS SONG AT MY ENTRANCES", !e.current)) {
+    if (ready && Button(T("USE THIS SONG AT MY ENTRANCES", "PAKAI LAGU INI DI ENTRANCE SAYA"), !e.current)) {
       const std::string err = Lib().SetCurrent(e.file);
       Log("music: current song '%s': %s", e.file.c_str(), err.empty() ? "ok" : err.c_str());
-      ShowToast(err.empty() ? "Entrances now play: " + shown : "Not changed: " + err);
+      ShowToast(err.empty() ? std::string(T("Entrances now play: ", "Entrance sekarang memainkan: ")) + shown
+                            : std::string(T("Not changed: ", "Tidak diubah: ")) + err);
       lib_checked_ = {};
       if (err.empty() && !s_.music) s_.music = true, Save(false);
     }
     if (!lib_confirm_) {
-      if (Button("REMOVE FROM THE LIBRARY")) lib_confirm_ = true;
+      if (Button(T("REMOVE FROM THE LIBRARY", "HAPUS DARI PUSTAKA"))) lib_confirm_ = true;
     } else {
-      Note("Remove it? This is the only copy: the original file was moved in when the song was added.");
-      if (Button("YES, REMOVE")) {
+      Note(T("Remove it? This is the only copy: the original file was moved in when the song was added.",
+             "Hapus? Ini satu-satunya salinan: file asli dipindah saat lagu ditambahkan."));
+      if (Button(T("YES, REMOVE", "YA, HAPUS"))) {
         ApplyPreview(preview_.OnRemoved(e.file), &e);
         const std::string err = Lib().Remove(e.file);
         Log("music: remove '%s': %s", e.file.c_str(), err.empty() ? "ok" : err.c_str());
-        ShowToast(err.empty() ? "Removed: " + shown : "Not removed: " + err);
+        ShowToast(err.empty() ? std::string(T("Removed: ", "Dihapus: ")) + shown : std::string(T("Not removed: ", "Tidak dihapus: ")) + err);
         lib_sel_.clear(), lib_confirm_ = false, lib_checked_ = {};
         RefreshLibrary(true);
       }
-      if (Button("CANCEL")) lib_confirm_ = false;
+      if (Button(T("CANCEL", "BATAL"))) lib_confirm_ = false;
     }
     ImGui::PopID();
     ImGui::PopID();
@@ -2660,11 +2766,12 @@ class App {
     const fs::path mods = MusicMods();
     std::string ext = U8(src.extension());
     for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+    const bool ind = Ind();
     Lib().Task(
-        [mods, id, who, src, what] {
-          const std::string err = music::AssignTheme(mods, id, src);
-          if (!err.empty()) return musiclib::Message{false, "Not given: " + err};
-          return musiclib::Message{true, who + " now enters to " + what};
+        [mods, id, who, src, what, ind] {
+          const std::string err = music::AssignTheme(mods, id, src, ind);
+          if (!err.empty()) return musiclib::Message{false, std::string(ind ? "Tidak diberikan: " : "Not given: ") + err};
+          return musiclib::Message{true, who + (ind ? " sekarang masuk dengan " : " now enters to ") + what};
         },
         music::MusicDir(mods) / fs::u8path(std::to_string(id) + ext));  // converted afterwards (AssignTheme names the copy <id><ext>)
   }
@@ -2674,7 +2781,7 @@ class App {
       // e.b = what the picker was for: "@library" / "@new" (several files, the staging folder), or a character id (one theme file, in place)
       Log("music: file(s) picked (%s): %s", e.b.c_str(), e.a.c_str());
       if (!e.ok) {  // nothing was copied: the reason is the message (full phone, not a song file ...)
-        ShowToast(e.a.empty() ? "No song was added" : e.a, 6000);
+        ShowToast(e.a.empty() ? T("No song was added", "Tidak ada lagu yang ditambahkan") : e.a, 6000);
         return;
       }
       musiclib::Library& lib = Lib();
@@ -2695,9 +2802,9 @@ class App {
       lib_checked_ = {}, songs_checked_ = {};
     } else if (e.kind == E::kTextEntered && e.ok && e.b.rfind("rename:", 0) == 0) {
       const int id = std::atoi(e.b.c_str() + 7);
-      const std::string err = music::RenameNewSong(MusicMods(), id, e.a);
+      const std::string err = music::RenameNewSong(MusicMods(), id, e.a, Ind());
       Log("music: rename %d -> '%s': %s", id, e.a.c_str(), err.empty() ? "ok" : err.c_str());
-      if (!err.empty()) ShowToast("Not renamed: " + err, 5000);
+      if (!err.empty()) ShowToast(std::string(T("Not renamed: ", "Tidak diganti nama: ")) + err, 5000);
       RefreshSongs(true);
     }
   }
@@ -2707,24 +2814,30 @@ class App {
     RefreshLibrary();
     musiclib::Library& lib = Lib();
     const fs::path mods = MusicMods();
-    GroupTitle("MUSIC");
-    Note("Your own songs at the entrances. Keep them in the LIBRARY below; every song is converted to the loudness of the game's own "
-         "music. Or give a song to one wrestler further down to replace his own theme.");
-    if (Toggle("USE MY MUSIC", s_.music, s_.music ? "On: your songs are in the game" : "Off: the game's own music only")) Save(false);
+    GroupTitle(T("MUSIC", "MUSIK"));
+    Note(T("Your own songs at the entrances. Keep them in the LIBRARY below; every song is converted to the loudness of the game's own "
+           "music. Or give a song to one wrestler further down to replace his own theme.",
+           "Lagumu sendiri di entrance. Simpan di PUSTAKA di bawah; setiap lagu dikonversi ke kenyaringan musik game "
+           "sendiri. Atau berikan lagu ke satu pegulat di bawah untuk mengganti temanya."));
+    if (Toggle(T("USE MY MUSIC", "PAKAI MUSIK SAYA"), s_.music, s_.music ? T("On: your songs are in the game", "Aktif: lagumu ada di game") : T("Off: the game's own music only", "Mati: hanya musik game sendiri"))) Save(false);
     // ---- LIBRARY
-    GroupTitle("LIBRARY");
-    Note("Tap the picture of a song to hear it. Tap the rest of a row to use it at the entrances or remove it. The red-edged song is "
-         "the one the game plays.");
-    if (Button("ADD A SONG", !TronZipRunning() && !MusicBlocked())) {
+    GroupTitle(T("LIBRARY", "PUSTAKA"));
+    Note(T("Tap the picture of a song to hear it. Tap the rest of a row to use it at the entrances or remove it. The red-edged song is "
+           "the one the game plays.",
+           "Ketuk gambar lagu untuk mendengarnya. Ketuk bagian lain baris untuk memakainya di entrance atau menghapusnya. Lagu "
+           "berpinggir merah adalah yang dimainkan game."));
+    if (Button(T("ADD A SONG", "TAMBAH LAGU"), !TronZipRunning() && !MusicBlocked())) {
       platform::PickAudio(musiclib::StagingDir(mods, "library"), "@library");
     }
-    Note("MP3, M4A, OGG, OPUS, FLAC, WAV, AAC or WMA. Your copy moves into the app's folder: the original file is removed once the song is added. A file that "
-         "is not playable audio is turned away with the reason.");
+    Note(T("MP3, M4A, OGG, OPUS, FLAC, WAV, AAC or WMA. Your copy moves into the app's folder: the original file is removed once the song is added. A file that "
+           "is not playable audio is turned away with the reason.",
+           "MP3, M4A, OGG, OPUS, FLAC, WAV, AAC atau WMA. Salinanmu pindah ke folder aplikasi: file asli dihapus setelah lagu ditambahkan. File yang "
+           "bukan audio yang bisa diputar ditolak beserta alasannya."));
     if (lib_entries_stale_) lib_entries_ = lib.Entries(), lib_entries_stale_ = false;  // S112 LAUNCHOPT: not copied every frame
     const std::vector<musiclib::Entry>& songs = lib_entries_;
     if (lib.Importing() > 0) {
       char b[96];
-      std::snprintf(b, sizeof b, "Adding %d song(s)%s", lib.Importing(), Dots(SDL_GetTicks()).c_str());
+      std::snprintf(b, sizeof b, T("Adding %d song(s)%s", "Menambahkan %d lagu%s"), lib.Importing(), Dots(SDL_GetTicks()).c_str());
       ImGui::TextColored(kBad, "%s", b);
     }
     for (const musiclib::Entry& e : songs) {
@@ -2741,16 +2854,18 @@ class App {
       int ready = 0, bad = 0;
       for (const musiclib::Entry& e : songs) ready += e.state == musiclib::State::kReady, bad += e.state == musiclib::State::kRefused;
       char head[160];
-      if (songs.empty()) std::snprintf(head, sizeof head, "No songs yet: ADD A SONG.");
-      else std::snprintf(head, sizeof head, "%d song(s) in the library%s.", int(songs.size()), bad ? ", some cannot be played (remove them)" : "");
+      if (songs.empty()) std::snprintf(head, sizeof head, "%s", T("No songs yet: ADD A SONG.", "Belum ada lagu: TAMBAH LAGU."));
+      else std::snprintf(head, sizeof head, T("%d song(s) in the library%s.", "%d lagu di pustaka%s."), int(songs.size()), bad ? T(", some cannot be played (remove them)", ", beberapa tidak bisa diputar (hapus)") : "");
       (void)ready;
       Note(head);
     }
     // ---- NEW SONGS (the game's MUSIC list)
-    GroupTitle("NEW SONGS IN THE MUSIC LIST");
-    Note("Extra entries at the end of Create-an-Entrance's MUSIC list (the game's own menu is the picker). A wrestler keeps the one you "
-         "gave him.");
-    if (Button("ADD SONGS", !TronZipRunning() && !MusicBlocked())) {
+    GroupTitle(T("NEW SONGS IN THE MUSIC LIST", "LAGU BARU DI DAFTAR MUSIK"));
+    Note(T("Extra entries at the end of Create-an-Entrance's MUSIC list (the game's own menu is the picker). A wrestler keeps the one you "
+           "gave him.",
+           "Entri tambahan di akhir daftar MUSIK Create-an-Entrance (menu game sendiri yang jadi pemilihnya). Pegulat menyimpan lagu yang "
+           "kamu berikan."));
+    if (Button(T("ADD SONGS", "TAMBAH LAGU"), !TronZipRunning() && !MusicBlocked())) {
       platform::PickAudio(musiclib::StagingDir(mods, "new"), "@new");
     }
     // ---- NEW SONGS
@@ -2762,47 +2877,50 @@ class App {
       const bool ready = songs_ready_[i] != 0;
       waiting += ready ? 0 : 1;
       char note[160];
-      std::snprintf(note, sizeof note, "%s  -  id %d  -  %s", sg.file.c_str(), sg.id, ready ? "ready" : "waiting to be converted");
+      std::snprintf(note, sizeof note, "%s  -  id %d  -  %s", sg.file.c_str(), sg.id, ready ? T("ready", "siap") : T("waiting to be converted", "menunggu dikonversi"));
       ImGui::PushID(sg.id);
       if (Choice(sg.name.c_str(), song_sel_ == sg.id, note)) song_sel_ = song_sel_ == sg.id ? -1 : sg.id, song_confirm_ = false;
       ImGui::PopID();
       if (song_sel_ == sg.id) {
         ImGui::PushID(sg.id);
         ImGui::PushID("newsong");
-        if (Button("RENAME")) platform::PromptText("Name in the game's MUSIC list", sg.name, "rename:" + std::to_string(sg.id));
+        if (Button(T("RENAME", "GANTI NAMA"))) platform::PromptText(T("Name in the game's MUSIC list", "Nama di daftar MUSIK game"), sg.name, "rename:" + std::to_string(sg.id));
         if (!song_confirm_) {
-          if (Button("REMOVE THIS SONG")) song_confirm_ = true;
+          if (Button(T("REMOVE THIS SONG", "HAPUS LAGU INI"))) song_confirm_ = true;
         } else {
-          Note("Remove it? A wrestler who has it will have no entrance music until you pick another.");
-          if (Button("YES, REMOVE")) {
-            const std::string err = music::RemoveNewSong(mods, sg.file);
+          Note(T("Remove it? A wrestler who has it will have no entrance music until you pick another.",
+               "Hapus? Pegulat yang memakainya tidak punya musik entrance sampai kamu memilih yang lain."));
+          if (Button(T("YES, REMOVE", "YA, HAPUS"))) {
+            const std::string err = music::RemoveNewSong(mods, sg.file, Ind());
             Log("music: remove '%s': %s", sg.file.c_str(), err.empty() ? "ok" : err.c_str());
-            ShowToast(err.empty() ? "Removed: " + sg.file : "Not removed: " + err);
+            ShowToast(err.empty() ? std::string(T("Removed: ", "Dihapus: ")) + sg.file : std::string(T("Not removed: ", "Tidak dihapus: ")) + err);
             song_sel_ = -1, song_confirm_ = false;
             RefreshSongs(true);
             ImGui::PopID();
             ImGui::PopID();
             break;  // (the list changed under the loop)
           }
-          if (Button("CANCEL")) song_confirm_ = false;
+          if (Button(T("CANCEL", "BATAL"))) song_confirm_ = false;
         }
         ImGui::PopID();
         ImGui::PopID();
       }
     }
     char head[128];
-    std::snprintf(head, sizeof head, shown ? "%d new song(s)." : "No new songs yet: ADD SONGS.", shown);
+    std::snprintf(head, sizeof head, shown ? T("%d new song(s).", "%d lagu baru.") : T("No new songs yet: ADD SONGS.", "Belum ada lagu baru: TAMBAH LAGU."), shown);
     Note(head);
-    if (waiting) Note("A song marked \"waiting to be converted\" is converted by this launcher (the bar at the bottom); the game never converts.");
+    if (waiting) Note(T("A song marked \"waiting to be converted\" is converted by this launcher (the bar at the bottom); the game never converts.",
+                            "Lagu yang ditandai \"menunggu dikonversi\" dikonversi oleh launcher ini (bar di bawah); game tidak pernah mengonversi."));
     // ---- WRESTLERS' THEMES
-    GroupTitle("WRESTLERS' THEMES");
-    Note("Replace one wrestler's own theme: yours plays at his entrance instead. Needs USE MY MUSIC on.");
-    if (Button(themes_open_ ? "HIDE THE WRESTLERS" : "SHOW THE WRESTLERS")) themes_open_ = !themes_open_;
+    GroupTitle(T("WRESTLERS' THEMES", "TEMA PEGULAT"));
+    Note(T("Replace one wrestler's own theme: yours plays at his entrance instead. Needs USE MY MUSIC on.",
+           "Ganti tema milik satu pegulat: lagumu diputar di entrance-nya. Butuh PAKAI MUSIK SAYA aktif."));
+    if (Button(themes_open_ ? T("HIDE THE WRESTLERS", "SEMBUNYIKAN PEGULAT") : T("SHOW THE WRESTLERS", "TAMPILKAN PEGULAT"))) themes_open_ = !themes_open_;
     if (!themes_open_) return;
     for (const assets::IdName& c : assets::kCharacterNames) {
       if (!*c.name) continue;
       const fs::path th = ThemeOf(mods, c.id);  // S112 LAUNCHOPT: looked up once (it stat'ed up to 10 names for every wrestler every frame)
-      const std::string note = th.empty() ? std::string("original theme") : "yours: " + U8(th.filename());
+      const std::string note = th.empty() ? std::string(T("original theme", "tema asli")) : std::string(T("yours: ", "milikmu: ")) + U8(th.filename());
       ImGui::PushID(c.id);
       if (Choice(c.name, theme_sel_ == c.id, note.c_str())) theme_sel_ = theme_sel_ == c.id ? -1 : c.id;
       ImGui::PopID();
@@ -2811,7 +2929,7 @@ class App {
       for (const musiclib::Entry& e : songs) {
         if (e.state != musiclib::State::kReady) continue;
         ImGui::PushID(e.file.c_str());
-        if (Choice(("GIVE HIM  " + e.title()).c_str(), false)) {
+        if (Choice((std::string(T("GIVE HIM  ", "BERIKAN  ")) + e.title()).c_str(), false)) {
           GiveTheme(c.id, c.name, e.path, e.title());
         }
         ImGui::PopID();
@@ -2819,25 +2937,27 @@ class App {
       for (const music::NewSong& sg : songs_) {
         if (!sg.present) continue;
         ImGui::PushID(sg.id);
-        if (Choice(("GIVE HIM  " + sg.name).c_str(), false)) {
+        if (Choice((std::string(T("GIVE HIM  ", "BERIKAN  ")) + sg.name).c_str(), false)) {
           GiveTheme(c.id, c.name, music::NewSongsDir(mods) / fs::u8path(sg.file), sg.name);
         }
         ImGui::PopID();
       }
-      if (Button("PICK A FILE...", !MusicBlocked())) {
+      if (Button(T("PICK A FILE...", "PILIH FILE..."), !MusicBlocked())) {
         platform::PickAudio(musiclib::StagingDir(mods, "theme"), std::to_string(c.id));
       }
-      if (Button("ORIGINAL MUSIC", !th.empty())) {
+      if (Button(T("ORIGINAL MUSIC", "MUSIK ASLI"), !th.empty())) {
         music::RevertTheme(mods, c.id);
         theme_of_.erase(c.id);  // (S112 LAUNCHOPT: looked up again)
         Log("music: theme of %d back to the original", c.id);
-        ShowToast(std::string(c.name) + ": the original theme");
+        ShowToast(std::string(c.name) + T(": the original theme", ": tema asli"));
       }
     }
   }
   void StartViewer(const std::vector<std::string>& more = {}) {
-    if (TronsBlock(more.empty() ? "The Arena Viewer" : "The Superstar Importer")) return;  // Session 98
-    if (FolderBlock(more.empty() ? "The Arena Viewer" : "The Superstar Importer")) return;  // S113 ANDSTORE
+    if (TronsBlock(more.empty() ? "The Arena Viewer" : "The Superstar Importer",
+               more.empty() ? "Arena Viewer" : "Superstar Importer")) return;  // Session 98
+    if (FolderBlock(more.empty() ? "The Arena Viewer" : "The Superstar Importer",
+                more.empty() ? "Arena Viewer" : "Superstar Importer")) return;  // S113 ANDSTORE
     StopPreview();  // lane 297: a song heard in the library does not play on into the viewer
     std::vector<std::string> args = {"--game", address_.rfind("content://", 0) == 0 ? std::string(kGameFdToken) : read_path_};
     for (const std::string& m : more) args.push_back(m);
@@ -2866,21 +2986,22 @@ class App {
 
   void Wm30Page() {
     if (!game_ok_) {
-      Note("Choose your game files first: the list comes from them.");
+      Note(T("Choose your game files first: the list comes from them.", "Pilih file game kamu dulu: daftarnya berasal dari sana."));
       return;
     }
     EnsureWm30();  // the list, read once (the LIBRARY card shares it)
     if (!wm30_.ok) {
-      ImGui::TextColored(kBad, "The list could not be read: %s", wm30_.error.c_str());
+      ImGui::TextColored(kBad, T("The list could not be read: %s", "Daftar tidak bisa dibaca: %s"), wm30_.error.c_str());
       return;
     }
-    Note("Pick a match, then PLAY THIS MATCH: the game goes straight to it.");
+    Note(T("Pick a match, then PLAY THIS MATCH: the game goes straight to it.",
+               "Pilih match, lalu MAINKAN MATCH INI: game langsung masuk ke match itu."));
     int era = -1;
     for (size_t i = 0; i < wm30_.matches.size(); ++i) {
       const auto& m = wm30_.matches[i];
       if (m.era != era) {
         era = m.era;
-        GroupTitle(m.era >= 0 && m.era < 5 && !wm30_.era_names[m.era].empty() ? wm30_.era_names[m.era].c_str() : "ERA");
+        GroupTitle(m.era >= 0 && m.era < 5 && !wm30_.era_names[m.era].empty() ? wm30_.era_names[m.era].c_str() : T("ERA", "ERA"));
       }
       ImVec2 p;
       ImGui::PushID(int(i));
@@ -2898,7 +3019,7 @@ class App {
   }
   void Wm30Bar(ImVec2 pos, float w) {
     const bool picked = wm30_pick_ >= 0 && wm30_pick_ < int(wm30_.matches.size());
-    if (SlantButton(picked ? "PLAY THIS MATCH" : "PICK A MATCH", ImVec2(pos.x + D(8), pos.y + D(10)),
+    if (SlantButton(picked ? T("PLAY THIS MATCH", "MAINKAN MATCH INI") : T("PICK A MATCH", "PILIH MATCH"), ImVec2(pos.x + D(8), pos.y + D(10)),
                     ImVec2(w - D(16), D(70)), picked && game_ok_ && !TronZipRunning(), D(36)) && picked)
       Play(wm30_.matches[size_t(wm30_pick_)].index);
   }
@@ -2917,34 +3038,45 @@ class App {
 
   // ---------------------------------------------------------------- S113 ANDSTORE: where the player's files are (UserFolder.java decides)
   void UserFolderGroup() {
-    GroupTitle("WHERE YOUR FILES ARE");
+    GroupTitle(T("WHERE YOUR FILES ARE", "DI MANA FILE KAMU"));
     const std::string& st = uf_.state;
     const std::string where = U8(uf_.root);
     if (st == "shared")
-      Note(("Your saves, mods, DLC, game folder and photos are in " + where + ". A file manager or a PC can reach them there, and they "
-            "stay when the app is uninstalled.").c_str());
+      Note((std::string(T("Your saves, mods, DLC, game folder and photos are in ", "Save, mod, DLC, folder game dan fotomu ada di ")) + where +
+            T(". A file manager or a PC can reach them there, and they stay when the app is uninstalled.",
+              ". File manager atau PC bisa menjangkaunya di sana, dan file tetap ada saat aplikasi di-uninstall.")).c_str());
     else if (st == "lost")
-      Note(("Your files are set to " + where + ", but the app cannot reach it now (the folder or its card is gone, or All files access "
-            "was turned off). Put it back, or choose again below. PLAY waits until then.").c_str());
+      Note((std::string(T("Your files are set to ", "File kamu diatur ke ")) + where +
+            T(", but the app cannot reach it now (the folder or its card is gone, or All files access "
+              "was turned off). Put it back, or choose again below. PLAY waits until then.",
+              ", tapi aplikasi tidak bisa menjangkaunya sekarang (folder atau kartunya hilang, atau akses Semua file "
+              "dimatikan). Kembalikan, atau pilih lagi di bawah. MAIN menunggu sampai saat itu.")).c_str());
     else if (st == "moving")
-      Note("Your files are being moved. PLAY works again when that is done.");
+      Note(T("Your files are being moved. PLAY works again when that is done.",
+             "File kamu sedang dipindah. MAIN bisa dipakai lagi setelah selesai."));
     else
-      Note("Your saves, mods, DLC, game folder and photos are in the WWE 2K14 folder on the phone's storage (0/WWE2K14). A file "
-           "manager or a PC can reach them there, and they stay when the app is uninstalled.");
+      Note(T("Your saves, mods, DLC, game folder and photos are in the WWE 2K14 folder on the phone's storage (0/WWE2K14). A file "
+             "manager or a PC can reach them there, and they stay when the app is uninstalled.",
+             "Save, mod, DLC, folder game dan fotomu ada di folder WWE 2K14 di penyimpanan HP (0/WWE2K14). File "
+             "manager atau PC bisa menjangkaunya di sana, dan file tetap ada saat aplikasi di-uninstall."));
     if (st == "unasked")
-      Note("The WWE 2K14 folder on the phone's storage (0/WWE2K14) is recommended. The app asks once for All files access, then the "
-           "files live there.");
+      Note(T("The WWE 2K14 folder on the phone's storage (0/WWE2K14) is recommended. The app asks once for All files access, then the "
+             "files live there.",
+             "Folder WWE 2K14 di penyimpanan HP (0/WWE2K14) direkomendasikan. Aplikasi meminta sekali untuk akses Semua file, lalu "
+             "file tinggal di sana."));
     const bool can = !folder_busy_ && st != "moving";
-    if (Button("USE WWE 2K14 FOLDER", can && st != "default")) ChangeFolder("default");
-    if (Button("CHOOSE A FOLDER...", can)) ChangeFolder("pick");
-    Note("A chosen folder gets a WWE 2K14 folder of its own inside it: nothing else in it is touched.");  // (S113 review: UserFolder.rootFor)
+    if (Button(T("USE WWE 2K14 FOLDER", "PAKAI FOLDER WWE 2K14"), can && st != "default")) ChangeFolder("default");
+    if (Button(T("CHOOSE A FOLDER...", "PILIH FOLDER..."), can)) ChangeFolder("pick");
+    Note(T("A chosen folder gets a WWE 2K14 folder of its own inside it: nothing else in it is touched.",
+           "Folder yang dipilih mendapat folder WWE 2K14 sendiri di dalamnya: tidak ada yang lain di dalamnya yang disentuh."));  // (S113 review: UserFolder.rootFor)
   }
   void ChangeFolder(const char* how) {
-    if (TronsBlock("Moving your files")) return;
-    if (platform::GameAlive()) return ShowToast("The game is still running: close it, then move your files.", 6000);
+    if (TronsBlock("Moving your files", "Memindahkan file kamu")) return;
+    if (platform::GameAlive()) return ShowToast(T("The game is still running: close it, then move your files.", "Game masih berjalan: tutup dulu, lalu pindahkan file kamu."), 6000);
     StopPreview();
     if (stars_job_ || (mlib_ && mlib_->Pending() > 0))
-      return ShowToast("Your superstars or songs are being prepared: move your files when that is done.", 6000);
+      return ShowToast(T("Your superstars or songs are being prepared: move your files when that is done.",
+                             "Superstar atau lagumu sedang disiapkan: pindahkan file kamu setelah selesai."), 6000);
     folder_busy_ = true;
     Log("user folder: change (%s) from %s %s", how, uf_.state.c_str(), U8(uf_.root).c_str());
     platform::ChangeUserFolder(how);
@@ -2954,13 +3086,18 @@ class App {
   bool FolderChanging() const { return folder_busy_ || uf_.state == "moving"; }
   // PLAY and the viewer wait while the folder is changing or out of reach (a game there would start a second save), and while no
   // folder has been chosen yet (there is no writable folder to play on).
-  bool FolderBlock(const char* what) {
+  bool FolderBlock(const char* what, const char* what_id) {
     if (!folder_busy_ && uf_.state != "moving" && uf_.state != "lost" && uf_.state != "unasked") return false;
     Log("%s refused: the files folder is %s", what, folder_busy_ ? "changing" : uf_.state.c_str());
     GoPage(kSaves);
-    ShowToast(std::string(what) + (uf_.state == "lost" ? " needs your files folder, which can't be reached now: see WHERE YOUR FILES ARE."
-                                     : uf_.state == "unasked" ? " needs your files folder chosen first: see WHERE YOUR FILES ARE."
-                                                             : " waits until your files are moved."),
+    ShowToast(std::string(Ind() ? what_id : what) +
+                  (uf_.state == "lost"
+                       ? T(" needs your files folder, which can't be reached now: see WHERE YOUR FILES ARE.",
+                           " butuh folder file kamu, yang tidak bisa dijangkau sekarang: lihat DI MANA FILE KAMU.")
+                       : uf_.state == "unasked"
+                             ? T(" needs your files folder chosen first: see WHERE YOUR FILES ARE.",
+                                 " butuh folder file kamu dipilih dulu: lihat DI MANA FILE KAMU.")
+                             : T(" waits until your files are moved.", " menunggu sampai file kamu selesai dipindah.")),
               8000);
     return true;
   }
@@ -2981,29 +3118,31 @@ class App {
 
   void SavesPage() {
     UserFolderGroup();  // S113 ANDSTORE: where the player's files are, and the change
-    GroupTitle("YOUR SAVE");
-    if (save_exists_) ImGui::Text("%d files, %.1f MB", save_files_, double(save_bytes_) / (1024.0 * 1024.0));
-    else Note("No save yet (the game makes one the first time it saves).");
+    GroupTitle(T("YOUR SAVE", "SAVE KAMU"));
+    if (save_exists_) ImGui::Text(T("%d files, %.1f MB", "%d file, %.1f MB"), save_files_, double(save_bytes_) / (1024.0 * 1024.0));
+    else Note(T("No save yet (the game makes one the first time it saves).", "Belum ada save (game membuatnya saat pertama kali menyimpan)."));
     ImGui::Dummy(ImVec2(0, D(6)));
-    if (Button("EXPORT SAVE (.ZIP)", save_exists_)) platform::ExportSaves(SaveDir());
-    if (Button("IMPORT SAVE (.ZIP)", !FolderChanging())) platform::ImportSaves(SaveDir());  // (S113 ANDSTORE review: as ADD DLC FILES)
-    Note("Import replaces the current save; the old one is kept next to it as a backup.");
+    if (Button(T("EXPORT SAVE (.ZIP)", "EKSPOR SAVE (.ZIP)"), save_exists_)) platform::ExportSaves(SaveDir());
+    if (Button(T("IMPORT SAVE (.ZIP)", "IMPOR SAVE (.ZIP)"), !FolderChanging())) platform::ImportSaves(SaveDir());  // (S113 ANDSTORE review: as ADD DLC FILES)
+    Note(T("Import replaces the current save; the old one is kept next to it as a backup.",
+           "Impor mengganti save saat ini; yang lama disimpan di sebelahnya sebagai cadangan."));
     // Session 95 (LADDER): the launcher keeps the last two states of the save it saw before a PLAY.
-    GroupTitle("SNAPSHOTS BEFORE PLAY");
+    GroupTitle(T("SNAPSHOTS BEFORE PLAY", "SNAPSHOT SEBELUM MAIN"));
     bool any = false;
     for (int slot = 0; slot < 2; ++slot) {
       if (!snap_have_[slot]) continue;  // S112 LAUNCHOPT: ScanSnapshots (page open, import, restore, folder change, a new snapshot)
       any = true;
-      const std::string label = "RESTORE SNAPSHOT " + std::to_string(slot + 1) + " (" + snap_time_[slot] + ")";
+      const std::string label = std::string(T("RESTORE SNAPSHOT ", "PULIHKAN SNAPSHOT ")) + std::to_string(slot + 1) + " (" + snap_time_[slot] + ")";
       if (restore_confirm_ == slot) {
-        if (Button(("TAP AGAIN TO RESTORE SNAPSHOT " + std::to_string(slot + 1)).c_str())) RestoreSnapshot(slot);
-        if (Button("CANCEL")) restore_confirm_ = -1;
+        if (Button((std::string(T("TAP AGAIN TO RESTORE SNAPSHOT ", "KETUK LAGI UNTUK MEMULIHKAN SNAPSHOT ")) + std::to_string(slot + 1)).c_str())) RestoreSnapshot(slot);
+        if (Button(T("CANCEL", "BATAL"))) restore_confirm_ = -1;
       } else if (Button(label.c_str())) {
         restore_confirm_ = slot;
       }
     }
-    if (!any) Note("None yet: a copy of the save is kept each time you press PLAY and it has changed (two copies, at most 64 MB).");
-    else Note(("A restore keeps the current save next to it as " + U8(SaveDir().filename()) + ".before_restore.").c_str());
+    if (!any) Note(T("None yet: a copy of the save is kept each time you press PLAY and it has changed (two copies, at most 64 MB).",
+                    "Belum ada: salinan save disimpan setiap kali kamu menekan MAIN dan save berubah (dua salinan, maksimal 64 MB)."));
+    else Note((std::string(T("A restore keeps the current save next to it as ", "Pemulihan menyimpan save saat ini di sebelahnya sebagai ")) + U8(SaveDir().filename()) + ".before_restore.").c_str());
   }
 
   // ---------------------------------------------------------------- Session 95 (LADDER): save snapshots
@@ -3026,7 +3165,7 @@ class App {
     std::string l0, l1, l2, l3;
     std::getline(f, l0), std::getline(f, l1), std::getline(f, l2), std::getline(f, l3);
     const std::string& t = slot == 0 ? l2 : l3;
-    return t.empty() ? std::string("saved earlier") : t;
+    return t.empty() ? std::string(T("saved earlier", "disimpan sebelumnya")) : t;
   }
   void SnapshotSaves() {
     std::error_code ec;
@@ -3091,7 +3230,7 @@ class App {
     }
     if (fs::is_directory(SaveDir(), ec)) fs::rename(SaveDir(), before, ec);
     if (ec) {
-      ShowToast("Could not set the current save aside: nothing restored", 8000);
+      ShowToast(T("Could not set the current save aside: nothing restored", "Tidak bisa menyisihkan save saat ini: tidak ada yang dipulihkan"), 8000);
       return;
     }
     fs::create_directories(SaveDir(), ec);
@@ -3102,38 +3241,42 @@ class App {
     for (const char* keep : {"cache", "cache_partition"})
       if (fs::is_directory(before / keep, rec) && !fs::exists(SaveDir() / keep, rec)) fs::rename(before / keep, SaveDir() / keep, rec);
     Log("saves: snapshot %d restored (%s)", slot + 1, ec ? ec.message().c_str() : "ok");
-    ShowToast(ec ? "Restore failed: the old save is in " + U8(before) : std::string("Snapshot restored"), 6000);
+    ShowToast(ec ? std::string(T("Restore failed: the old save is in ", "Pemulihan gagal: save lama ada di ")) + U8(before)
+                  : std::string(T("Snapshot restored", "Snapshot dipulihkan")), 6000);
     restore_confirm_ = -1;
     ScanSaves();
   }
   int restore_confirm_ = -1;  // the slot whose RESTORE was pressed once (the second press does it)
 
   void HelpPage() {
-    GroupTitle("PROBLEM REPORTS");
+    GroupTitle(T("PROBLEM REPORTS", "LAPORAN MASALAH"));
     // Session 73: how the last game run ended, and the phone check.
     if (!last_run_.empty()) {
       ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.45f, 1.0f));
       ImGui::TextWrapped("%s", last_run_.c_str());
       ImGui::PopStyleColor();
     }
-    if (Button("SHARE THE LAST GAME LOG")) ShareLogs();
-    Note("Sends one .zip through Android's share menu (Discord, email...): a short report, the newest game log, its "
-         "start-up record, the launcher's log and settings and this phone's check.");
+    if (Button(T("SHARE THE LAST GAME LOG", "BAGIKAN LOG GAME TERAKHIR"))) ShareLogs();
+    Note(T("Sends one .zip through Android's share menu (Discord, email...): a short report, the newest game log, its "
+           "start-up record, the launcher's log and settings and this phone's check.",
+           "Mengirim satu .zip lewat menu share Android (Discord, email...): laporan singkat, log game terbaru, "
+           "catatan start-up-nya, log dan pengaturan launcher, serta hasil pemeriksaan HP ini."));
     // Generals' in-app log viewer: the launcher's own log, on the screen, newest at the bottom (the game log
     // still goes in the report zip above). No Clear: a log the player deleted by accident cannot be re-read.
-    if (Button(log_view_on_ ? "HIDE THE LAUNCHER LOG" : "VIEW THE LAUNCHER LOG")) {
+    if (Button(log_view_on_ ? T("HIDE THE LAUNCHER LOG", "SEMBUNYIKAN LOG LAUNCHER") : T("VIEW THE LAUNCHER LOG", "LIHAT LOG LAUNCHER"))) {
       log_view_on_ = !log_view_on_;
       if (log_view_on_) ReadLauncherLog();
     }
     if (log_view_on_) {
       ImGui::BeginChild("##logview", ImVec2(0, D(260)), ImGuiChildFlags_Borders);
-      ImGui::TextWrapped("%s", log_view_.empty() ? "The launcher log is empty." : log_view_.c_str());
+      ImGui::TextWrapped("%s", log_view_.empty() ? T("The launcher log is empty.", "Log launcher kosong.") : log_view_.c_str());
       ImGui::EndChild();
-      Note("The launcher's own log, newest at the bottom. The game log goes in the report zip above.");
+      Note(T("The launcher's own log, newest at the bottom. The game log goes in the report zip above.",
+                 "Log launcher sendiri, yang terbaru di bawah. Log game masuk ke zip laporan di atas."));
     }
     SafeModeHelpUi();  // Session 95 (LADDER)
     DiagHelpUi();  // Session 95: DIAGNOSTIC RUN, above CHECK THIS PHONE
-    if (Button("CHECK THIS PHONE")) RunCheck();
+    if (Button(T("CHECK THIS PHONE", "PERIKSA HP INI"))) RunCheck();
     for (const auto& line : check_) {
       static const ImVec4 kColors[3] = {ImVec4(1, 1, 1, 1), ImVec4(0.94f, 0.63f, 0.0f, 1.0f),
                                         ImVec4(0.91f, 0.0f, 0.0f, 1.0f)};  // OK white, warn gold, fail red: the game's own colours
@@ -3143,17 +3286,22 @@ class App {
       ImGui::PopStyleColor();
     }
     if (check_.empty()) {
-      Note("Tests what stops the game before its first picture: the game files, storage, memory, the game's memory "
-           "block and the phone's Vulkan driver.");
+      Note(T("Tests what stops the game before its first picture: the game files, storage, memory, the game's memory "
+             "block and the phone's Vulkan driver.",
+             "Menguji apa yang menghentikan game sebelum gambar pertamanya: file game, penyimpanan, memori, blok "
+             "memori game, dan driver Vulkan HP."));
     }
     // Session 80 (Jarrod: "a little fps/frametime/temperature graph ... the toggle in the logging settings"; "light and
     // verbose").
-    GroupTitle("PERFORMANCE OVERLAY");
+    GroupTitle(T("PERFORMANCE OVERLAY", "OVERLAY PERFORMA"));
     static constexpr const char* kOverlay[] = {"OFF", "LIGHT (just the numbers)", "VERBOSE (with a frame-time graph)"};
+    static constexpr const char* kOverlayId[] = {"MATI", "RINGAN (angka saja)", "DETAIL (dengan grafik frame-time)"};
     for (int i = 0; i < 3; ++i)
-      if (Choice(kOverlay[i], s_.perf_overlay == i)) s_.perf_overlay = i, Save();
-    Note("A bar over the game while you play: the renderer and driver, the CPU and RAM, the power, the "
-         "temperatures, the frame rate and the frame time. VERBOSE adds the frame-time graph.");
+      if (Choice(T(kOverlay[i], kOverlayId[i]), s_.perf_overlay == i)) s_.perf_overlay = i, Save();
+    Note(T("A bar over the game while you play: the renderer and driver, the CPU and RAM, the power, the "
+           "temperatures, the frame rate and the frame time. VERBOSE adds the frame-time graph.",
+           "Bar di atas game saat kamu bermain: renderer dan driver, CPU dan RAM, daya, suhu, frame rate dan "
+           "frame time. VERBOSE menambahkan grafik frame-time."));
     // One toggle per meter (the saved selection: OFF shows none of them, LIGHT/VERBOSE shows the ones on).
     // The bits are gfx_settings.h kPerfMeter*, mirrored (the launcher cannot include the game's header).
     static constexpr int kFps = 1, kFrameMs = 2, kGpuDriver = 4, kGpuMs = 8, kCpu = 16, kRam = 32, kPower = 64,
@@ -3165,31 +3313,33 @@ class App {
         Save();
       }
     };
-    meter("FPS", kFps);
-    meter("Frame time", kFrameMs);
-    meter("GPU / driver", kGpuDriver, "Vulkan and the driver this run uses");
-    meter("GPU time", kGpuMs, "The GPU's own frame cost, from the renderer's timestamps");
-    meter("CPU", kCpu);
-    meter("RAM", kRam);
-    meter("Power", kPower);
-    meter("CPU temperature", kCpuTemp);
-    meter("Battery temperature", kBatteryTemp);
-    Note("A meter the phone will not report shows \"--\" instead of a made-up number.");
-    if (Toggle("Pin the bar", s_.perf_pinned,
-               "Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere."))
+    meter(T("FPS", "FPS"), kFps);
+    meter(T("Frame time", "Waktu frame"), kFrameMs);
+    meter(T("GPU / driver", "GPU / driver"), kGpuDriver, T("Vulkan and the driver this run uses", "Vulkan dan driver yang dipakai run ini"));
+    meter(T("GPU time", "Waktu GPU"), kGpuMs, T("The GPU's own frame cost, from the renderer's timestamps", "Biaya frame GPU sendiri, dari timestamp renderer"));
+    meter(T("CPU", "CPU"), kCpu);
+    meter(T("RAM", "RAM"), kRam);
+    meter(T("Power", "Daya"), kPower);
+    meter(T("CPU temperature", "Suhu CPU"), kCpuTemp);
+    meter(T("Battery temperature", "Suhu baterai"), kBatteryTemp);
+    Note(T("A meter the phone will not report shows \"--\" instead of a made-up number.",
+           "Meter yang tidak bisa dilaporkan HP tampil \"--\", bukan angka karangan."));
+    if (Toggle(T("Pin the bar", "Kunci bar"), s_.perf_pinned,
+               T("Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere.",
+                 "Dikunci: bar diam dan tidak menerima sentuhan. Tidak dikunci: seret ke mana saja.")))
       Save();
-    GroupTitle("UPDATES");
-    if (Toggle("Check for updates", s_.check_updates, "Asks GitHub when the app opens")) {
+    GroupTitle(T("UPDATES", "UPDATE"));
+    if (Toggle(T("Check for updates", "Periksa update"), s_.check_updates, T("Asks GitHub when the app opens", "Bertanya ke GitHub saat aplikasi dibuka"))) {
       Save();
       if (s_.check_updates) CheckUpdate();
     }
     switch (update_.state) {
-      case launcher::UpdateInfo::kChecking: Note("Checking..."); break;
-      case launcher::UpdateInfo::kLatest: ImGui::TextColored(kGood, "No newer release"); break;
-      case launcher::UpdateInfo::kFailed: ImGui::TextColored(kBad, "Update check failed: %s", update_.error.c_str()); break;
+      case launcher::UpdateInfo::kChecking: Note(T("Checking...", "Memeriksa...")); break;
+      case launcher::UpdateInfo::kLatest: ImGui::TextColored(kGood, "%s", T("No newer release", "Tidak ada rilis yang lebih baru")); break;
+      case launcher::UpdateInfo::kFailed: ImGui::TextColored(kBad, T("Update check failed: %s", "Pemeriksaan update gagal: %s"), update_.error.c_str()); break;
       case launcher::UpdateInfo::kAvailable:
         // Session 81: the app installs its own updates: download, SHA-256 check, then Android's own install screen.
-        ImGui::TextColored(kGood, "New release: %s", (update_.name.empty() ? update_.tag : update_.name).c_str());
+        ImGui::TextColored(kGood, T("New release: %s", "Rilis baru: %s"), (update_.name.empty() ? update_.tag : update_.name).c_str());
         if (!update_.notes.empty()) {
           ImGui::BeginChild("update_notes", ImVec2(0, D(260)), ImGuiChildFlags_Borders);
           launcher::RenderMarkdown(update_.notes, ImGui::GetContentRegionAvail().x - D(6), D(1),
@@ -3198,41 +3348,48 @@ class App {
         }
         if (!up_error_.empty()) {
           ImGui::PushStyleColor(ImGuiCol_Text, kBad);
-          ImGui::TextWrapped("The update could not be installed: %s", up_error_.c_str());
+          ImGui::TextWrapped(T("The update could not be installed: %s", "Update tidak bisa dipasang: %s"), up_error_.c_str());
           ImGui::PopStyleColor();
-          Note("Your installed version is unchanged. Send the logs to share what happened, or install it from the release page.");
+          Note(T("Your installed version is unchanged. Send the logs to share what happened, or install it from the release page.",
+               "Versi yang terpasang tidak berubah. Kirim log untuk membagikan apa yang terjadi, atau pasang dari halaman rilis."));
         }
         if (up_stage_ == 1) {
           const unsigned long long total = std::max<unsigned long long>(up_total_, update_.asset_size);
-          ImGui::Text("Downloading... %llu MB of %llu MB", up_done_ >> 20, total >> 20);
+          ImGui::Text(T("Downloading... %llu MB of %llu MB", "Mengunduh... %llu MB dari %llu MB"), up_done_ >> 20, total >> 20);
           ImGui::ProgressBar(total ? float(double(up_done_) / double(total)) : 0.f, ImVec2(-1, D(10)), "");
-          Note("The download is checked against GitHub's checksum before anything is changed.");
+          Note(T("The download is checked against GitHub's checksum before anything is changed.",
+                 "Unduhan diperiksa dengan checksum GitHub sebelum ada yang diubah."));
         } else if (up_stage_ == 2) {
-          Note("Downloaded and checked. Android asks you to confirm the install; the first time it also asks to allow "
-               "installs from this app. Your saves and settings stay.");
-          if (Button("INSTALL")) platform::InstallUpdate();
+          Note(T("Downloaded and checked. Android asks you to confirm the install; the first time it also asks to allow "
+                 "installs from this app. Your saves and settings stay.",
+                 "Sudah terunduh dan diperiksa. Android meminta kamu mengonfirmasi pemasangan; pertama kali ia juga meminta "
+                 "izin memasang dari aplikasi ini. Save dan pengaturanmu tetap."));
+          if (Button(T("INSTALL", "PASANG"))) platform::InstallUpdate();
         } else if (!update_.asset_url.empty()) {
-          const std::string size_note = "Updating downloads the new app (about " +
+          const std::string size_note = std::string(T("Updating downloads the new app (about ", "Update mengunduh aplikasi baru (sekitar ")) +
                                         std::to_string((update_.asset_size + (1u << 20) - 1) >> 20) +
-                                        " MB, nothing before you press the button). Your saves and settings stay.";
+                                        T(" MB, nothing before you press the button). Your saves and settings stay.",
+                                          " MB, tidak ada apa-apa sebelum kamu menekan tombol). Save dan pengaturanmu tetap.");
           Note(size_note.c_str());
-          if (Button("UPDATE NOW")) {
+          if (Button(T("UPDATE NOW", "UPDATE SEKARANG"))) {
             up_stage_ = 1, up_done_ = up_total_ = 0, up_error_.clear();
             Log("update: downloading %s", update_.asset_name.c_str());
             platform::DownloadUpdate(update_.asset_url, update_.asset_sha256);
           }
         }
-        if (Button("VIEW ON GITHUB")) platform::OpenUrl(update_.url);
+        if (Button(T("VIEW ON GITHUB", "LIHAT DI GITHUB"))) platform::OpenUrl(update_.url);
         break;
       default: break;
     }
-    if (update_.state != launcher::UpdateInfo::kChecking && Button("CHECK NOW")) CheckUpdate();
-    GroupTitle("ABOUT");
-    ImGui::Text("WWE 2K14 recompiled, %s", kVersion);
+    if (update_.state != launcher::UpdateInfo::kChecking && Button(T("CHECK NOW", "PERIKSA SEKARANG"))) CheckUpdate();
+    GroupTitle(T("ABOUT", "TENTANG"));
+    ImGui::Text(T("WWE 2K14 recompiled, %s", "WWE 2K14 hasil recompile, %s"), kVersion);
     ImGui::Text("Recomp by Jarrodfeng.");
     ImGui::Text("Mod by UNKNUW.");
-    Note("A fan preservation project: the Xbox 360 game, recompiled to run natively. Free and non-commercial. It "
-         "needs your own copy of the game; nothing from the game ships with the app. Not affiliated with WWE or 2K.");
+    Note(T("A fan preservation project: the Xbox 360 game, recompiled to run natively. Free and non-commercial. It "
+           "needs your own copy of the game; nothing from the game ships with the app. Not affiliated with WWE or 2K.",
+           "Proyek preservasi buatan penggemar: game Xbox 360, di-recompile supaya berjalan native. Gratis dan non-komersial. "
+           "Butuh salinan game milikmu sendiri; tidak ada bagian game yang disertakan aplikasi ini. Tidak berafiliasi dengan WWE atau 2K."));
   }
 
   // ---------------------------------------------------------------- actions
@@ -3244,12 +3401,14 @@ class App {
 
   // Session 73: CHECK THIS PHONE.
   void RunCheck() {
-    check_ = check::CheckPhone(files_, game_ok_, game_error_, s_.game_name, s_.driver);
+    check_ = check::CheckPhone(files_, game_ok_, game_error_, s_.game_name, s_.driver, Ind());
     {  // S114 MALIDIAG: the game's boot check switched this phone to the conservative present (src\present_safe.h): CHECK THIS PHONE and phone.txt say so
       std::ifstream flag(files_ / rdr::present_probe::kFlagFile, std::ios::binary);
       std::string first;
       if (flag && std::getline(flag, first) && !first.empty())
-        check_.push_back({1, "Safe present is on: " + first + " (delete " + std::string(rdr::present_probe::kFlagFile) + " in the WWE 2K14 folder to undo)"});
+        check_.push_back({1, std::string(Ind() ? "Safe present aktif: " : "Safe present is on: ") + first +
+                                   (Ind() ? " (hapus " : " (delete ") + std::string(rdr::present_probe::kFlagFile) +
+                                   (Ind() ? " di folder WWE 2K14 untuk membatalkan)" : " in the WWE 2K14 folder to undo)")});
     }
     for (const auto& line : check_) Log("phone check %s: %s", line.level == 0 ? "ok" : line.level == 1 ? "warn" : "FAIL",
                                         line.text.c_str());
@@ -3311,9 +3470,13 @@ class App {
       dropped = out.size() - copies.size();
       out = copies;
     }
-    if (newest.empty()) ShowToast("No game log yet: sharing the launcher's log");
+    if (newest.empty()) ShowToast(T("No game log yet: sharing the launcher's log", "Belum ada log game: membagikan log launcher"));
     // S108 review: the zip failed and some copies could not be written either (most likely a full phone): say so, never a silent short set
-    if (dropped) ShowToast(std::to_string(dropped) + " of the log files could not be prepared for sharing (is the phone's storage full?)", 8000);
+    if (dropped)
+      ShowToast(std::to_string(dropped) +
+                    T(" of the log files could not be prepared for sharing (is the phone's storage full?)",
+                      " dari file log tidak bisa disiapkan untuk dibagikan (apakah penyimpanan HP penuh?)"),
+                8000);
     platform::Share(out);
   }
 
@@ -3337,7 +3500,7 @@ class App {
     if (check_.empty()) RunCheck();
     report::Inputs in;
     in.launcher_version = kVersion;
-    in.last_run = last_run_;
+    in.last_run = check::LastRun(files_);  // v0.6.2: report.txt keeps English; last_run_ follows the picked language
     if (rung_.rung > 0) in.rung_text = "step " + std::to_string(rung_.rung) + " (" + ladder::RungWords(rung_.rung) + ")";
     in.logs_dir = logs;
     if (!oldest_part.empty()) in.game_logs.push_back(oldest_part);
@@ -3463,7 +3626,7 @@ class App {
   // The precompile run: the Play's arguments (same graphics, same driver: the keys the play will ask for) without the match
   // to jump into and without the driver trial (that belongs to the real game: it must not be used up here).
   void StartPrecompile(int wm30) {
-    if (TronsBlock("PLAY")) return;  // Session 98
+    if (TronsBlock("PLAY", "MAIN")) return;  // Session 98
     LaunchContext pc = MakeContext(-1);
     pc.rung = 0;  // (Safe Mode steps are for the play: one shader worker would make the precompile overrun its deadline)
     std::vector<std::string> args = GameArgs(s_, pc);
@@ -3499,15 +3662,19 @@ class App {
     Log("precompile: ended with \"%s\" (match %d)", state.c_str(), wm30);
     if (state == "cancelled") {
       // (Session 93 review: the game it was for starts once without it; no stamp, so the next PLAY prepares again.)
-      ShowToast("Shaders will be prepared at the next PLAY", 6000);
+      ShowToast(T("Shaders will be prepared at the next PLAY", "Shader akan disiapkan saat MAIN berikutnya"), 6000);
       if (game_ok_) resume_play_ = true, resume_wm30_ = wm30, resume_skip_precompile_ = true;
     } else if (state.empty()) {  // no marker: the game's process died (Android closed it, or it crashed)
       WriteStamp("failed");
-      ShowToast("Shader preparation stopped unexpectedly (see the game log). PLAY starts the game without it.", 10000);
+      ShowToast(T("Shader preparation stopped unexpectedly (see the game log). PLAY starts the game without it.",
+              "Persiapan shader berhenti tiba-tiba (lihat log game). MAIN memulai game tanpa itu."),
+          10000);
     } else {
       WriteStamp(state == "done" ? "done" : "failed");
       if (state != "done")
-        ShowToast("Shader preparation did not finish in time: playing without it. It is tried again after an update or a settings change.", 8000);
+        ShowToast(T("Shader preparation did not finish in time: playing without it. It is tried again after an update or a settings change.",
+              "Persiapan shader tidak selesai tepat waktu: bermain tanpanya. Dicoba lagi setelah update atau perubahan pengaturan."),
+          8000);
       if (game_ok_) resume_play_ = true, resume_wm30_ = wm30, resume_skip_precompile_ = true;
     }
   }
@@ -3590,15 +3757,15 @@ class App {
   int DiagBudget(const DiagRun& r) const { return r.long_run ? 300 : 180; }
 
   void StartDiag() {
-    if (TronsBlock("The diagnostic run")) return;  // Session 98
+    if (TronsBlock("The diagnostic run", "Diagnosis")) return;  // Session 98
     namespace dp = wwe2k14::diag_plan;
     if (!game_ok_) {
       GoPage(kGameFiles);
-      ShowToast("Choose your game files first");
+      ShowToast(T("Choose your game files first", "Pilih file game kamu dulu"));
       return;
     }
     // Session 73: 16 KB memory pages would break the game's memory: the same refusal as PLAY (review F11).
-    if (const std::string pages = check::PageSizeProblem(); !pages.empty()) {
+    if (const std::string pages = check::PageSizeProblem(Ind()); !pages.empty()) {
       Log("DIAGNOSTIC RUN refused: %s", pages.c_str());
       ShowToast(pages, 10000);
       return;
@@ -3736,7 +3903,7 @@ class App {
       DiagSave(r);
       diag_next_at_ = SDL_GetTicks() + 6000;
       page_ = kHelp;
-      ShowToast("Diagnostic run: the next step starts in a few seconds", 6000);
+      ShowToast(T("Diagnostic run: the next step starts in a few seconds", "Diagnosis: langkah berikutnya mulai dalam beberapa detik"), 6000);
       return;
     }
     DiagFinish(r);
@@ -3792,10 +3959,12 @@ class App {
       diag_result_ = failed;
       fs::remove_all(r.run, ec);  // the zip holds everything that matters; the folder would double the storage (review F5)
       Log("diagnostic run: zip %s (%llu bytes)", U8(zip).c_str(), (unsigned long long)fs::file_size(zip, ec));
-      ShowToast(failed.empty() ? "Diagnostic run done: see LOGS AND UPDATES to share it" : "Diagnostic run did NOT complete: see LOGS AND UPDATES", 8000);
+      ShowToast(failed.empty() ? T("Diagnostic run done: see LOGS AND UPDATES to share it", "Diagnosis selesai: lihat LOG DAN UPDATE untuk membagikannya")
+                             : T("Diagnostic run did NOT complete: see LOGS AND UPDATES", "Diagnosis TIDAK selesai: lihat LOG DAN UPDATE"),
+          8000);
     } else {
       Log("diagnostic run: could not write %s", U8(zip).c_str());
-      ShowToast("Could not write the diagnostic zip", 8000);
+      ShowToast(T("Could not write the diagnostic zip", "Tidak bisa menulis zip diagnosis"), 8000);
     }
     page_ = kHelp;
   }
@@ -3817,29 +3986,37 @@ class App {
     }
   }
   void DiagHelpUi() {
-    GroupTitle("DIAGNOSTIC RUN");
+    GroupTitle(T("DIAGNOSTIC RUN", "JALANKAN DIAGNOSIS"));
     if (diag_next_at_) {
-      if (Button("CANCEL THE DIAGNOSTIC RUN")) DiagCancel();
-      Note("The next step starts in a few seconds.");
+      if (Button(T("CANCEL THE DIAGNOSTIC RUN", "BATALKAN DIAGNOSIS"))) DiagCancel();
+      Note(T("The next step starts in a few seconds.", "Langkah berikutnya mulai dalam beberapa detik."));
       return;
     }
     if (diag_confirm_) {
-      Note("The game will look strange during the run (flat grey or black scenes): that is on purpose.");
-      Note("Plays a short scripted Quick Match by itself (about 3 minutes, the game closes and reopens between steps) and "
-           "saves what this phone's GPU reports, the game's logs, timing, and small pictures of a few scenes, then repeats the "
-           "entrance with one setting changed. Don't touch the phone while it runs. If the app closes by itself, open it again: the run goes on. Your saves and settings are not touched; "
-           "the zip holds small pictures of the game. A hot phone makes it slower: let it cool first.");
-      if (Button(diag_long_ ? "LONG RUN: ON (about 5 minutes)" : "LONG RUN: OFF")) diag_long_ = !diag_long_;
-      if (Button("START THE DIAGNOSTIC RUN", !TronZipRunning())) diag_confirm_ = false, StartDiag();
-      if (Button("NOT NOW")) diag_confirm_ = false;
+      Note(T("The game will look strange during the run (flat grey or black scenes): that is on purpose.",
+             "Game akan terlihat aneh selama diagnosis (adegan abu-abu datar atau hitam): itu disengaja."));
+      Note(T("Plays a short scripted Quick Match by itself (about 3 minutes, the game closes and reopens between steps) and "
+             "saves what this phone's GPU reports, the game's logs, timing, and small pictures of a few scenes, then repeats the "
+             "entrance with one setting changed. Don't touch the phone while it runs. If the app closes by itself, open it again: the run goes on. Your saves and settings are not touched; "
+             "the zip holds small pictures of the game. A hot phone makes it slower: let it cool first.",
+             "Memainkan Quick Match singkat yang sudah ditulis skripnya sendiri (sekitar 3 menit, game menutup dan membuka lagi di antara langkah) "
+             "dan menyimpan apa yang dilaporkan GPU HP ini, log game, timing, dan gambar kecil beberapa adegan, lalu mengulang "
+             "entrance dengan satu pengaturan diubah. Jangan sentuh HP selama berjalan. Kalau aplikasi menutup sendiri, buka lagi: diagnosis lanjut. "
+             "Save dan pengaturanmu tidak disentuh; zip berisi gambar kecil game. HP yang panas membuatnya lebih lambat: dinginkan dulu."));
+      if (Button(diag_long_ ? T("LONG RUN: ON (about 5 minutes)", "RUN PANJANG: AKTIF (sekitar 5 menit)") : T("LONG RUN: OFF", "RUN PANJANG: MATI"))) diag_long_ = !diag_long_;
+      if (Button(T("START THE DIAGNOSTIC RUN", "MULAI DIAGNOSIS"), !TronZipRunning())) diag_confirm_ = false, StartDiag();
+      if (Button(T("NOT NOW", "NANTI SAJA"))) diag_confirm_ = false;
     } else {
-      if (Button("DIAGNOSTIC RUN")) diag_confirm_ = true;
-      Note("One button for testers: runs a fixed scripted match and saves one report with the GPU's limits, logs, timing and "
-           "small pictures, so nothing needs asking back and forth.");
+      if (Button(T("DIAGNOSTIC RUN", "JALANKAN DIAGNOSIS"))) diag_confirm_ = true;
+      Note(T("One button for testers: runs a fixed scripted match and saves one report with the GPU's limits, logs, timing and "
+             "small pictures, so nothing needs asking back and forth.",
+             "Satu tombol untuk tester: menjalankan match terskrip yang tetap dan menyimpan satu laporan berisi batas GPU, log, timing dan "
+             "gambar kecil, supaya tidak perlu tanya-jawab bolak-balik."));
     }
     if (!diag_zip_.empty() && !diag_result_.empty())
-      Note(("The last diagnostic run did NOT complete: " + diag_result_ + ". The zip holds little, but it still says why.").c_str());
-    if (!diag_zip_.empty() && Button("SHARE THE DIAGNOSTIC RUN")) platform::Share({diag_zip_});
+      Note((std::string(T("The last diagnostic run did NOT complete: ", "Diagnosis terakhir TIDAK selesai: ")) + diag_result_ +
+            T(". The zip holds little, but it still says why.", ". Zip berisi sedikit, tapi tetap menjelaskan kenapa.")).c_str());
+    if (!diag_zip_.empty() && Button(T("SHARE THE DIAGNOSTIC RUN", "BAGIKAN DIAGNOSIS"))) platform::Share({diag_zip_});
   }
   bool diag_confirm_ = false, diag_long_ = false;
   fs::path diag_zip_;
@@ -3847,10 +4024,13 @@ class App {
   uint32_t diag_next_at_ = 0;
 
   // ---------------------------------------------------------------- Indonesian (Phase 2, distribution)
-  // The repacked string.pac is built on the phone from the player's own stock file and the shipped translations
-  // (src\launcher\indonesian_install.h): nothing game-derived ships or downloads, and a stock file that differs
-  // from ours still works. The install runs at PLAY, in the launch path every play takes, and its state lives in
-  // the game folder itself (string.pac.stock beside string.pac), so a game folder copied or moved carries it.
+  // Indonesian comes from the translation file first: the launcher copies the shipped payload into the files
+  // folder and hands its path to the game (--wwe2k14_indonesian_strings), so the game files stay untouched and
+  // a disc image plays in Indonesian too. The repacked string.pac (src\launcher\indonesian_install.h) is only
+  // the fallback, for a build without the payload or a copy that failed: it is built on the phone from the
+  // player's own stock file, nothing game-derived ships or downloads, and a stock file that differs from ours
+  // still works. The repack's state lives in the game folder itself (string.pac.stock beside string.pac), so a
+  // game folder copied or moved carries it.
   std::vector<uint8_t> indonesian_payload_;
   bool indonesian_payload_tried_ = false;
   std::string indonesian_note_;  // the LANGUAGE group's line (a file check; refreshed when the game files change)
@@ -3871,6 +4051,29 @@ class App {
     return indonesian_payload_;
   }
 
+  // Before a play: the translation file the game reads its Indonesian from. The APK's payload is copied to the
+  // files folder when it is missing or differs, the way SeedBeforePlay copies the shader seed - the game reads
+  // it from the host path the launcher passes (--wwe2k14_indonesian_strings), so the game files stay untouched
+  // and a disc image works too. "" when this build has no payload, or the copy could not be made.
+  std::string IndonesianPayloadPath() {
+    const std::vector<uint8_t>& payload = IndonesianPayload();
+    if (payload.empty()) return {};
+    const fs::path dst = files_ / indonesian::kPayloadFile;
+    std::error_code ec;
+    if (fs::is_regular_file(dst, ec)) {
+      std::ifstream in(dst, std::ios::binary);
+      const std::vector<uint8_t> cur((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      if (cur == payload) return U8(dst);  // already placed
+    }
+    std::string err;
+    if (!indonesian::WriteFileAtomic(dst, payload, err).empty()) {
+      Log("indonesian: could not place the translation file (%s)", err.c_str());
+      return {};
+    }
+    Log("[wwe2k14][indonesian] translation file placed (%zu bytes)", payload.size());
+    return U8(dst);
+  }
+
   // The extracted game folder the game is about to read (read_path_ when it is one; the folder of a picked
   // default.xex, through its file descriptor; empty for a disc image or when there is none). The install target is
   // <that>/pac/string.pac: in the standard layout that folder is the files root's game/ subfolder (0/WWE2K14/game
@@ -3889,38 +4092,73 @@ class App {
     return fs::is_regular_file(dir / "default.xex", ec) ? dir : fs::path();
   }
 
-  // The LANGUAGE group's line about Indonesian (a file check, not the payload: refreshed when the game files change).
+  // The LANGUAGE group's line about Indonesian (refreshed when the game files change). With the translation file
+  // in this build the line is the same for a disc image and an extracted folder; without it, it is the repack's
+  // state in the game folder, as before.
   void RefreshIndonesianNote() {
     indonesian_note_.clear();
+    if (!IndonesianPayload().empty()) {
+      indonesian_note_ = T("Ready when you press PLAY.", "Siap saat kamu menekan MAIN.");
+      return;
+    }
     const fs::path root = IndonesianGameRoot();
     if (root.empty()) {
-      if (game_ok_ && game_is_image_) indonesian_note_ = "Needs the extracted game folder: your game files are a disc image.";
+      if (game_ok_ && game_is_image_)
+        indonesian_note_ = T("Needs the extracted game folder: your game files are a disc image.",
+                              "Butuh folder game hasil ekstrak: file gamemu berupa disc image.");
       return;
     }
     switch (indonesian::Check(root)) {
-      case indonesian::State::kInstalled: indonesian_note_ = "Bahasa Indonesia is installed in your game files."; break;
-      case indonesian::State::kNotInstalled: indonesian_note_ = "Installed into your game files when you press PLAY."; break;
-      case indonesian::State::kNoStringPac: indonesian_note_ = "Your game files have no pac\\string.pac."; break;
+      case indonesian::State::kInstalled:
+        indonesian_note_ = T("Bahasa Indonesia is installed in your game files.", "Bahasa Indonesia sudah terpasang di file game kamu.");
+        break;
+      case indonesian::State::kNotInstalled:
+        indonesian_note_ = T("Installed into your game files when you press PLAY.", "Dipasang ke file game saat kamu menekan MAIN.");
+        break;
+      case indonesian::State::kNoStringPac:
+        indonesian_note_ = T("Your game files have no pac\\string.pac.", "File gamemu tidak punya pac\\string.pac.");
+        break;
       case indonesian::State::kNoGameFolder: break;
     }
   }
 
-  // Before a play: the game folder's string.pac matches the language picked (Indonesian installs when it is picked,
-  // the stock file goes back when it is not). `run` is the settings this launch takes: a failed install plays in
-  // English this time, the saved choice stays Indonesian and the next PLAY tries again.
-  void IndonesianBeforePlay(Settings& run) {
-    const fs::path root = IndonesianGameRoot();
-    if (root.empty()) {  // a disc image (or no game folder): nothing to install into
-      if (run.language == indonesian::kLanguageId) {
-        run.language = indonesian::kFallbackLanguageId;
-        ShowToast("Bahasa Indonesia needs the extracted game folder: your game files are a disc image", 8000);
-      }
-      return;
-    }
+  // Before a play: the language the game starts with. Indonesian comes from the translation file the launcher
+  // places in the files folder and hands to the game (--wwe2k14_indonesian_strings): the game files stay
+  // untouched, so a disc image plays in Indonesian too. Only when the file cannot be placed (this build has no
+  // payload, or the copy failed) does the old install run: the game folder's string.pac is repacked, which still
+  // needs an extracted folder and still refuses a disc image. `run` is the settings this launch takes: a failed
+  // install plays in English this time, the saved choice stays Indonesian and the next PLAY tries again.
+  void IndonesianBeforePlay(Settings& run, LaunchContext& c) {
     const bool want = run.language == indonesian::kLanguageId;
     static const std::vector<uint8_t> kNoPayload;  // (the stock restore reads no payload)
-    const auto o = indonesian::Ensure(root, want ? IndonesianPayload() : kNoPayload, want);
-    if (!o.ready && want) run.language = indonesian::kFallbackLanguageId;
+    if (want) {
+      if (const std::string path = IndonesianPayloadPath(); !path.empty()) {
+        c.indonesian_strings = path;
+        RefreshIndonesianNote();
+        return;  // the translation file serves this run: no repack
+      }
+      // No translation file: the repack is the fallback (an extracted folder only).
+      const fs::path root = IndonesianGameRoot();
+      if (root.empty()) {  // a disc image (or no game folder): nothing to install into
+        run.language = indonesian::kFallbackLanguageId;
+        ShowToast(T("Bahasa Indonesia needs the extracted game folder: your game files are a disc image",
+                    "Bahasa Indonesia butuh folder game hasil ekstrak: file game kamu masih berupa disc image"), 8000);
+        RefreshIndonesianNote();
+        return;
+      }
+      const auto o = indonesian::Ensure(root, IndonesianPayload(), true);
+      if (!o.ready) run.language = indonesian::kFallbackLanguageId;
+      if (!o.note.empty()) Log("indonesian: %s", o.note.c_str()), ShowToast(o.note, 8000);
+      RefreshIndonesianNote();
+      return;
+    }
+    // Anything else picked: the stock file goes back when an install is in place (the repack's restore path).
+    const fs::path root = IndonesianGameRoot();
+    if (root.empty()) {
+      RefreshIndonesianNote();
+      return;
+    }
+    const auto o = indonesian::Ensure(root, kNoPayload, false);
     if (!o.note.empty()) Log("indonesian: %s", o.note.c_str()), ShowToast(o.note, 8000);
     RefreshIndonesianNote();
   }
@@ -3957,28 +4195,30 @@ class App {
 
   void Play(int wm30 = -1) {
     if (mlib_ && mlib_->Busy()) {  // lane 297: the game never converts; PLAY waits for the bar
-      ShowToast("Your songs are still being converted: PLAY when the bar is done", 5000);
+      ShowToast(T("Your songs are still being converted: PLAY when the bar is done",
+              "Lagumu masih dikonversi: MAIN saat bar selesai"),
+          5000);
       return;
     }
     StopPreview();  // Lane 297: a song heard in the library does not play into the game
-    if (TronsBlock("PLAY")) return;  // Session 98
-    if (FolderBlock("PLAY")) return;  // S113 ANDSTORE: never a game on a files folder that is moving or out of reach (it would start a new save)
+    if (TronsBlock("PLAY", "MAIN")) return;  // Session 98
+    if (FolderBlock("PLAY", "MAIN")) return;  // S113 ANDSTORE: never a game on a files folder that is moving or out of reach (it would start a new save)
     if (!game_ok_) {
       GoPage(kGameFiles);
-      ShowToast("Choose your game files first");
+      ShowToast(T("Choose your game files first", "Pilih file game kamu dulu"));
       return;
     }
     const bool skip_precompile = precompile_skip_once_ || skip_precompile_after_card_;
     if (!disk_card_) skip_precompile_after_card_ = false;
     precompile_skip_once_ = false;
     // Session 73: 16 KB memory pages would break the game's memory (phone_check.h PageSizeProblem): say so instead.
-    if (const std::string pages = check::PageSizeProblem(); !pages.empty()) {
+    if (const std::string pages = check::PageSizeProblem(Ind()); !pages.empty()) {
       Log("PLAY refused: %s", pages.c_str());
       ShowToast(pages, 10000);
       return;
     }
     // Session 95 (LADDER): a processor the game's build cannot run on says so here; under 200 MB of free storage gives a card first.
-    if (const std::string cpu = check::CpuProblem(); !cpu.empty()) {
+    if (const std::string cpu = check::CpuProblem(Ind()); !cpu.empty()) {
       Log("PLAY refused: %s", cpu.c_str());
       ShowToast(cpu, 12000);
       return;
@@ -3995,7 +4235,8 @@ class App {
       }
       disk_ok_once_ = false;
     }
-    if (stars_job_) return ShowToast("Your superstars are being built into the game: PLAY goes on when that is done");  // Session 101
+    if (stars_job_) return ShowToast(T("Your superstars are being built into the game: PLAY goes on when that is done",
+                                     "Superstar kamu sedang dimasukkan ke game: MAIN lanjut saat selesai"));  // Session 101
     if (!stars_skip_once_ && StarsBeforePlay(wm30)) return;  // Session 101 (lane 199): the superstars pack brought up to date first
     if (!skip_precompile && NeedPrecompile()) {  // Session 93: the shader precompile first (no second one with the same key)
       Save();
@@ -4019,7 +4260,7 @@ class App {
       c.boot_trial = U8(BootTrialPath());
     }
     Settings run = s_;
-    IndonesianBeforePlay(run);  // (the game folder's string.pac for the language picked; a failed install plays in English this time)
+    IndonesianBeforePlay(run, c);  // (the language this launch takes; Indonesian comes from the translation file, the repack is only its fallback)
     SeedBeforePlay();  // (the shipped shader_list.txt into the game folder; silent when this build has no seed)
     std::vector<std::string> args = GameArgs(run, c);
     LogoSlotsBeforeRun(args);  // S113 LOGOSLOTS-F
@@ -4041,7 +4282,7 @@ class App {
         s_.game_uri = e.a, s_.game_name = e.b;
         Save();
         RefreshGame();
-        ShowToast(game_ok_ ? "Game files ready" : game_error_);
+        ShowToast(game_ok_ ? T("Game files ready", "File game siap") : game_error_);
         break;
       case E::kDlcAdded:
         ShowToast(e.a);
@@ -4078,7 +4319,7 @@ class App {
           Log("driver feed: %s answered (%d packs offered)", repo.c_str(), int(feed_offers_.size()));
         } else {
           Log("driver feed: %s did not answer", repo.c_str());
-          ShowToast("GitHub did not answer the driver check; try again");
+          ShowToast(T("GitHub did not answer the driver check; try again", "GitHub tidak menjawab pemeriksaan driver; coba lagi"));
         }
         if (feed_pending_ > 0) --feed_pending_;
         break;
@@ -4096,7 +4337,8 @@ class App {
         update_ = e.update;
         Log("update check: state %d %s %s", int(update_.state), update_.tag.c_str(), update_.error.c_str());
         if (update_.state == launcher::UpdateInfo::kLatest) platform::ClearUpdate();  // up to date: the downloaded APK goes
-        if (update_.state == launcher::UpdateInfo::kAvailable) ShowToast("A newer release is out: see Logs and updates");
+        if (update_.state == launcher::UpdateInfo::kAvailable)
+        ShowToast(T("A newer release is out: see Logs and updates", "Rilis yang lebih baru sudah keluar: lihat Log dan update"));
         break;
       case E::kUpdateProgress: {  // Session 81
         unsigned long long d = 0, t = 0;
@@ -4107,7 +4349,7 @@ class App {
         up_stage_ = e.ok ? 2 : 0;
         up_error_ = e.ok ? std::string() : e.a;
         Log("update: download %s %s", e.ok ? "finished and checked" : "FAILED:", e.a.c_str());
-        if (e.ok) ShowToast("The update is ready: see Logs and updates");
+        if (e.ok) ShowToast(T("The update is ready: see Logs and updates", "Update sudah siap: lihat Log dan update"));
         break;
       case E::kBack: Back(); break;
       case E::kSongsAdded:  // Lane 286 (custom music)
@@ -4238,15 +4480,17 @@ class App {
   }
 
   void SafeModeHelpUi() {
-    GroupTitle("SAFE MODE");
+    GroupTitle(T("SAFE MODE", "MODE AMAN"));
     if (rung_.rung > 0) {
-      ImGui::TextColored(kBad, "On: step %d - %s", rung_.rung, ladder::RungWords(rung_.rung));
-      if (Button("TURN SAFE MODE OFF")) SafeModeOff();
-      if (rung_.rung < ladder::kMaxRung - 1 && Button("NEXT STEP")) SetRung(rung_.rung + 1);
+      ImGui::TextColored(kBad, T("On: step %d - %s", "Aktif: langkah %d - %s"), rung_.rung, ladder::RungWords(rung_.rung, Ind()));
+      if (Button(T("TURN SAFE MODE OFF", "MATIKAN MODE AMAN"))) SafeModeOff();
+      if (rung_.rung < ladder::kMaxRung - 1 && Button(T("NEXT STEP", "LANGKAH BERIKUTNYA"))) SetRung(rung_.rung + 1);
     } else {
-      Note("If the game keeps crashing or freezing, this turns on safer graphics, one step at a time. The launcher offers it by itself "
-           "after two failed runs in a row.");
-      if (Button("TRY SAFE MODE (STEP 1)")) SetRung(1);
+      Note(T("If the game keeps crashing or freezing, this turns on safer graphics, one step at a time. The launcher offers it by itself "
+             "after two failed runs in a row.",
+             "Kalau game terus crash atau macet, ini menyalakan grafis yang lebih aman, satu langkah demi satu langkah. Launcher "
+             "menawarkannya sendiri setelah dua run gagal berturut-turut."));
+      if (Button(T("TRY SAFE MODE (STEP 1)", "COBA MODE AMAN (LANGKAH 1)"))) SetRung(1);
     }
   }
 
@@ -4277,56 +4521,62 @@ class App {
     char text[512];
     switch (card) {
       case Card::kStars:  // Session 101 (lane 199)
-        GroupTitle("YOUR SUPERSTARS");
+        GroupTitle(T("YOUR SUPERSTARS", "SUPERSTAR KAMU"));
         if (stars_job_) {
-          Note((stars_why_ + " Building them into the game from your own files...").c_str());
+          Note((stars_why_ + std::string(T(" Building them into the game from your own files...", " Memasukkan mereka ke game dari file kamu sendiri..."))).c_str());
           std::string ph;
           {
             std::lock_guard<std::mutex> lk(stars_job_->m);
             ph = stars_job_->phase;
           }
-          ImGui::ProgressBar(stars_job_->frac.load(), ImVec2(-1, 0), ph.empty() ? "Starting..." : ph.c_str());
+          ImGui::ProgressBar(stars_job_->frac.load(), ImVec2(-1, 0), ph.empty() ? T("Starting...", "Memulai...") : ph.c_str());
         } else {
-          Note(("Your superstars could not be built into the game: " + stars_fail_ + ". Open the SUPERSTAR IMPORTER (MODS) to fix it, "
-                "or play without them this time.").c_str());
-          if (Button("PLAY WITHOUT THEM")) {
+          Note((std::string(T("Your superstars could not be built into the game: ", "Superstar kamu tidak bisa dimasukkan ke game: ")) + stars_fail_ +
+                T(". Open the SUPERSTAR IMPORTER (MODS) to fix it, or play without them this time.",
+                  ". Buka SUPERSTAR IMPORTER (MOD) untuk memperbaikinya, atau main tanpa mereka kali ini.")).c_str());
+          if (Button(T("PLAY WITHOUT THEM", "MAIN TANPA MEREKA"))) {
             stars_card_ = false, stars_fail_.clear();
             stars_skip_once_ = stars_without_once_ = true;  // (review S1: the old pack must not load either)
             Play(stars_wm30_);
             stars_skip_once_ = stars_without_once_ = false;
           }
-          if (Button("CANCEL")) stars_card_ = false, stars_fail_.clear();
+          if (Button(T("CANCEL", "BATAL"))) stars_card_ = false, stars_fail_.clear();
         }
         break;
       case Card::kDisk:
-        GroupTitle("LOW STORAGE");
-        std::snprintf(text, sizeof(text), "Only %.0f MB is free on this phone. The game needs room for its saves and shader cache; it may fail to save or to start.", disk_free_mb_);
+        GroupTitle(T("LOW STORAGE", "PENYIMPANAN RENDAH"));
+        std::snprintf(text, sizeof(text), T("Only %.0f MB is free on this phone. The game needs room for its saves and shader cache; it may fail to save or to start.",
+                                            "Hanya %.0f MB yang tersisa di HP ini. Game butuh ruang untuk save dan shader cache; game bisa gagal menyimpan atau memulai."), disk_free_mb_);
         Note(text);
-        if (Button("PLAY ANYWAY")) disk_card_ = false, disk_ok_once_ = true, Play(pending_play_wm30_);
+        if (Button(T("PLAY ANYWAY", "TETAP MAIN"))) disk_card_ = false, disk_ok_once_ = true, Play(pending_play_wm30_);
         if (Button("OK")) disk_card_ = false, skip_precompile_after_card_ = false;
         break;
       case Card::kSafe:
-        GroupTitle("SAFE MODE");
+        GroupTitle(T("SAFE MODE", "MODE AMAN"));
         if (advice_.safe_next >= ladder::kMaxRung) {
-          Note("The game has failed again with every safe step on. There is no further step built in. Sharing the report lets the cause be found.");
-          if (Button("SHARE THE REPORT")) ShareLogs(), safe_dismissed_ = true;
+          Note(T("The game has failed again with every safe step on. There is no further step built in. Sharing the report lets the cause be found.",
+               "Game gagal lagi dengan semua langkah aman aktif. Tidak ada langkah lanjutan. Membagikan laporan memungkinkan penyebabnya ditemukan."));
+          if (Button(T("SHARE THE REPORT", "BAGIKAN LAPORAN"))) ShareLogs(), safe_dismissed_ = true;
         } else {
-          std::snprintf(text, sizeof(text), "The last two game runs ended badly (a crash, a freeze or a black picture). Safe mode step %d: %s.",
-                        advice_.safe_next, ladder::RungWords(advice_.safe_next));
+          std::snprintf(text, sizeof(text),
+                        T("The last two game runs ended badly (a crash, a freeze or a black picture). Safe mode step %d: %s.",
+                          "Dua run game terakhir berakhir buruk (crash, macet, atau gambar hitam). Langkah mode aman %d: %s."),
+                        advice_.safe_next, ladder::RungWords(advice_.safe_next, Ind()));
           Note(text);
-          if (Button("TURN IT ON")) SetRung(advice_.safe_next);
+          if (Button(T("TURN IT ON", "NYALAKAN"))) SetRung(advice_.safe_next);
         }
-        if (Button("NOT NOW")) safe_dismissed_ = true;
+        if (Button(T("NOT NOW", "NANTI SAJA"))) safe_dismissed_ = true;
         break;
       case Card::kEarly:
-        GroupTitle("YOUR LAST GAME");
-        Note("You left the game soon after it started. Did the picture look right?");
-        if (Button("YES, IT LOOKED RIGHT")) {
+        GroupTitle(T("YOUR LAST GAME", "GAME TERAKHIR KAMU"));
+        Note(T("You left the game soon after it started. Did the picture look right?",
+             "Kamu meninggalkan game tidak lama setelah dimulai. Apakah gambarnya terlihat benar?"));
+        if (Button(T("YES, IT LOOKED RIGHT", "YA, TERLIHAT BENAR"))) {
           ladder::AnswerEarly(HistoryPath(), advice_.early_key, false);
           early_dismissed_ = true;
           Log("ladder: the player said the picture looked right");
         }
-        if (Button("NO, IT LOOKED WRONG")) {
+        if (Button(T("NO, IT LOOKED WRONG", "TIDAK, TERLIHAT SALAH"))) {
           ladder::AnswerEarly(HistoryPath(), advice_.early_key, true);
           early_dismissed_ = true;
           Log("ladder: the player said the picture looked wrong (counts as a named bad end)");
@@ -4334,10 +4584,12 @@ class App {
         }
         break;
       case Card::kMemory:
-        GroupTitle("LOW MEMORY");
-        Note("Android closed the game twice in a row for lack of memory while you were playing. Shadows off and the crowd at 30% use less. "
-             "A lower resolution uses less still, but it rebuilds the shader cache (up to 10 minutes).");
-        if (Button("SHADOWS OFF, CROWD 30%")) {
+        GroupTitle(T("LOW MEMORY", "MEMORI RENDAH"));
+        Note(T("Android closed the game twice in a row for lack of memory while you were playing. Shadows off and the crowd at 30% use less. "
+               "A lower resolution uses less still, but it rebuilds the shader cache (up to 10 minutes).",
+               "Android menutup game dua kali berturut-turut karena kekurangan memori saat kamu bermain. Bayangan mati dan penonton 30% memakai lebih sedikit. "
+               "Resolusi lebih rendah memakai lebih sedikit lagi, tapi membangun ulang shader cache (sampai 10 menit)."));
+        if (Button(T("SHADOWS OFF, CROWD 30%", "BAYANGAN MATI, PENONTON 30%"))) {
           s_.shadows = false;
           s_.crowd_density = std::min(s_.crowd_density, 30);
           Save();
@@ -4346,13 +4598,14 @@ class App {
           settings_hash_ = SettingsHash();
           advice_ = ladder::Decide(ladder::ReadHistory(HistoryPath()), kVersion, s_.driver, settings_hash_, rung_.rung);
         }
-        if (Button("NOT NOW")) memory_dismissed_ = true;
+        if (Button(T("NOT NOW", "NANTI SAJA"))) memory_dismissed_ = true;
         break;
       case Card::kFps:
-        GroupTitle("PERFORMANCE");
-        std::snprintf(text, sizeof(text), "The last game ran at about %.0f fps. Locking to 30 FPS runs smoother on a phone that cannot hold 60.", fps_advice_);
+        GroupTitle(T("PERFORMANCE", "PERFORMA"));
+        std::snprintf(text, sizeof(text), T("The last game ran at about %.0f fps. Locking to 30 FPS runs smoother on a phone that cannot hold 60.",
+                                            "Game terakhir berjalan sekitar %.0f fps. Mengunci ke 30 FPS berjalan lebih mulus di HP yang tidak bisa menahan 60."), fps_advice_);
         Note(text);
-        if (Button("LOCK TO 30 FPS")) {
+        if (Button(T("LOCK TO 30 FPS", "KUNCI KE 30 FPS"))) {
           s_.fps_lock = 30;
           Save();
           Log("ladder: fps card applied: FPS lock 30");
@@ -4360,7 +4613,7 @@ class App {
           settings_hash_ = SettingsHash();
           advice_ = ladder::Decide(ladder::ReadHistory(HistoryPath()), kVersion, s_.driver, settings_hash_, rung_.rung);
         }
-        if (Button("NOT NOW")) fps_dismissed_ = true;
+        if (Button(T("NOT NOW", "NANTI SAJA"))) fps_dismissed_ = true;
         break;
       default: break;
     }

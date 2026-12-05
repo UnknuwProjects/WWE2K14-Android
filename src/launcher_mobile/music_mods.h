@@ -139,21 +139,24 @@ inline std::vector<NewSong> ReadNewSongs(const fs::path& mods) {
 }
 
 // The shown name (slots.txt's third column; empty = the file name again).
-inline std::string RenameNewSong(const fs::path& mods, int id, const std::string& name) {
+// `ind` picks the Indonesian wording (v0.6.2: the launcher follows the language); the default keeps English.
+inline std::string RenameNewSong(const fs::path& mods, int id, const std::string& name, bool ind = false) {
   std::vector<NewSong> v = ReadNewSongs(mods);
   for (auto& s : v)
     if (s.id == id) {
       s.name = name.empty() ? SongFileName(s.file) : SongCleanName(name);
-      return WriteSongSlots(mods, v) ? "" : "could not write slots.txt";
+      return WriteSongSlots(mods, v) ? "" : (ind ? "tidak bisa menulis slots.txt" : "could not write slots.txt");
     }
-  return "no song with id " + std::to_string(id);
+  return ind ? "tidak ada lagu dengan id " + std::to_string(id) : "no song with id " + std::to_string(id);
 }
 
 // Deletes the file (its converted copy in .cache stays: it is shared by content); its line (and id) stays, so a wrestler who had it plays nothing rather than another song.
-inline std::string RemoveNewSong(const fs::path& mods, const std::string& file) {
+inline std::string RemoveNewSong(const fs::path& mods, const std::string& file, bool ind = false) {
   std::error_code ec;
-  if (file.empty() || file.find_first_of("\\/") != std::string::npos) return "bad file name";
-  if (!fs::remove(NewSongsDir(mods) / fs::u8path(file), ec)) return ec ? "remove failed: " + ec.message() : "file not found";
+  if (file.empty() || file.find_first_of("\\/") != std::string::npos) return ind ? "nama file tidak valid" : "bad file name";
+  if (!fs::remove(NewSongsDir(mods) / fs::u8path(file), ec))
+    return ec ? (ind ? "gagal menghapus: " + ec.message() : "remove failed: " + ec.message())
+              : (ind ? "file tidak ditemukan" : "file not found");
   return "";
 }
 
@@ -181,22 +184,22 @@ inline void RevertTheme(const fs::path& mods, int id) {
 }
 // A wrestler's theme from a file already on the phone (a NEW SONG, or a file the picker copied): a copy named <id>.ext (the
 // previous theme of that id, in any extension, goes). The copy is written whole to a .part file first.
-inline std::string AssignTheme(const fs::path& mods, int id, const fs::path& src) {
+inline std::string AssignTheme(const fs::path& mods, int id, const fs::path& src, bool ind = false) {
   std::error_code ec;
-  if (id < 0) return "no wrestler";
-  if (!fs::is_regular_file(src, ec)) return "file not found";
-  if (!IsSongFile(src)) return "not a song file";
+  if (id < 0) return ind ? "tidak ada pegulat" : "no wrestler";
+  if (!fs::is_regular_file(src, ec)) return ind ? "file tidak ditemukan" : "file not found";
+  if (!IsSongFile(src)) return ind ? "bukan file lagu" : "not a song file";
   const std::string ext = Lower(U8s(src.extension()));
   const fs::path dir = MusicDir(mods);
   fs::create_directories(dir, ec);
   const fs::path dst = dir / (std::to_string(id) + ext), tmp = dir / (std::to_string(id) + ext + ".part");
   fs::copy_file(src, tmp, fs::copy_options::overwrite_existing, ec);
-  if (ec) return "copy failed: " + ec.message();
+  if (ec) return ind ? "gagal menyalin: " + ec.message() : "copy failed: " + ec.message();
   RevertTheme(mods, id);
   fs::rename(tmp, dst, ec);
   if (ec) {
     fs::remove(tmp, ec);
-    return "rename failed: " + ec.message();
+    return ind ? "gagal mengganti nama: " + ec.message() : "rename failed: " + ec.message();
   }
   return "";
 }

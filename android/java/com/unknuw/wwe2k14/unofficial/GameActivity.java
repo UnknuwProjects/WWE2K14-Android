@@ -62,6 +62,7 @@ public class GameActivity extends SDLActivity {
     // titantron into <files>/trons; a line says so. The game itself asks for the launcher when it is done (exit_request.txt).
     private static final String TRONS_ARG = "--wwe2k14_tron_export=";
     private boolean tronExport;
+    private boolean indonesian;  // the player's language, read once at launch (the polls run every few hundred ms, so no file read there)
     // Session 98 (Jarrod: "needs a progress bar ... a background process with a notification"): the export's progress
     // (<trons>/progress.json, src/tron_export.h) as a bar on this screen, and TronExportService's notification, which keeps this
     // process alive when the player leaves the app once the export proper has started (see TronExportService for why).
@@ -115,6 +116,7 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into 0/WWE2K14 once, before anything reads it
+        indonesian = UserFolder.isIndonesian(this);  // the launcher's language: every message this activity shows follows it
         // The WWE 2K14 folder (0/WWE2K14, or the folder the player picked): the native side makes it the working folder and HOME
         // (logs, user data, files the PC build keeps next to its exe). Set before SDL starts the native thread.
         File files = filesDir();
@@ -391,12 +393,12 @@ public class GameActivity extends SDLActivity {
         }
         if (quitDialog != null && quitDialog.isShowing()) return;
         AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Quit to the launcher?")
-                .setMessage("Anything not saved in the game is lost.")
-                .setPositiveButton("Quit", (d, w) -> quitToLauncher())
-                .setNegativeButton("Keep playing", null);
+                .setTitle(UserFolder.pick(indonesian, "Quit to the launcher?", "Keluar ke launcher?"))
+                .setMessage(UserFolder.pick(indonesian, "Anything not saved in the game is lost.", "Apa pun yang belum disimpan di dalam game akan hilang."))
+                .setPositiveButton(UserFolder.pick(indonesian, "Quit", "Keluar"), (d, w) -> quitToLauncher())
+                .setNegativeButton(UserFolder.pick(indonesian, "Keep playing", "Lanjutkan bermain"), null);
         if (overlay != null && overlay.controlsShown())
-            b.setNeutralButton("Move touch controls", (d, w) -> overlay.startEdit(null));
+            b.setNeutralButton(UserFolder.pick(indonesian, "Move touch controls", "Pindahkan kontrol sentuh"), (d, w) -> overlay.startEdit(null));
         quitDialog = b.create();
         quitDialog.show();
     }
@@ -414,7 +416,7 @@ public class GameActivity extends SDLActivity {
             }
         }
         removeBootTrial();  // Session 95 (LADDER): a quit by the player is not a failed boot
-        if (tronExport) TronExportService.finish(this, tronDir, "You quit the game");  // Session 98
+        if (tronExport) TronExportService.finish(this, tronDir, UserFolder.pick(indonesian, "You quit the game", "Kamu keluar dari game"));  // Session 98
         blackBoxNote("the player quit to the launcher");  // Session 73: a normal end (phone_check.h LastRun)
         leaveForLauncher();
     }
@@ -471,7 +473,7 @@ public class GameActivity extends SDLActivity {
         diagText.setBackgroundColor(Color.argb(160, 0, 0, 0));
         diagText.setTextSize(14);
         diagText.setPadding(24, 8, 24, 8);
-        diagText.setText("Diagnostic run: starting");
+        diagText.setText(UserFolder.pick(indonesian, "Diagnostic run: starting", "Uji diagnostik: starting"));
         RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
@@ -496,7 +498,7 @@ public class GameActivity extends SDLActivity {
         } catch (Exception e) {
             // (Not written yet, or caught mid-write: the game renames a whole file into place.)
         }
-        diagText.setText("Diagnostic run (arm " + diagArm + "): " + stage);
+        diagText.setText(UserFolder.pick(indonesian, "Diagnostic run (arm ", "Uji diagnostik (arm ") + diagArm + "): " + stage);
         long now = System.currentTimeMillis();
         boolean hang = new File(dir, "hang.txt").exists();
         if (stage.equals("done") && diagDoneSeen == 0) diagDoneSeen = now;
@@ -523,7 +525,7 @@ public class GameActivity extends SDLActivity {
         tronTitle.setTextColor(Color.WHITE);
         tronTitle.setTextSize(18);
         tronTitle.setGravity(Gravity.CENTER);
-        tronTitle.setText("Building tron previews: starting the game");
+        tronTitle.setText(UserFolder.pick(indonesian, "Building tron previews: starting the game", "Membuat pratinjau tron: memulai game"));
         box.addView(tronTitle);
         tronBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         tronBar.setMax(1000);
@@ -537,7 +539,7 @@ public class GameActivity extends SDLActivity {
         tronLine.setTextColor(Color.WHITE);
         tronLine.setTextSize(14);
         tronLine.setGravity(Gravity.CENTER);
-        tronLine.setText("The game decodes every titantron and stage movie into pictures and videos. Keep it on screen until the export starts.");
+        tronLine.setText(UserFolder.pick(indonesian, "The game decodes every titantron and stage movie into pictures and videos. Keep it on screen until the export starts.", "Game mendekode setiap titantron dan film panggung menjadi gambar dan video. Biarkan tetap di layar sampai export dimulai."));
         box.addView(tronLine);
         android.util.DisplayMetrics dmLong = getResources().getDisplayMetrics();
         int width = (int) (Math.max(dmLong.widthPixels, dmLong.heightPixels) * 0.7f);   // S111 android_width lint: the long edge (the activity is landscape-only and keeps orientation changes)
@@ -552,17 +554,18 @@ public class GameActivity extends SDLActivity {
 
     private void pollTrons() {
         TronExportService.Progress p = TronExportService.Progress.read(tronDir);
+        if (p != null) p.indonesian = indonesian;  // the lines below follow the launcher's language
         if (p != null && p.exporting()) {
-            tronTitle.setText("Building tron previews  " + p.counts());
+            tronTitle.setText(UserFolder.pick(indonesian, "Building tron previews  ", "Membuat pratinjau tron  ") + p.counts());
             tronBar.setIndeterminate(false);
             tronBar.setProgress(p.permille());
             String what = p.phase.isEmpty() ? p.item : p.phase + ": " + p.item;
-            tronLine.setText(what + "\n" + p.detail() + "\nYou can leave the app now: it keeps going, and the launcher comes back by itself.");
+            tronLine.setText(what + "\n" + p.detail() + UserFolder.pick(indonesian, "\nYou can leave the app now: it keeps going, and the launcher comes back by itself.", "\nKamu bisa meninggalkan aplikasi sekarang: proses terus berjalan, dan launcher akan kembali sendiri."));
         } else if (p != null && p.finished()) {
-            tronTitle.setText(p.state.equals("done") ? "Tron previews ready" : "Tron previews failed");
+            tronTitle.setText(p.state.equals("done") ? UserFolder.pick(indonesian, "Tron previews ready", "Pratinjau tron siap") : UserFolder.pick(indonesian, "Tron previews failed", "Pratinjau tron gagal"));
             tronBar.setIndeterminate(false);
             tronBar.setProgress(1000);
-            tronLine.setText(p.message + ". Back to the launcher...");
+            tronLine.setText(p.message + UserFolder.pick(indonesian, ". Back to the launcher...", ". Kembali ke launcher..."));
         }
         tronHandler.postDelayed(this::pollTrons, 500);
     }
@@ -592,7 +595,7 @@ public class GameActivity extends SDLActivity {
         precompileTitle.setTextSize(24);
         precompileTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         precompileTitle.setGravity(Gravity.CENTER);
-        precompileTitle.setText(PrecompileBar.TITLE);
+        precompileTitle.setText(PrecompileBar.title(indonesian));
         box.addView(precompileTitle);
         precompileBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         precompileBar.setMax(1000);
@@ -610,14 +613,14 @@ public class GameActivity extends SDLActivity {
         precompileCounts.setTextColor(Color.WHITE);
         precompileCounts.setTextSize(18);
         precompileCounts.setGravity(Gravity.CENTER);
-        precompileCounts.setText("Starting...");
+        precompileCounts.setText(UserFolder.pick(indonesian, "Starting...", "Memulai..."));
         box.addView(precompileCounts);
         precompileText = new TextView(this);
         precompileText.setTextColor(Color.rgb(200, 200, 200));
         precompileText.setTextSize(14);
         precompileText.setGravity(Gravity.CENTER);
         precompileText.setPadding(0, 16, 0, 0);
-        precompileText.setText("Elapsed 0:00\n" + PrecompileBar.KEEP_OPEN);
+        precompileText.setText(UserFolder.pick(indonesian, "Elapsed 0:00\n", "Berlalu 0:00\n") + PrecompileBar.keepOpen(indonesian));
         box.addView(precompileText);
         // (Review: the long edge, not widthPixels: this activity is landscape only (sensorLandscape) and survives a rotation without
         // being rebuilt (configChanges), so metrics read here while the portrait launcher's rotation is still under way would size the
@@ -653,7 +656,7 @@ public class GameActivity extends SDLActivity {
         }
         String state = precompileState;
         long elapsed = System.currentTimeMillis() - precompileStart;
-        PrecompileBar.Text t = PrecompileBar.of(state, precompileMade, precompileTotal, precompileM6Done, precompileM6Total, elapsed);
+        PrecompileBar.Text t = PrecompileBar.of(state, precompileMade, precompileTotal, precompileM6Done, precompileM6Total, elapsed, indonesian);
         precompileTitle.setText(t.title);
         if (t.permille < 0) {
             precompileBar.setIndeterminate(true);
@@ -663,7 +666,7 @@ public class GameActivity extends SDLActivity {
         }
         precompileCounts.setText(t.counts);
         // Session 95 (LADDER): leaving the app during a precompile ends it half done and the next PLAY starts it again.
-        precompileText.setText(state.equals("done") ? t.detail : t.detail + "\n" + PrecompileBar.KEEP_OPEN);
+        precompileText.setText(state.equals("done") ? t.detail : t.detail + "\n" + PrecompileBar.keepOpen(indonesian));
         boolean over = elapsed > PRECOMPILE_DEADLINE_MS;
         if (state.equals("done") || state.equals("timeout") || over) {
             Log.i(TAG, "precompile ended: " + (over ? "deadline" : state));

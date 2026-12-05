@@ -121,6 +121,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         toggle = standalone ? null : new PadToggle(context, this::onToggleTap);
         gear = standalone ? null : new GearButton(context);
         pad.setLayoutText(readLayout(context));
+        pad.setIndonesian(UserFolder.isIndonesian(context));  // the edit mode's buttons and hint follow the launcher's language
         setFocusable(false);
         setVisibility(GONE);  // updateShown shows it when wanted
         if (!standalone) {

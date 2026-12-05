@@ -316,6 +316,12 @@ public class LauncherActivity extends SDLActivity {
         return UserFolder.homeDir(this);
     }
 
+    // The string for the player's language: the Indonesian one when the launcher's language is INDONESIAN, else the
+    // English original. Read fresh each time: the player can change the language in the launcher and come back here.
+    private String localized(String en, String id) {
+        return UserFolder.pick(UserFolder.isIndonesian(this), en, id);
+    }
+
     // ------------------------------------------------------------------ called by the native launcher
 
     public String jFilesDir() { return filesDir().getAbsolutePath(); }
@@ -437,39 +443,39 @@ public class LauncherActivity extends SDLActivity {
                 if (ext != null && (ext.equals("mp4") || ext.equals("mov") || ext.equals("mkv"))) { name = name + "." + ext; known = true; }
             }
             if (!known) {
-                event(EV_VIDEO_PICKED, false, name + " is not a video the game plays (MP4, MOV, MKV or BIK2)", purpose);
+                event(EV_VIDEO_PICKED, false, name + localized(" is not a video the game plays (MP4, MOV, MKV or BIK2)", " bukan video yang bisa dimainkan game (MP4, MOV, MKV atau BIK2)"), purpose);
                 return;
             }
             dir.mkdirs();
             long need = sizeOf(u);
             if (need > 0 && dir.getUsableSpace() < need + (64L << 20)) {
-                event(EV_VIDEO_PICKED, false, "Not enough free storage for this video: it needs " + (need >> 20) + " MB and the phone has "
-                        + (dir.getUsableSpace() >> 20) + " MB free.", purpose);
+                event(EV_VIDEO_PICKED, false, localized("Not enough free storage for this video: it needs ", "Ruang kosong tidak cukup untuk video ini: butuh ") + (need >> 20) + localized(" MB and the phone has ", " MB dan HP punya ")
+                        + (dir.getUsableSpace() >> 20) + localized(" MB free.", " MB kosong."), purpose);
                 return;
             }
             File out = new File(dir, name), part = new File(dir, name + ".part");
             try (InputStream in = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(part)) {
-                if (in == null) throw new java.io.IOException("cannot read");
+                if (in == null) throw new java.io.IOException(localized("cannot read", "tidak bisa dibaca"));
                 byte[] buf = new byte[1 << 20];
                 for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
             }
             if (need > 0 && part.length() != need) {  // a stream that ended early: not a whole video
                 part.delete();
-                event(EV_VIDEO_PICKED, false, "The video could not be moved (the file came out short)", purpose);
+                event(EV_VIDEO_PICKED, false, localized("The video could not be moved (the file came out short)", "Video tidak bisa dipindahkan (file tidak tersalin penuh)"), purpose);
                 return;
             }
             out.delete();
             if (!part.renameTo(out)) {
                 part.delete();
-                event(EV_VIDEO_PICKED, false, "The video could not be saved", purpose);
+                event(EV_VIDEO_PICKED, false, localized("The video could not be saved", "Video tidak bisa disimpan"), purpose);
                 return;
             }
             event(EV_VIDEO_PICKED, true, name, purpose);
             if (!ModSourceDelete.deleteSource(this, u))  // the installed copy is verified: the picked original may go now
-                event(EV_MESSAGE, true, "Installed, but the original file could not be removed, so it stays as a copy.", purpose);
+                event(EV_MESSAGE, true, localized("Installed, but the original file could not be removed, so it stays as a copy.", "Terpasang, tapi file asli tidak bisa dihapus, jadi tetap tersimpan sebagai salinan."), purpose);
         } catch (Throwable t) {  // never an uncaught exception on the copy thread (a vanished file, a full phone ...)
             Log.w(TAG, "launcher: video copy failed", t);
-            event(EV_VIDEO_PICKED, false, "The video could not be moved: " + t.getMessage(), purpose);
+            event(EV_VIDEO_PICKED, false, localized("The video could not be moved: ", "Video tidak bisa dipindahkan: ") + t.getMessage(), purpose);
         }
     }
 
@@ -482,7 +488,7 @@ public class LauncherActivity extends SDLActivity {
             box.setSelection(box.getText().length());
             new AlertDialog.Builder(this).setTitle(title).setView(box)
                     .setPositiveButton("OK", (d, w) -> event(EV_TEXT, true, box.getText().toString(), tag))
-                    .setNegativeButton("Cancel", (d, w) -> event(EV_TEXT, false, "", tag))
+                    .setNegativeButton(localized("Cancel", "Batal"), (d, w) -> event(EV_TEXT, false, "", tag))
                     .setOnCancelListener(d -> event(EV_TEXT, false, "", tag)).show();
         });
     }
@@ -506,7 +512,7 @@ public class LauncherActivity extends SDLActivity {
             copySongsImpl(uris, dir, purpose);
         } catch (Throwable t) {  // never an uncaught exception on the copy thread (a null name, a vanished file ...)
             Log.w(TAG, "launcher: song copy crashed", t);
-            event(EV_SONGS_ADDED, false, "The songs could not be moved: " + t.getMessage(), purpose);
+            event(EV_SONGS_ADDED, false, localized("The songs could not be moved: ", "Lagu tidak bisa dipindahkan: ") + t.getMessage(), purpose);
         }
     }
 
@@ -516,8 +522,8 @@ public class LauncherActivity extends SDLActivity {
         long need = 0;
         for (Uri u : uris) need += sizeOf(u);
         if (need > 0 && dir.getUsableSpace() < need + (64L << 20)) {
-            event(EV_SONGS_ADDED, false, "Not enough free storage for these songs: they need " + (need >> 20) + " MB and the phone has "
-                    + (dir.getUsableSpace() >> 20) + " MB free.", purpose);
+            event(EV_SONGS_ADDED, false, localized("Not enough free storage for these songs: they need ", "Ruang kosong tidak cukup untuk lagu-lagu ini: butuh ") + (need >> 20) + localized(" MB and the phone has ", " MB dan HP punya ")
+                    + (dir.getUsableSpace() >> 20) + localized(" MB free.", " MB kosong."), purpose);
             return;
         }
         int copied = 0, skipped = 0;
@@ -554,8 +560,8 @@ public class LauncherActivity extends SDLActivity {
                 pendingSourceDelete.put(out.getAbsolutePath(), u);  // removed by jModSourceInstalled once the song is installed
             } else { part.delete(); if (failed == null) failed = name;  failedCount++; }
         }
-        String msg = copied + " song(s) added" + (skipped > 0 ? ", " + skipped + " not a song file (mp3, m4a, wav, flac, ogg, opus, aac, wma)" : "")
-                + (failed != null ? ", " + (failedCount > 1 ? failed + " and " + (failedCount - 1) + " more" : failed) + " failed" : "");
+        String msg = copied + localized(" song(s) added", " lagu ditambahkan") + (skipped > 0 ? ", " + skipped + localized(" not a song file (mp3, m4a, wav, flac, ogg, opus, aac, wma)", " bukan file lagu (mp3, m4a, wav, flac, ogg, opus, aac, wma)") : "")
+                + (failed != null ? ", " + (failedCount > 1 ? failed + localized(" and ", " dan ") + (failedCount - 1) + localized(" more", " lagi") : failed) + localized(" failed", " gagal") : "");
         event(EV_SONGS_ADDED, copied > 0, msg, purpose);  // ok = something was copied (the rest is in the message)
     }
 
@@ -567,7 +573,7 @@ public class LauncherActivity extends SDLActivity {
             copyLogosImpl(uris, dir);
         } catch (Throwable t) {  // never an uncaught exception on the copy thread (a vanished file, a picture too big to decode ...)
             Log.w(TAG, "launcher: logo copy crashed", t);
-            event(EV_LOGOS_PICKED, false, "The pictures could not be moved: " + t.getMessage(), null);
+            event(EV_LOGOS_PICKED, false, localized("The pictures could not be moved: ", "Gambar tidak bisa dipindahkan: ") + t.getMessage(), null);
         }
     }
 
@@ -576,8 +582,8 @@ public class LauncherActivity extends SDLActivity {
         long need = 0;
         for (Uri u : uris) need += sizeOf(u);
         if (need > 0 && dir.getUsableSpace() < 2 * need + (64L << 20)) {
-            event(EV_LOGOS_PICKED, false, "Not enough free storage for these pictures: the phone has " + (dir.getUsableSpace() >> 20)
-                    + " MB free.", null);
+            event(EV_LOGOS_PICKED, false, localized("Not enough free storage for these pictures: the phone has ", "Ruang kosong tidak cukup untuk gambar-gambar ini: HP punya ") + (dir.getUsableSpace() >> 20)
+                    + localized(" MB free.", " MB kosong."), null);
             return;
         }
         final long stamp = System.currentTimeMillis();
@@ -639,8 +645,8 @@ public class LauncherActivity extends SDLActivity {
                 failedCount++;
             }
         }
-        String msg = added + " picture(s) added" + (notPicture > 0 ? ", " + notPicture + " not a picture the phone can open" : "")
-                + (failed != null ? ", " + (failedCount > 1 ? failed + " and " + (failedCount - 1) + " more" : failed) + " failed" : "");
+        String msg = added + localized(" picture(s) added", " gambar ditambahkan") + (notPicture > 0 ? ", " + notPicture + localized(" not a picture the phone can open", " bukan gambar yang bisa dibuka HP") : "")
+                + (failed != null ? ", " + (failedCount > 1 ? failed + localized(" and ", " dan ") + (failedCount - 1) + localized(" more", " lagi") : failed) + localized(" failed", " gagal") : "");
         event(EV_LOGOS_PICKED, added > 0, msg, null);
     }
 
@@ -661,16 +667,16 @@ public class LauncherActivity extends SDLActivity {
                 }
             }
             if (uris.isEmpty()) {
-                event(EV_MESSAGE, false, "No log to share yet", null);
+                event(EV_MESSAGE, false, localized("No log to share yet", "Belum ada log untuk dibagikan"), null);
                 return;
             }
             boolean zip = uris.size() == 1 && uris.get(0).getPath() != null && uris.get(0).getPath().endsWith(".zip");
             Intent send = new Intent(Intent.ACTION_SEND_MULTIPLE).setType(zip ? "application/zip" : "text/plain")
                     .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                    .putExtra(Intent.EXTRA_SUBJECT, "WWE 2K14 log")
+                    .putExtra(Intent.EXTRA_SUBJECT, localized("WWE 2K14 log", "Log WWE 2K14"))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             send.setClipData(clip);
-            startActivity(Intent.createChooser(send, "Share the log"));
+            startActivity(Intent.createChooser(send, localized("Share the log", "Bagikan log")));
         });
     }
 
@@ -723,7 +729,7 @@ public class LauncherActivity extends SDLActivity {
                 startActivityForResult(i, REQ_FOLDER);
             } catch (Exception e) {
                 Log.w(TAG, "launcher: no folder picker", e);
-                event(EV_USER_FOLDER, false, "This phone has no folder picker: use the WWE 2K14 folder instead.", null);
+                event(EV_USER_FOLDER, false, localized("This phone has no folder picker: use the WWE 2K14 folder instead.", "HP ini tidak punya pemilih folder: pakai folder WWE 2K14 saja."), null);
             }
         });
     }
@@ -739,7 +745,7 @@ public class LauncherActivity extends SDLActivity {
         askedAccess = true;
         leftForAccess = false;
         if (Build.VERSION.SDK_INT >= 30) {
-            event(EV_MESSAGE, true, "Allow All files access for WWE 2K14, then come back", null);
+            event(EV_MESSAGE, true, localized("Allow All files access for WWE 2K14, then come back", "Izinkan akses semua file untuk WWE 2K14, lalu kembali"), null);
             try {
                 startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                         Uri.parse("package:" + getPackageName())));
@@ -750,7 +756,7 @@ public class LauncherActivity extends SDLActivity {
                     Log.w(TAG, "launcher: no All files access screen", e2);
                     askedAccess = false;
                     pendingFolder = null;
-                    event(EV_USER_FOLDER, false, "This phone has no All files access screen: your files stay where they are.", null);
+                    event(EV_USER_FOLDER, false, localized("This phone has no All files access screen: your files stay where they are.", "HP ini tidak punya layar akses semua file: file kamu tetap di tempatnya."), null);
                 }
             }
         } else {
@@ -767,7 +773,7 @@ public class LauncherActivity extends SDLActivity {
         pendingFolder = null;
         if (dir == null) return;
         if (UserFolder.allowed(this)) startMove(new File(dir), false);
-        else event(EV_USER_FOLDER, false, "All files access was not allowed: your files stay where they are.", null);
+        else event(EV_USER_FOLDER, false, localized("All files access was not allowed: your files stay where they are.", "Akses semua file tidak diizinkan: file kamu tetap di tempatnya."), null);
     }
 
     @Override
@@ -797,20 +803,20 @@ public class LauncherActivity extends SDLActivity {
         // (review) Nothing else may write the player's folder while it moves: a copy still running would land half in the old place, the
         // game or the Superstar Importer (its own processes) would write into the old folder. (A resume runs at process start: none run.)
         String busy = resume ? null
-                : copiesRunning.get() > 0 ? "Files are still being copied in (DLC, songs or a save): move your files when that is done."
-                : processAlive(":game") ? "The game is still running: close it, then move your files."
-                : processAlive(":viewer") ? "The Arena Viewer / Superstar Importer is still open: close it, then move your files." : null;
+                : copiesRunning.get() > 0 ? localized("Files are still being copied in (DLC, songs or a save): move your files when that is done.", "File masih disalin masuk (DLC, lagu, atau data simpanan): pindahkan file kamu setelah selesai.")
+                : processAlive(":game") ? localized("The game is still running: close it, then move your files.", "Game masih berjalan: tutup dulu, lalu pindahkan file kamu.")
+                : processAlive(":viewer") ? localized("The Arena Viewer / Superstar Importer is still open: close it, then move your files.", "Arena Viewer / Superstar Importer masih terbuka: tutup dulu, lalu pindahkan file kamu.") : null;
         if (busy != null) {
             event(EV_USER_FOLDER, false, busy, null);
             return;
         }
-        event(EV_MESSAGE, true, resume ? "Finishing the move of your files..." : "Moving your files...", null);
+        event(EV_MESSAGE, true, resume ? localized("Finishing the move of your files...", "Menyelesaikan pemindahan file kamu...") : localized("Moving your files...", "Memindahkan file kamu..."), null);
         new Thread(() -> {
             UserFolder.Result r = UserFolder.move(this, target, resume, (done, total) -> {
                 long now = System.currentTimeMillis();
                 if (now - moveSaidAt < 2000) return;
                 moveSaidAt = now;
-                event(EV_MESSAGE, true, "Moving your files: " + (done >> 20) + " of " + (total >> 20) + " MB", null);
+                event(EV_MESSAGE, true, localized("Moving your files: ", "Memindahkan file kamu: ") + (done >> 20) + localized(" of ", " dari ") + (total >> 20) + " MB", null);
             });
             Log.i(TAG, "launcher: user folder " + (r.ok ? "changed" : "unchanged") + ": " + r.message);
             event(EV_USER_FOLDER, r.ok, r.message, null);
@@ -911,12 +917,12 @@ public class LauncherActivity extends SDLActivity {
             HttpURLConnection c = null;
             try {
                 String[] p = arg.split(" ", 2);
-                if (p.length < 1 || p[0].isEmpty()) throw new java.io.IOException("unexpected download address");
+                if (p.length < 1 || p[0].isEmpty()) throw new java.io.IOException(localized("unexpected download address", "Alamat unduhan tidak dikenal"));
                 String sha = p.length > 1 ? p[1].trim() : "";
                 boolean allowed = false;
                 for (String repo : DRIVER_FEED_REPOS)
                     if (p[0].startsWith("https://github.com/" + repo + "/releases/download/")) allowed = true;
-                if (!allowed) throw new java.io.IOException("unexpected download address");
+                if (!allowed) throw new java.io.IOException(localized("unexpected download address", "Alamat unduhan tidak dikenal"));
                 String file = p[0].substring(p[0].lastIndexOf('/') + 1);
                 dir.mkdirs();
                 c = (HttpURLConnection) new URL(p[0]).openConnection();
@@ -924,14 +930,14 @@ public class LauncherActivity extends SDLActivity {
                 c.setReadTimeout(20000);
                 c.setRequestProperty("User-Agent", "wwe2k14-launcher-android");
                 int status = c.getResponseCode();
-                if (status != 200) throw new java.io.IOException("GitHub answered " + status);
+                if (status != 200) throw new java.io.IOException(localized("GitHub answered ", "GitHub menjawab ") + status);
                 java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
                 long downloaded = 0;
                 try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(zip)) {
                     byte[] buf = new byte[65536];
                     for (int n; (n = in.read(buf)) > 0; ) {
                         downloaded += n;
-                        if (downloaded > (256L << 20)) throw new java.io.IOException("the driver pack is too big");
+                        if (downloaded > (256L << 20)) throw new java.io.IOException(localized("the driver pack is too big", "Paket driver terlalu besar"));
                         out.write(buf, 0, n);
                         md.update(buf, 0, n);
                     }
@@ -940,10 +946,10 @@ public class LauncherActivity extends SDLActivity {
                     StringBuilder hex = new StringBuilder();
                     for (byte b : md.digest()) hex.append(String.format(Locale.ROOT, "%02x", b));
                     if (!hex.toString().equalsIgnoreCase(sha))
-                        throw new java.io.IOException("the download did not match the release's checksum; nothing was changed");
+                        throw new java.io.IOException(localized("the download did not match the release's checksum; nothing was changed", "Unduhan tidak cocok dengan checksum rilis; tidak ada yang diubah"));
                 }
                 try (InputStream in = new java.io.FileInputStream(zip)) {
-                    r = DriverImport.run(in, file, dir);
+                    r = DriverImport.run(in, file, dir, UserFolder.isIndonesian(this));
                 }
             } catch (Exception e) {
                 Log.w(TAG, "launcher: driver download failed", e);
@@ -955,7 +961,7 @@ public class LauncherActivity extends SDLActivity {
             if (r != null) {
                 event(EV_DRIVER_IMPORTED, r.ok, r.message, r.folder);
             } else {
-                event(EV_DRIVER_IMPORTED, false, err == null ? "The driver could not be downloaded" : err, null);
+                event(EV_DRIVER_IMPORTED, false, err == null ? localized("The driver could not be downloaded", "Driver tidak bisa diunduh") : err, null);
             }
         }, "wwe2k14-driver-dl").start();
     }
@@ -984,7 +990,7 @@ public class LauncherActivity extends SDLActivity {
             try {
                 String[] p = arg.split(" ");
                 // (a development build also takes file:/// addresses: a test APK pushed into the WWE 2K14 folder)
-                if (dir == null || p.length != 2 || !(p[0].startsWith(UPDATE_PREFIX) || (isDebuggableBuild() && p[0].startsWith("file:///")))) throw new java.io.IOException("unexpected download address");
+                if (dir == null || p.length != 2 || !(p[0].startsWith(UPDATE_PREFIX) || (isDebuggableBuild() && p[0].startsWith("file:///")))) throw new java.io.IOException(localized("unexpected download address", "Alamat unduhan tidak dikenal"));
                 dir.mkdirs();
                 if (apk.exists()) apk.delete();
                 InputStream src;
@@ -999,7 +1005,7 @@ public class LauncherActivity extends SDLActivity {
                     c.setReadTimeout(20000);
                     c.setRequestProperty("User-Agent", "wwe2k14-launcher-android");
                     int status = c.getResponseCode();
-                    if (status != 200) throw new java.io.IOException("GitHub answered " + status);
+                    if (status != 200) throw new java.io.IOException(localized("GitHub answered ", "GitHub menjawab ") + status);
                     total = c.getContentLengthLong();
                     src = c.getInputStream();
                 }
@@ -1021,8 +1027,8 @@ public class LauncherActivity extends SDLActivity {
                 StringBuilder hex = new StringBuilder();
                 for (byte b : md.digest()) hex.append(String.format(Locale.ROOT, "%02x", b));
                 if (!hex.toString().equalsIgnoreCase(p[1]))
-                    throw new java.io.IOException("the download did not match GitHub's checksum; nothing was changed");
-                if (!part.renameTo(apk)) throw new java.io.IOException("the download could not be saved");
+                    throw new java.io.IOException(localized("the download did not match GitHub's checksum; nothing was changed", "Unduhan tidak cocok dengan checksum GitHub; tidak ada yang diubah"));
+                if (!part.renameTo(apk)) throw new java.io.IOException(localized("the download could not be saved", "Unduhan tidak bisa disimpan"));
             } catch (Exception e) {
                 Log.w(TAG, "launcher: update download failed", e);
                 err = (e.getMessage() == null ? e.toString() : e.getMessage());
@@ -1041,11 +1047,11 @@ public class LauncherActivity extends SDLActivity {
                 File dir = updateDir();
                 File apk = dir == null ? null : new File(dir, "update.apk");
                 if (apk == null || !apk.isFile()) {
-                    event(EV_MESSAGE, false, "The update file is gone: download it again", null);
+                    event(EV_MESSAGE, false, localized("The update file is gone: download it again", "File update hilang: unduh lagi"), null);
                     return;
                 }
                 if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-                    event(EV_MESSAGE, true, "Allow installs from this app, then come back and press INSTALL again", null);
+                    event(EV_MESSAGE, true, localized("Allow installs from this app, then come back and press INSTALL again", "Izinkan instalasi dari aplikasi ini, lalu kembali dan tekan INSTALL lagi"), null);
                     startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                             Uri.parse("package:" + getPackageName())));
                     return;
@@ -1055,7 +1061,7 @@ public class LauncherActivity extends SDLActivity {
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (Exception e) {
                 Log.w(TAG, "launcher: update install failed", e);
-                event(EV_MESSAGE, false, "The update could not be started: " + e.getMessage(), null);
+                event(EV_MESSAGE, false, localized("The update could not be started: ", "Update tidak bisa dimulai: ") + e.getMessage(), null);
             }
         });
     }
@@ -1106,7 +1112,7 @@ public class LauncherActivity extends SDLActivity {
                 out.write(token.getBytes(StandardCharsets.UTF_8));
             } catch (Exception e) {
                 Log.w(TAG, "launcher: cannot write the viewer's launch token", e);
-                event(EV_MESSAGE, true, "The Arena Viewer could not be started (the WWE 2K14 folder is not writable).", null);
+                event(EV_MESSAGE, true, localized("The Arena Viewer could not be started (the WWE 2K14 folder is not writable).", "Arena Viewer tidak bisa dimulai (folder WWE 2K14 tidak bisa ditulis)."), null);
                 return;
             }
             startActivity(new Intent(this, ViewerActivity.class)
@@ -1153,7 +1159,7 @@ public class LauncherActivity extends SDLActivity {
                 } catch (SecurityException e) {
                     Log.w(TAG, "launcher: no lasting permission for " + uri, e);
                     // Session 95 (LADDER): without lasting permission the file works now and fails at the next start: say so.
-                    event(EV_MESSAGE, true, "Android would not keep access to that file. Choose it again from the phone's own storage (not a cloud or app folder).", null);
+                    event(EV_MESSAGE, true, localized("Android would not keep access to that file. Choose it again from the phone's own storage (not a cloud or app folder).", "Android tidak mau menyimpan akses ke file itu. Pilih lagi dari penyimpanan HP sendiri (bukan folder cloud atau aplikasi)."), null);
                     return;  // not accepted: it would work now and fail at the next start (and the message must stay on screen)
                 }
                 event(EV_GAME_PICKED, true, uri.toString(), displayName(uri));
@@ -1166,7 +1172,7 @@ public class LauncherActivity extends SDLActivity {
                     for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
                 else if (data.getData() != null) uris.add(data.getData());
                 final String dir = pendingDir;
-                event(EV_MESSAGE, true, "Moving " + uris.size() + " file(s)...", null);
+                event(EV_MESSAGE, true, localized("Moving ", "Memindahkan ") + uris.size() + localized(" file(s)...", " file..."), null);
                 copiesRunning.incrementAndGet();  // S113 ANDSTORE review: a move waits for it
                 new Thread(() -> {
                     try {
@@ -1183,11 +1189,11 @@ public class LauncherActivity extends SDLActivity {
                 final File dir = new File(pendingDir);
                 new Thread(() -> {
                     try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
-                        int n = SaveZip.export(dir, out);
-                        event(EV_SAVES_EXPORTED, true, "Save exported (" + n + " files)", null);
+                        int n = SaveZip.export(dir, out, UserFolder.isIndonesian(this));
+                        event(EV_SAVES_EXPORTED, true, localized("Save exported (", "Data simpanan diekspor (") + n + localized(" files)", " file)"), null);
                     } catch (Exception e) {
                         Log.w(TAG, "launcher: export failed", e);
-                        event(EV_SAVES_EXPORTED, false, "Export failed: " + e.getMessage(), null);
+                        event(EV_SAVES_EXPORTED, false, localized("Export failed: ", "Ekspor gagal: ") + e.getMessage(), null);
                     }
                 }, "wwe2k14-export").start();
                 return;
@@ -1199,11 +1205,11 @@ public class LauncherActivity extends SDLActivity {
                 copiesRunning.incrementAndGet();  // S113 ANDSTORE review: a move waits for it
                 new Thread(() -> {
                     try (InputStream in = getContentResolver().openInputStream(uri)) {
-                        int n = SaveZip.importTo(in, dir);
-                        event(EV_SAVES_IMPORTED, true, "Save imported (" + n + " files); the old one is kept as a backup", null);
+                        int n = SaveZip.importTo(in, dir, UserFolder.isIndonesian(this));
+                        event(EV_SAVES_IMPORTED, true, localized("Save imported (", "Data simpanan diimpor (") + n + localized(" files); the old one is kept as a backup", " file); data lama disimpan sebagai cadangan"), null);
                     } catch (Exception e) {
                         Log.w(TAG, "launcher: import failed", e);
-                        event(EV_SAVES_IMPORTED, false, "Import failed: " + e.getMessage(), null);
+                        event(EV_SAVES_IMPORTED, false, localized("Import failed: ", "Impor gagal: ") + e.getMessage(), null);
                     } finally {
                         copiesRunning.decrementAndGet();
                     }
@@ -1215,16 +1221,16 @@ public class LauncherActivity extends SDLActivity {
                 final Uri uri = data.getData();
                 final File dir = new File(pendingDir);
                 final String name = displayName(uri);
-                event(EV_MESSAGE, true, "Adding " + name + "...", null);
+                event(EV_MESSAGE, true, localized("Adding ", "Menambahkan ") + name + "...", null);
                 new Thread(() -> {
                     DriverImport.Result r;
                     try (InputStream in = getContentResolver().openInputStream(uri)) {
-                        if (in == null) throw new java.io.IOException("cannot read");
-                        r = DriverImport.run(in, name, dir);
+                        if (in == null) throw new java.io.IOException(localized("cannot read", "tidak bisa dibaca"));
+                        r = DriverImport.run(in, name, dir, UserFolder.isIndonesian(this));
                     } catch (Exception e) {
                         Log.w(TAG, "launcher: driver import failed", e);
                         r = new DriverImport.Result();
-                        r.message = "Could not read " + name + ": " + e.getMessage();
+                        r.message = localized("Could not read ", "Tidak bisa membaca ") + name + ": " + e.getMessage();
                     }
                     event(EV_DRIVER_IMPORTED, r.ok, r.message, r.folder);
                 }, "wwe2k14-driver").start();
@@ -1239,7 +1245,7 @@ public class LauncherActivity extends SDLActivity {
                 if (uris.isEmpty()) return;
                 final String dir = pendingDir, purpose = pendingStem;
                 if (dir == null) return;
-                event(EV_MESSAGE, true, "Moving " + uris.size() + " song(s)...", null);
+                event(EV_MESSAGE, true, localized("Moving ", "Memindahkan ") + uris.size() + localized(" song(s)...", " lagu..."), null);
                 copiesRunning.incrementAndGet();  // S113 ANDSTORE review: a move waits for it
                 new Thread(() -> {
                     try {
@@ -1258,7 +1264,7 @@ public class LauncherActivity extends SDLActivity {
                 else if (data.getData() != null) uris.add(data.getData());
                 final String dir = pendingLogoDir;
                 if (uris.isEmpty() || dir == null) return;
-                event(EV_MESSAGE, true, "Moving " + uris.size() + " picture(s)...", null);
+                event(EV_MESSAGE, true, localized("Moving ", "Memindahkan ") + uris.size() + localized(" picture(s)...", " gambar..."), null);
                 new Thread(() -> copyLogos(uris, new File(dir)), "wwe2k14-logos").start();  // (into the WWE 2K14 folder: no move waits for it)
                 return;
             }
@@ -1269,7 +1275,7 @@ public class LauncherActivity extends SDLActivity {
                     return;
                 }
                 final Uri uri = data.getData();
-                event(EV_MESSAGE, true, "Moving the video...", null);
+                event(EV_MESSAGE, true, localized("Moving the video...", "Memindahkan video..."), null);
                 copiesRunning.incrementAndGet();  // (into the player's files folder, beside titantron: a move of that folder waits for it)
                 new Thread(() -> {
                     try {
@@ -1293,7 +1299,7 @@ public class LauncherActivity extends SDLActivity {
                 }
                 File dir = UserFolder.fromTree(this, data.getData());
                 if (dir == null) {
-                    event(EV_USER_FOLDER, false, "That place has no folder the game can use: choose one on the phone's storage or its SD card.", null);
+                    event(EV_USER_FOLDER, false, localized("That place has no folder the game can use: choose one on the phone's storage or its SD card.", "Tempat itu tidak punya folder yang bisa dipakai game: pilih yang ada di penyimpanan HP atau kartu SD."), null);
                     return;
                 }
                 withAccess(UserFolder.rootFor(dir));  // (S113 review, decision 6) a WWE 2K14 folder of ours inside the picked one
@@ -1331,7 +1337,7 @@ public class LauncherActivity extends SDLActivity {
         final Uri src = uri;
         new Thread(() -> {
             if (!ModSourceDelete.deleteSource(LauncherActivity.this, src))
-                event(EV_MESSAGE, true, "Installed, but the original file could not be removed, so it stays as a copy.", null);
+                event(EV_MESSAGE, true, localized("Installed, but the original file could not be removed, so it stays as a copy.", "Terpasang, tapi file asli tidak bisa dihapus, jadi tetap tersimpan sebagai salinan."), null);
         }, "wwe2k14-modmove").start();
     }
 
@@ -1340,7 +1346,7 @@ public class LauncherActivity extends SDLActivity {
             copyDlcImpl(uris, dir);
         } catch (Throwable t) {
             Log.w(TAG, "launcher: DLC copy crashed", t);
-            event(EV_DLC_ADDED, false, "The files could not be moved: " + t.getMessage(), null);
+            event(EV_DLC_ADDED, false, localized("The files could not be moved: ", "File tidak bisa dipindahkan: ") + t.getMessage(), null);
         }
     }
 
@@ -1350,8 +1356,8 @@ public class LauncherActivity extends SDLActivity {
         long need = 0;
         for (Uri u : uris) need += sizeOf(u);
         if (need > 0 && dir.getUsableSpace() < need + (64L << 20)) {
-            event(EV_DLC_ADDED, false, "Not enough free storage for these files: they need " + (need >> 20) + " MB and the phone has "
-                    + (dir.getUsableSpace() >> 20) + " MB free. Free some space and try again.", null);
+            event(EV_DLC_ADDED, false, localized("Not enough free storage for these files: they need ", "Ruang kosong tidak cukup untuk file-file ini: butuh ") + (need >> 20) + localized(" MB and the phone has ", " MB dan HP punya ")
+                    + (dir.getUsableSpace() >> 20) + localized(" MB free. Free some space and try again.", " MB kosong. Kosongkan ruang lalu coba lagi."), null);
             return;
         }
         int copied = 0;
@@ -1376,9 +1382,9 @@ public class LauncherActivity extends SDLActivity {
             // The installed copy is verified whole: the picked original may go now.
             if (!ModSourceDelete.deleteSource(this, u) && kept == null) kept = name;
         }
-        String msg = "Moved " + copied + " of " + uris.size() + " file(s), " + (bytes >> 20) + " MB"
-                + (failed != null ? " (" + failed + " failed)" : "")
-                + (kept != null ? " (the original of " + kept + " could not be removed, so it stays as a copy)" : "");
+        String msg = localized("Moved ", "Dipindahkan ") + copied + localized(" of ", " dari ") + uris.size() + localized(" file(s), ", " file, ") + (bytes >> 20) + " MB"
+                + (failed != null ? " (" + failed + localized(" failed)", " gagal)") : "")
+                + (kept != null ? localized(" (the original of ", " (file asli ") + kept + localized(" could not be removed, so it stays as a copy)", " tidak bisa dihapus, jadi tetap tersimpan sebagai salinan)") : "");
         event(EV_DLC_ADDED, failed == null, msg, null);
     }
 }

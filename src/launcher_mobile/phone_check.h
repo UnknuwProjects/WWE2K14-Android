@@ -53,25 +53,26 @@ inline std::string Gb(double bytes) {
 
 // The game's guest memory as the SDK makes it (system/xmemory.cpp Memory::Initialize): one shared memory object of
 // 0x120000000 bytes (+ a granule) mapped twice - 4 GB of virtual and 4.5 GB of physical views. Empty = it works.
-inline std::string TryGuestMemory() {
+// `ind` picks the Indonesian wording (v0.6.2: the launcher follows the language); the default keeps English.
+inline std::string TryGuestMemory(bool ind = false) {
 #if defined(__ANDROID__)
   using CreateFn = int (*)(const char*, size_t);
   void* android = dlopen("libandroid.so", RTLD_NOW);
   auto create = android ? reinterpret_cast<CreateFn>(dlsym(android, "ASharedMemory_create")) : nullptr;
-  if (!create) return "Android has no ASharedMemory_create";
+  if (!create) return ind ? "Android tidak punya ASharedMemory_create" : "Android has no ASharedMemory_create";
   const size_t size = 0x120000000ull + 0x10000;
   const int fd = create("wwe2k14_check", size);
-  if (fd < 0) return "Android refused a 4.6 GB shared memory object";
+  if (fd < 0) return ind ? "Android menolak objek shared memory 4,6 GB" : "Android refused a 4.6 GB shared memory object";
   std::string error;
   const size_t total = 0x100000000ull + 0x120000000ull;
   void* reserved = mmap(nullptr, total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (reserved == MAP_FAILED) {
-    error = "Android refused 8.5 GB of address space";
+    error = ind ? "Android menolak ruang alamat 8,5 GB" : "Android refused 8.5 GB of address space";
   } else {
     auto* base = static_cast<uint8_t*>(reserved);
     void* a = mmap(base, 0x100000000ull, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
     void* b = mmap(base + 0x100000000ull, 0x120000000ull, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
-    if (a == MAP_FAILED || b == MAP_FAILED) error = "Android refused to map the game's memory";
+    if (a == MAP_FAILED || b == MAP_FAILED) error = ind ? "Android menolak memetakan memori game" : "Android refused to map the game's memory";
     munmap(reserved, total);
   }
   close(fd);
@@ -94,14 +95,16 @@ inline size_t PageSize() {
 #endif
 }
 
-inline std::string PageSizeProblem() {
+inline std::string PageSizeProblem(bool ind = false) {
   const size_t page = PageSize();
   if (page <= 4096) return std::string();
-  return "This phone uses " + std::to_string(page / 1024) +
-         " KB memory pages. The game does not support them yet (it needs 4 KB pages).";
+  return ind ? "HP ini memakai memory page " + std::to_string(page / 1024) +
+                   " KB. Game ini belum mendukungnya (butuh page 4 KB)."
+             : "This phone uses " + std::to_string(page / 1024) +
+                   " KB memory pages. The game does not support them yet (it needs 4 KB pages).";
 }
 
-inline void CheckMemory(std::vector<Line>& out) {
+inline void CheckMemory(std::vector<Line>& out, bool ind = false) {
 #if defined(_WIN32)
   MEMORYSTATUSEX m = {sizeof(m)};
   if (!GlobalMemoryStatusEx(&m)) return;
@@ -118,11 +121,14 @@ inline void CheckMemory(std::vector<Line>& out) {
   }
   if (total <= 0) return;
 #endif
-  const std::string text = "Memory: " + Gb(total) + ", " + Gb(avail) + " free now";
+  const std::string text = ind ? "Memori: " + Gb(total) + ", " + Gb(avail) + " kosong sekarang"
+                               : "Memory: " + Gb(total) + ", " + Gb(avail) + " free now";
   if (total < 5.5 * 1073741824.0) {
-    out.push_back({1, text + ". Under 6 GB: Android may close the game; close other apps first"});
+    out.push_back({1, text + (ind ? ". Di bawah 6 GB: Android bisa menutup game; tutup aplikasi lain dulu"
+                                  : ". Under 6 GB: Android may close the game; close other apps first")});
   } else if (avail < 1.5 * 1073741824.0) {
-    out.push_back({1, text + ". Little free right now: close other apps before playing"});
+    out.push_back({1, text + (ind ? ". Sedikit yang kosong sekarang: tutup aplikasi lain sebelum bermain"
+                                  : ". Little free right now: close other apps before playing")});
   } else {
     out.push_back({0, text});
   }
@@ -140,7 +146,8 @@ inline std::string DriverVersion(uint32_t vendor, uint32_t v) {
 }
 
 // Vulkan with the phone's own driver (a custom driver is loaded by the game only).
-inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driver*/ = std::string()) {
+// `ind` picks the Indonesian wording (v0.6.2); the default keeps English.
+inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driver*/ = std::string(), bool ind = false) {
 #if defined(_WIN32)
   HMODULE lib = LoadLibraryA("vulkan-1.dll");
   auto gipa = lib ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(lib, "vkGetInstanceProcAddr")) : nullptr;
@@ -150,7 +157,7 @@ inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driv
   auto gipa = lib ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr")) : nullptr;
 #endif
   if (!gipa) {
-    out.push_back({2, "Vulkan: not on this phone (the game needs it)"});
+    out.push_back({2, ind ? "Vulkan: tidak ada di HP ini (game membutuhkannya)" : "Vulkan: not on this phone (the game needs it)"});
     return;
   }
   auto create = reinterpret_cast<PFN_vkCreateInstance>(gipa(nullptr, "vkCreateInstance"));
@@ -161,7 +168,7 @@ inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driv
   info.pApplicationInfo = &app;
   VkInstance instance = VK_NULL_HANDLE;
   if (!create || create(&info, nullptr, &instance) != VK_SUCCESS) {
-    out.push_back({2, "Vulkan: the driver refused to start"});
+    out.push_back({2, ind ? "Vulkan: driver menolak untuk mulai" : "Vulkan: the driver refused to start"});
     return;
   }
   auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(gipa(instance, "vkDestroyInstance"));
@@ -171,7 +178,7 @@ inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driv
   uint32_t count = 1;
   VkPhysicalDevice device = VK_NULL_HANDLE;
   if (!enumerate || !props || !feats || (enumerate(instance, &count, &device), count == 0) || !device) {
-    out.push_back({2, "Vulkan: no GPU found"});
+    out.push_back({2, ind ? "Vulkan: tidak ada GPU yang ditemukan" : "Vulkan: no GPU found"});
     if (destroy) destroy(instance, nullptr);
     return;
   }
@@ -191,9 +198,10 @@ inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driv
   // processor expands rectangle / point lists in the vertex shader without it.)
   if (VK_API_VERSION_MINOR(p.apiVersion) < 1 && VK_API_VERSION_MAJOR(p.apiVersion) == 1) missing += " Vulkan 1.1";
   if (!missing.empty()) {
-    out.push_back({2, "GPU features the game needs are missing:" + missing});
+    out.push_back({2, ind ? "Fitur GPU yang dibutuhkan game tidak ada:" + missing
+                          : "GPU features the game needs are missing:" + missing});
   } else {
-    out.push_back({0, "GPU features: everything the game needs"});
+    out.push_back({0, ind ? "Fitur GPU: semua yang dibutuhkan game ada" : "GPU features: everything the game needs"});
   }
   // Session 94 (idea 13): the formats TRUE NATIVE's renderer needs. A SMALL COPY of the NONE-fallback core of the SDK's
   // required table (thirdparty\rexglue-sdk-src\src\ui\vulkan\gpu_quirks_apply.cpp, kRequiredRows - that file is the
@@ -214,13 +222,14 @@ inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driv
       const char* what;
     };
     const Need needs[] = {
-        {VK_FORMAT_R8G8B8A8_UNORM, "RGBA8", kColor | kSampled | kLinear | kXfer, "colour target"},
-        {VK_FORMAT_R8G8B8A8_UNORM, "RGBA8 blend", kBlend, "blended 8-bit draws"},
-        {VK_FORMAT_R16G16B16A16_SNORM, "RGBA16 signed", kColor | kSampled | kXfer, "16-bit colour target"},
-        {VK_FORMAT_R8G8B8A8_SNORM, "RGBA8 signed", kSampled, "signed texture views"},
-        {VK_FORMAT_R16G16B16A16_SNORM, "RGBA16 signed sampling", kSampled, "signed 16-bit texture views"},
-        {VK_FORMAT_R16G16_SNORM, "RG16 signed", kSampled, "signed 16-bit pair views"},
-        {VK_FORMAT_R32G32B32A32_SFLOAT, "RGBA32 float", kColor | kSampled, "post targets"},
+        {VK_FORMAT_R8G8B8A8_UNORM, "RGBA8", kColor | kSampled | kLinear | kXfer, ind ? "target warna" : "colour target"},
+        {VK_FORMAT_R8G8B8A8_UNORM, "RGBA8 blend", kBlend, ind ? "gambar 8-bit campuran" : "blended 8-bit draws"},
+        {VK_FORMAT_R16G16B16A16_SNORM, "RGBA16 signed", kColor | kSampled | kXfer, ind ? "target warna 16-bit" : "16-bit colour target"},
+        {VK_FORMAT_R8G8B8A8_SNORM, "RGBA8 signed", kSampled, ind ? "tampilan tekstur signed" : "signed texture views"},
+        {VK_FORMAT_R16G16B16A16_SNORM, "RGBA16 signed sampling", kSampled,
+         ind ? "tampilan tekstur signed 16-bit" : "signed 16-bit texture views"},
+        {VK_FORMAT_R16G16_SNORM, "RG16 signed", kSampled, ind ? "tampilan pasangan signed 16-bit" : "signed 16-bit pair views"},
+        {VK_FORMAT_R32G32B32A32_SFLOAT, "RGBA32 float", kColor | kSampled, ind ? "target post" : "post targets"},
     };
     std::string lacking;
     for (const Need& n : needs) {
@@ -237,17 +246,19 @@ inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driv
       if ((fp.optimalTilingFeatures & want) == want) {
         // (the first format that passes is the one the game picks; its transfers are needed separately)
         if (VK_API_VERSION_MINOR(p.apiVersion) >= 1 && (fp.optimalTilingFeatures & kXfer) != kXfer) {
-          lacking += std::string(lacking.empty() ? "" : ", ") + "depth transfers";
+          lacking += std::string(lacking.empty() ? "" : ", ") + (ind ? "transfer depth" : "depth transfers");
         }
         depth_ok = true;
         break;
       }
     }
-    if (!depth_ok) lacking += std::string(lacking.empty() ? "" : ", ") + "depth + stencil (D32S8 or D24S8)";
+    if (!depth_ok) lacking += std::string(lacking.empty() ? "" : ", ") + (ind ? "depth + stencil (D32S8 atau D24S8)" : "depth + stencil (D32S8 or D24S8)");
     if (!lacking.empty()) {
-      out.push_back({1, "GPU formats missing (system driver; a custom driver may differ; the game may show a black screen or lose effects): " + lacking});
+      out.push_back({1, ind ? "Format GPU tidak ada (driver sistem; driver kustom bisa berbeda; game bisa menampilkan layar hitam atau kehilangan efek): " + lacking
+                            : "GPU formats missing (system driver; a custom driver may differ; the game may show a black screen or lose effects): " + lacking});
     } else {
-      out.push_back({0, "GPU formats: the colour, depth and post formats the game draws with are there (system driver; a custom driver may differ)"});
+      out.push_back({0, ind ? "Format GPU: format warna, depth dan post yang dipakai game ada (driver sistem; driver kustom bisa berbeda)"
+                            : "GPU formats: the colour, depth and post formats the game draws with are there (system driver; a custom driver may differ)"});
     }
   }
   if (destroy) destroy(instance, nullptr);
@@ -256,7 +267,7 @@ inline void CheckVulkan(std::vector<Line>& out, const std::string& /*custom_driv
 // Session 95 (LADDER, plan item 6): the game library is built with -march=armv8.2-a (tools\android\build_game_android.ps1,
 // build_sdk_android.ps1), so a CPU without LSE atomics and half-precision float dies on its first such instruction with SIGILL and
 // no explanation. The launcher itself is built for plain armv8-a, so it survives to say so. Empty = fine (or not an arm64 phone).
-inline std::string CpuProblem() {
+inline std::string CpuProblem(bool ind = false) {
 #if defined(__ANDROID__) && defined(__aarch64__)
   const unsigned long hw = getauxval(AT_HWCAP);
   std::string missing;
@@ -264,60 +275,69 @@ inline std::string CpuProblem() {
   if (!(hw & (1ul << 9))) missing += " half-precision-float";  // HWCAP_FPHP
   if (!(hw & (1ul << 10))) missing += " half-precision-vectors";  // HWCAP_ASIMDHP
   if (!missing.empty())
-    return "This phone's processor is too old for the game (it lacks:" + missing +
-           "). The game needs an Armv8.2 processor (phones from about 2018 on) and cannot run here.";
+    return ind ? "Prosesor HP ini terlalu tua untuk game ini (kurang:" + missing +
+                     "). Game ini butuh prosesor Armv8.2 (HP dari sekitar 2018 ke atas) dan tidak bisa berjalan di sini."
+               : "This phone's processor is too old for the game (it lacks:" + missing +
+                     "). The game needs an Armv8.2 processor (phones from about 2018 on) and cannot run here.";
 #endif
   return std::string();
 }
 
 inline std::vector<Line> CheckPhone(const fs::path& files, bool game_ok, const std::string& game_error,
-                                    const std::string& game_name, const std::string& custom_driver = std::string()) {
+                                    const std::string& game_name, const std::string& custom_driver = std::string(),
+                                    bool ind = false) {
   std::vector<Line> out;
   if (game_ok) {
-    out.push_back({0, "Game files: " + (game_name.empty() ? std::string("found") : game_name)});
+    out.push_back({0, ind ? "File game: " + (game_name.empty() ? std::string("ditemukan") : game_name)
+                          : "Game files: " + (game_name.empty() ? std::string("found") : game_name)});
   } else {
-    out.push_back({2, "Game files: " + (game_error.empty() ? std::string("none chosen yet") : game_error)});
+    out.push_back({2, ind ? "File game: " + (game_error.empty() ? std::string("belum ada yang dipilih") : game_error)
+                          : "Game files: " + (game_error.empty() ? std::string("none chosen yet") : game_error)});
   }
   std::error_code ec;
   const auto space = fs::space(files, ec);
   if (!ec) {
     const double free_bytes = double(space.available);
-    const std::string text = "Free storage: " + Gb(free_bytes);
+    const std::string text = ind ? "Ruang kosong: " + Gb(free_bytes) : "Free storage: " + Gb(free_bytes);
     if (free_bytes < 1.0 * 1073741824.0) {
-      out.push_back({2, text + ". The game needs about 1 GB for its saves and shader cache"});
+      out.push_back({2, text + (ind ? ". Game ini butuh sekitar 1 GB untuk save dan shader cache"
+                                    : ". The game needs about 1 GB for its saves and shader cache")});
     } else if (free_bytes < 3.0 * 1073741824.0) {
-      out.push_back({1, text + ". Low: the shader cache grows to about 1 GB"});
+      out.push_back({1, text + (ind ? ". Rendah: shader cache tumbuh sampai sekitar 1 GB"
+                                    : ". Low: the shader cache grows to about 1 GB")});
     } else {
       out.push_back({0, text});
     }
   }
-  if (const std::string cpu = CpuProblem(); !cpu.empty()) out.push_back({2, cpu});
-  CheckMemory(out);
-  if (const std::string pages = PageSizeProblem(); !pages.empty()) {
+  if (const std::string cpu = CpuProblem(ind); !cpu.empty()) out.push_back({2, cpu});
+  CheckMemory(out, ind);
+  if (const std::string pages = PageSizeProblem(ind); !pages.empty()) {
     out.push_back({2, pages});
   } else {
-    out.push_back({0, "Memory pages: 4 KB"});
+    out.push_back({0, ind ? "Halaman memori: 4 KB" : "Memory pages: 4 KB"});
   }
 #if defined(__ANDROID__)
-  const std::string memory = TryGuestMemory();
-  out.push_back(memory.empty() ? Line{0, "The game's 4.6 GB memory block: Android allows it"}
-                               : Line{2, "The game's memory block: " + memory + " - the game cannot start here"});
+  const std::string memory = TryGuestMemory(ind);
+  out.push_back(memory.empty() ? Line{0, ind ? "Blok memori 4,6 GB game: Android mengizinkannya"
+                                             : "The game's 4.6 GB memory block: Android allows it"}
+                               : Line{2, ind ? "Blok memori game: " + memory + " - game tidak bisa dimulai di sini"
+                                             : "The game's memory block: " + memory + " - the game cannot start here"});
 #endif
-  CheckVulkan(out, custom_driver);
+  CheckVulkan(out, custom_driver, ind);
   return out;
 }
 
 // Session 95 (DEATH): a signal number from Android's exit status, in words; empty for a number that is not a crash
 // (9 = SIGKILL is the low-memory killer's and stays out; so does 0).
-inline std::string CrashSignalWords(int status) {
+inline std::string CrashSignalWords(int status, bool ind = false) {
   switch (status) {
-    case 4: return "SIGILL, an illegal instruction";
-    case 5: return "SIGTRAP, a trap";
-    case 6: return "SIGABRT, the game stopped itself";
-    case 7: return "SIGBUS, a bad memory access";
-    case 8: return "SIGFPE, an arithmetic error";
-    case 11: return "SIGSEGV, a bad memory access";
-    case 31: return "SIGSYS, a blocked system call";
+    case 4: return ind ? "SIGILL, instruksi ilegal" : "SIGILL, an illegal instruction";
+    case 5: return ind ? "SIGTRAP, jebakan" : "SIGTRAP, a trap";
+    case 6: return ind ? "SIGABRT, game berhenti sendiri" : "SIGABRT, the game stopped itself";
+    case 7: return ind ? "SIGBUS, akses memori yang salah" : "SIGBUS, a bad memory access";
+    case 8: return ind ? "SIGFPE, kesalahan aritmetika" : "SIGFPE, an arithmetic error";
+    case 11: return ind ? "SIGSEGV, akses memori yang salah" : "SIGSEGV, a bad memory access";
+    case 31: return ind ? "SIGSYS, system call yang diblokir" : "SIGSYS, a blocked system call";
     default: return std::string();
   }
 }
@@ -333,7 +353,9 @@ inline int AndroidSdkLevel() {
 
 // The last game run, in plain words; empty when it ended normally (or there is none).
 // sdk_level: the Android API level (Session 95: below 30 there is no exit reason, so the file says nothing); -1 asks the phone.
-inline std::string LastRun(const fs::path& files, int sdk_level = -1) {
+// `ind` picks the Indonesian wording (v0.6.2: the launcher follows the language); the default keeps English,
+// including the graphics-driver sentence, whose English wording matches src\device_lost_message.h kTextPhone.
+inline std::string LastRun(const fs::path& files, int sdk_level = -1, bool ind = false) {
   std::ifstream box(files / "logs" / "startup.txt");
   if (!box) return std::string();
   if (sdk_level < 0) sdk_level = AndroidSdkLevel();
@@ -370,8 +392,9 @@ inline std::string LastRun(const fs::path& files, int sdk_level = -1) {
     if (line.find("BLACK over") != std::string::npos) black.clear();
     if (line.find("GPU LOST: ") != std::string::npos) gpu_lost = true;
   }
-  const std::string froze = !hang.empty() ? "The last game run froze: " + hang + "."
-                            : !black.empty() ? "The picture went black in the last game run: " + black + "."
+  const std::string froze = !hang.empty() ? (ind ? "Game terakhir macet: " + hang + "." : "The last game run froze: " + hang + ".")
+                            : !black.empty() ? (ind ? "Gambar menjadi hitam di game terakhir: " + black + "."
+                                                    : "The picture went black in the last game run: " + black + ".")
                                              : std::string();
   std::string reason;
   int exit_status = 0;
@@ -388,45 +411,65 @@ inline std::string LastRun(const fs::path& files, int sdk_level = -1) {
       if (line.rfind("status: ", 0) == 0) exit_status = std::atoi(line.c_str() + 8);
     }
   }
-  if (!gpu_fatal.empty()) return "The last game run ended because this phone's GPU lacks " + gpu_fatal + ".";
+  if (!gpu_fatal.empty())
+    return ind ? "Game terakhir berakhir karena GPU HP ini tidak punya " + gpu_fatal + "."
+               : "The last game run ended because this phone's GPU lacks " + gpu_fatal + ".";
   // S105 A9: the graphics driver dropped the GPU device (the game then asked for the launcher). Same words as src\device_lost_message.h kTextPhone (device_lost_wiring.py compares them).
-  if (gpu_lost) return "The graphics driver stopped. Please restart the game. If this keeps happening, send a report from the launcher.";
+  if (gpu_lost)
+    return ind ? "Driver grafis berhenti. Silakan restart game. Kalau ini terus terjadi, kirim laporan dari launcher."
+               : "The graphics driver stopped. Please restart the game. If this keeps happening, send a report from the launcher.";
   if (quit) return froze;  // (a blind quit from a frozen or black game is still a frozen or black game)
   if (!fatal.empty()) {
-    return "The last game run stopped on a fatal error" +
-           std::string(running ? " while playing" : " at \"" + last_step + "\"") + ": " + fatal;
+    return (ind ? "Game terakhir berhenti karena fatal error" : "The last game run stopped on a fatal error") +
+           std::string(running ? (ind ? " saat bermain" : " while playing")
+                               : (ind ? " di \"" + last_step + "\"" : " at \"" + last_step + "\"")) +
+           ": " + fatal;
   }
   if (!crash.empty()) {
     size_t cut = crash.find(". Backtrace");
     if (cut == std::string::npos && !crash.empty() && crash.back() == '.') cut = crash.size() - 1;
-    return "The last game run crashed" + std::string(running ? " while playing" : " at \"" + last_step + "\"") + ": " +
-           crash.substr(0, cut) + ".";
+    return (ind ? "Game terakhir crash" : "The last game run crashed") +
+           std::string(running ? (ind ? " saat bermain" : " while playing")
+                               : (ind ? " di \"" + last_step + "\"" : " at \"" + last_step + "\"")) +
+           ": " + crash.substr(0, cut) + ".";
   }
   // Session 95 (DEATH): a signal that is a crash (not SIGKILL) is a crash, never "low memory" (report_005: SIGNALED 11
   // with memory warnings in the file was read as low memory).
   if (reason.rfind("SIGNALED", 0) == 0 || reason.rfind("CRASH", 0) == 0) {
-    const std::string words = CrashSignalWords(exit_status);
+    const std::string words = CrashSignalWords(exit_status, ind);
     if (!words.empty()) {
-      return "The last game run crashed" + std::string(running ? " while playing" : " at \"" + last_step + "\"") +
-             " (" + words + ", no crash line was written).";
+      return (ind ? "Game terakhir crash" : "The last game run crashed") +
+             std::string(running ? (ind ? " saat bermain" : " while playing")
+                                 : (ind ? " di \"" + last_step + "\"" : " at \"" + last_step + "\"")) +
+             " (" + words + (ind ? ", tidak ada baris crash yang ditulis)." : ", no crash line was written).");
     }
   }
   if (!froze.empty()) return froze;
-  if (!dark.empty()) return "The picture may have gone black in the last game run: " + dark + ".";
+  if (!dark.empty())
+    return ind ? "Gambar mungkin menjadi hitam di game terakhir: " + dark + "."
+               : "The picture may have gone black in the last game run: " + dark + ".";
   if (reason.rfind("LOW_MEMORY", 0) == 0) {
-    return "Android closed the last game run: the phone ran low on memory. Close other apps, or choose a lower "
-           "resolution.";
+    return ind ? "Android menutup game terakhir: memori HP habis. Tutup aplikasi lain, atau pilih resolusi yang lebih rendah."
+               : "Android closed the last game run: the phone ran low on memory. Close other apps, or choose a lower "
+                 "resolution.";
   }
-  if (reason.rfind("ANR", 0) == 0) return "The last game run stopped responding (at \"" + last_step + "\").";
-  if (reason.rfind("CRASH", 0) == 0) return "The last game run crashed (" + reason + ") at \"" + last_step + "\".";
+  if (reason.rfind("ANR", 0) == 0)
+    return ind ? "Game terakhir berhenti merespons (di \"" + last_step + "\")."
+               : "The last game run stopped responding (at \"" + last_step + "\").";
+  if (reason.rfind("CRASH", 0) == 0)
+    return ind ? "Game terakhir crash (" + reason + ") di \"" + last_step + "\"."
+               : "The last game run crashed (" + reason + ") at \"" + last_step + "\".";
   if (!running && !last_step.empty()) {
-    return "The last game run did not get past \"" + last_step + "\"" + (reason.empty() ? "" : " (" + reason + ")") +
-           (low_memory.empty() ? "." : ", with Android warning about low memory.");
+    return (ind ? "Game terakhir tidak sampai melewati \"" + last_step + "\""
+                : "The last game run did not get past \"" + last_step + "\"") +
+           (reason.empty() ? "" : " (" + reason + ")") +
+           (low_memory.empty() ? "." : (ind ? ", dengan peringatan Android soal memori rendah." : ", with Android warning about low memory."));
   }
   // Session 95 (DEATH): API 28-29 give no exit reason, so a run that played and left no quit marker would show nothing.
   // A message only: it never counts as a failure on the ladder (LADDER reads the crash / fatal / hang lines, not this).
   if (running && reason.empty() && sdk_level >= 28 && sdk_level <= 29) {
-    return "The last game run ended unexpectedly (this Android version does not say why).";
+    return ind ? "Game terakhir berakhir tidak terduga (versi Android ini tidak menjelaskan kenapa)."
+               : "The last game run ended unexpectedly (this Android version does not say why).";
   }
   return std::string();
 }

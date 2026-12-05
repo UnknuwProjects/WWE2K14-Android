@@ -153,7 +153,7 @@ Run 'd8' { & "$BuildTools\d8.bat" --release --min-api $MinApi --lib $AndroidJar 
 if (Test-Path "$ProjectRoot\db\shaders\shader_list.txt") { Copy-Item "$ProjectRoot\db\shaders\shader_list.txt" "$obj\assets\" }
 Copy-Item "$ProjectRoot\assets\launcher\wwe2k14_logo.png" "$obj\assets\"  # the launcher's logo (SDL reads assets)
 Copy-Item "$ProjectRoot\assets\launcher\mods_tile_bg.jpg" "$obj\assets\"  # S112 MODSHOME: the MODS tiles' picture (Jarrod's own art)
-if (Test-Path "$ProjectRoot\assets\launcher\indonesian_strings.bin") { Copy-Item "$ProjectRoot\assets\launcher\indonesian_strings.bin" "$obj\assets\" }  # the Indonesian translations (the launcher builds the repacked string.pac from them on the phone)
+if (Test-Path "$ProjectRoot\assets\launcher\indonesian_strings.bin") { Copy-Item "$ProjectRoot\assets\launcher\indonesian_strings.bin" "$obj\assets\" }  # the Indonesian translations (the game reads them straight from this file; the launcher's repack is only the fallback)
 # Session 72: the notices, with the licence texts of the bundled drivers and their loader. Flat in assets/: aapt2 on
 # Windows keeps a subfolder's backslash in the entry name.
 Copy-Item "$ProjectRoot\docs\release\THIRD_PARTY_NOTICES.md" "$obj\assets\"

@@ -50,6 +50,7 @@ public class TronExportService extends Service {
         String state = "starting", phase = "", item = "", message = "";
         int done, total, ok, itemFrame, itemFrames;
         double mb, elapsed = -1, eta = -1;
+        boolean indonesian;  // the player's language, set by the reader (GameActivity, the service): the lines below
 
         static Progress read(String dir) {
             if (dir == null) return null;
@@ -88,20 +89,27 @@ public class TronExportService extends Service {
         String counts() { return Math.min(done + 1, total) + " / " + total; }
 
         static String duration(double s) {
+            return duration(s, false);
+        }
+
+        /** As duration, with the player's language. */
+        static String duration(double s, boolean indonesian) {
             if (s < 0) return "";
             long m = Math.round(s / 60.0);
-            return m < 1 ? "under a minute" : m == 1 ? "about 1 minute" : "about " + m + " minutes";
+            return m < 1 ? UserFolder.pick(indonesian, "under a minute", "kurang dari satu menit")
+                    : m == 1 ? UserFolder.pick(indonesian, "about 1 minute", "sekitar 1 menit")
+                    : UserFolder.pick(indonesian, "about ", "sekitar ") + m + UserFolder.pick(indonesian, " minutes", " menit");
         }
 
         String line() {
-            if (!exporting()) return "Starting the game";
+            if (!exporting()) return UserFolder.pick(indonesian, "Starting the game", "Memulai game");
             String what = phase.isEmpty() ? item : phase + ": " + item;
             return counts() + "  " + what;
         }
 
         String detail() {
-            StringBuilder b = new StringBuilder(String.format(Locale.US, "%.0f MB written", mb));
-            if (eta >= 0) b.append(", ").append(duration(eta)).append(" left");
+            StringBuilder b = new StringBuilder(String.format(Locale.US, UserFolder.pick(indonesian, "%.0f MB written", "%.0f MB ditulis"), mb));
+            if (eta >= 0) b.append(", ").append(duration(eta, indonesian)).append(UserFolder.pick(indonesian, " left", " tersisa"));
             return b.toString();
         }
     }
@@ -125,32 +133,34 @@ public class TronExportService extends Service {
     static final boolean kResultNotification = false;
 
     static void finish(Context c, String trons, String quitReason) {
+        boolean indonesian = UserFolder.isIndonesian(c);  // the language for the result line and the notification below
         Progress p = Progress.read(trons);
+        if (p != null) p.indonesian = indonesian;
         String title, text;
         int icon;
         if (quitReason != null) {
-            title = "Tron previews stopped";
-            text = quitReason + (p != null && p.total > 0 ? " (" + p.done + " of " + p.total + " done). Build them again to finish." : ".");
+            title = UserFolder.pick(indonesian, "Tron previews stopped", "Pratinjau tron dihentikan");
+            text = quitReason + (p != null && p.total > 0 ? " (" + p.done + UserFolder.pick(indonesian, " of ", " dari ") + p.total + UserFolder.pick(indonesian, " done). Build them again to finish.", " selesai). Buat lagi untuk menyelesaikan.") : ".");
             icon = android.R.drawable.stat_notify_error;
         } else if (p != null && p.state.equals("done")) {
-            title = "Tron previews ready";
-            text = p.ok + " of " + p.total + " videos and pictures made" + (p.elapsed > 0 ? " in " + Progress.duration(p.elapsed).replace("about ", "") : "")
+            title = UserFolder.pick(indonesian, "Tron previews ready", "Pratinjau tron siap");
+            text = p.ok + UserFolder.pick(indonesian, " of ", " dari ") + p.total + UserFolder.pick(indonesian, " videos and pictures made", " video dan gambar dibuat") + (p.elapsed > 0 ? UserFolder.pick(indonesian, " in ", " dalam ") + Progress.duration(p.elapsed, indonesian).replace("about ", "").replace("sekitar ", "") : "")
                     + String.format(Locale.US, ", %.0f MB", p.mb);
             icon = android.R.drawable.stat_sys_download_done;
         } else if (p != null && p.state.equals("failed")) {
-            title = "Tron previews failed";
-            text = "None could be made (" + p.message + "). Open the launcher and use SHARE for the game's log.";
+            title = UserFolder.pick(indonesian, "Tron previews failed", "Pratinjau tron gagal");
+            text = UserFolder.pick(indonesian, "None could be made (", "Tidak ada yang bisa dibuat (") + p.message + UserFolder.pick(indonesian, "). Open the launcher and use SHARE for the game's log.", "). Buka launcher dan gunakan SHARE untuk log game.");
             icon = android.R.drawable.stat_notify_error;
         } else {
-            title = "Tron previews stopped";
-            text = "The game ended before the export finished" + (p != null && p.total > 0 ? " (" + p.done + " of " + p.total + " done)" : "")
-                    + ". Build them again to finish.";
+            title = UserFolder.pick(indonesian, "Tron previews stopped", "Pratinjau tron dihentikan");
+            text = UserFolder.pick(indonesian, "The game ended before the export finished", "Game berakhir sebelum export selesai") + (p != null && p.total > 0 ? " (" + p.done + UserFolder.pick(indonesian, " of ", " dari ") + p.total + UserFolder.pick(indonesian, " done)", " selesai)") : "")
+                    + UserFolder.pick(indonesian, ". Build them again to finish.", ". Buat lagi untuk menyelesaikan.");
             icon = android.R.drawable.stat_notify_error;
         }
         try {
             NotificationManager nm = kResultNotification ? c.getSystemService(NotificationManager.class) : null;
             if (nm != null) {
-                makeChannels(nm);
+                makeChannels(nm, indonesian);
                 Notification n = builder(c, CHANNEL_RESULT).setSmallIcon(icon).setContentTitle(title).setContentText(text)
                         .setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build();
                 nm.notify(ID_RESULT, n);
@@ -170,8 +180,10 @@ public class TronExportService extends Service {
         if (intent != null && intent.getStringExtra(EXTRA_DIR) != null) dir = intent.getStringExtra(EXTRA_DIR);
         running = this;
         NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) makeChannels(nm);
-        Notification n = progressNotification(Progress.read(dir));
+        if (nm != null) makeChannels(nm, UserFolder.isIndonesian(this));
+        Progress start = Progress.read(dir);
+        if (start != null) start.indonesian = UserFolder.isIndonesian(this);
+        Notification n = progressNotification(start);
         // Review: with the type first; if Android refuses the typed start, once more without a type. Never stopSelf before a
         // startForeground succeeded (stopping a startForegroundService service that never went to the foreground is itself an error
         // on some Android versions); when both fail the service only keeps polling, and the export runs while the game is in front.
@@ -223,12 +235,14 @@ public class TronExportService extends Service {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         Progress p = Progress.read(dir);
-        if (p == null || !(p.exporting() || p.finished())) endProcess("The app was closed before the export started");
+        if (p == null || !(p.exporting() || p.finished())) endProcess(UserFolder.pick(UserFolder.isIndonesian(this),
+                "The app was closed before the export started", "Aplikasi ditutup sebelum export dimulai"));
         else Log.i(TAG, "tron export: the app's task was removed; the export keeps going");
     }
 
     private void poll() {
         Progress p = Progress.read(dir);
+        if (p != null) p.indonesian = UserFolder.isIndonesian(this);
         if ((p != null && p.finished()) || exitRequested()) {
             long now = System.currentTimeMillis();
             if (overSince == 0) overSince = now;
@@ -275,15 +289,16 @@ public class TronExportService extends Service {
     public IBinder onBind(Intent intent) { return null; }
 
     private Notification progressNotification(Progress p) {
+        boolean indonesian = p != null && p.indonesian;  // the language for the title and the lines below
         Notification.Builder b = builder(this, CHANNEL_PROGRESS).setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("Building tron previews").setOngoing(true).setOnlyAlertOnce(true);
+                .setContentTitle(UserFolder.pick(indonesian, "Building tron previews", "Membuat pratinjau tron")).setOngoing(true).setOnlyAlertOnce(true);
         if (p != null && p.finished()) {
-            b.setContentText("Finishing: " + p.message).setProgress(1000, 1000, false);
+            b.setContentText(UserFolder.pick(indonesian, "Finishing: ", "Menyelesaikan: ") + p.message).setProgress(1000, 1000, false);
         } else if (p == null || !p.exporting()) {
-            b.setContentText("Starting the game. Keep it on screen until the export starts.").setProgress(0, 0, true);
+            b.setContentText(UserFolder.pick(indonesian, "Starting the game. Keep it on screen until the export starts.", "Memulai game. Biarkan tetap di layar sampai export dimulai.")).setProgress(0, 0, true);
         } else {
             b.setContentText(p.line()).setSubText(p.detail()).setProgress(1000, p.permille(), false)
-                    .setStyle(new Notification.BigTextStyle().bigText(p.line() + "\n" + p.detail() + "\nYou can leave the app; this keeps going."));
+                    .setStyle(new Notification.BigTextStyle().bigText(p.line() + "\n" + p.detail() + UserFolder.pick(indonesian, "\nYou can leave the app; this keeps going.", "\nKamu bisa meninggalkan aplikasi; proses ini terus berjalan.")));
         }
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         return b.build();
@@ -296,17 +311,17 @@ public class TronExportService extends Service {
         return b;
     }
 
-    private static void makeChannels(NotificationManager nm) {
+    private static void makeChannels(NotificationManager nm, boolean indonesian) {
         if (Build.VERSION.SDK_INT < 26) return;
         if (nm.getNotificationChannel(CHANNEL_PROGRESS) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_PROGRESS, "Tron previews: progress", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("While BUILD TRON PREVIEWS runs");
+            NotificationChannel ch = new NotificationChannel(CHANNEL_PROGRESS, UserFolder.pick(indonesian, "Tron previews: progress", "Pratinjau tron: progres"), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(UserFolder.pick(indonesian, "While BUILD TRON PREVIEWS runs", "Saat BUILD TRON PREVIEWS berjalan"));
             ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
         }
         if (nm.getNotificationChannel(CHANNEL_RESULT) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_RESULT, "Tron previews: finished", NotificationManager.IMPORTANCE_DEFAULT);
-            ch.setDescription("When BUILD TRON PREVIEWS ends");
+            NotificationChannel ch = new NotificationChannel(CHANNEL_RESULT, UserFolder.pick(indonesian, "Tron previews: finished", "Pratinjau tron: selesai"), NotificationManager.IMPORTANCE_DEFAULT);
+            ch.setDescription(UserFolder.pick(indonesian, "When BUILD TRON PREVIEWS ends", "Saat BUILD TRON PREVIEWS berakhir"));
             nm.createNotificationChannel(ch);
         }
     }

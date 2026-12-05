@@ -158,18 +158,21 @@
       LogoDelete(d);
     }
     LogoRefresh(false);
-    GroupTitle("LOGOS");
-    Note("Your own pictures as real Create-a-Logo logos, written into your save the way the game saves logos you paint yourself, so they "
-         "go on attires, signs and the rest. Your save holds up to 100 logos (the game's own 20, five times over). Tap a logo to see it larger.");
+    GroupTitle(T("LOGOS", "LOGO"));
+    Note(T("Your own pictures as real Create-a-Logo logos, written into your save the way the game saves logos you paint yourself, so they "
+           "go on attires, signs and the rest. Your save holds up to 100 logos (the game's own 20, five times over). Tap a logo to see it larger.",
+           "Gambar kamu sendiri sebagai logo Create-a-Logo asli, ditulis ke save kamu seperti game menyimpan logo yang kamu lukis sendiri, jadi "
+           "bisa dipakai di attire, sign, dan lainnya. Save kamu menampung sampai 100 logo (20 milik game, lima kali lipat). Ketuk logo untuk melihatnya lebih besar."));
     if (!lg_save_.save_exists) {
-      Note("No save yet. Play once, past the title screen, so the game makes its save, then come back.");
+      Note(T("No save yet. Play once, past the title screen, so the game makes its save, then come back.",
+             "Belum ada save. Main sekali, lewati title screen, supaya game membuat save-nya, lalu kembali."));
       return;
     }
     if (!lg_save_.error.empty()) ImGui::TextColored(kBad, "%s", lg_save_.error.c_str());
     {
       char head[64];
       const int all = int(lg_save_.slots.size());
-      std::snprintf(head, sizeof head, "%d of %d logo slots used", all - lg_save_.Free(), all);
+      std::snprintf(head, sizeof head, T("%d of %d logo slots used", "%d dari %d slot logo terpakai"), all - lg_save_.Free(), all);
       Note(head);
     }
     std::vector<int> used;
@@ -183,60 +186,73 @@
       std::snprintf(lab, sizeof lab, "%d  %dx%d", i + 1, sl.w, sl.h);
       if (LogoTile(id, lg_tex_[size_t(i)].tex ? &lg_tex_[size_t(i)] : nullptr, side, lab, false)) LogoOpenBox(i);
     });
-    if (Button("ADD PICTURES", !FolderChanging())) {
+    if (Button(T("ADD PICTURES", "TAMBAH GAMBAR"), !FolderChanging())) {
       std::error_code ec;
       fs::create_directories(LogoStageDir(), ec);
       platform::PickLogos(LogoStageDir());
     }
-    Note("Any picture the phone can open (JPEG, PNG, WebP, HEIC ...). It goes inside the square logo at its own shape, see-through around "
-         "it. Once "
-         "a logo is in the game, your file is kept as it was in the logos folder of your files folder, named 2K14_LOGO and the logo's number.");
+    Note(T("Any picture the phone can open (JPEG, PNG, WebP, HEIC ...). It goes inside the square logo at its own shape, see-through around "
+           "it. Once "
+           "a logo is in the game, your file is kept as it was in the logos folder of your files folder, named 2K14_LOGO and the logo's number.",
+           "Gambar apa pun yang bisa dibuka HP (JPEG, PNG, WebP, HEIC ...). Gambar masuk ke dalam logo persegi dengan bentuknya sendiri, tembus pandang di sekelilingnya. Setelah "
+           "logo ada di game, file kamu disimpan apa adanya di folder logos di folder file kamu, bernama 2K14_LOGO dan nomor logonya."));
     if (!lg_picks_.empty()) {
-      Note("Waiting to import (tap one to see it or take it off the list):");
+      Note(T("Waiting to import (tap one to see it or take it off the list):",
+                 "Menunggu diimpor (ketuk satu untuk melihatnya atau mengeluarkannya dari daftar):"));
       LogoGrid(int(lg_picks_.size()), [&](int k, float side) {
         char id[16], lab[24];
         std::snprintf(id, sizeof id, "##lgp%d", k);
-        std::snprintf(lab, sizeof lab, "NEW %d", k + 1);
+        std::snprintf(lab, sizeof lab, T("NEW %d", "BARU %d"), k + 1);
         if (LogoTile(id, LogoPickTexture(lg_picks_[size_t(k)]), side, lab, true)) LogoOpenBox(kLgPick + k);
       });
-      if (Choice("256 X 256", lg_size_ == 256, "The game's high-resolution logo. A superstar can wear 2 different ones at most.")) lg_size_ = 256;
-      if (Choice("128 X 128", lg_size_ == 128, "The smaller canvas (the size the game's own editor offers first).")) lg_size_ = 128;
+      if (Choice("256 X 256", lg_size_ == 256, T("The game's high-resolution logo. A superstar can wear 2 different ones at most.",
+                                                  "Logo resolusi tinggi game. Satu superstar bisa memakai paling banyak 2 yang berbeda."))) lg_size_ = 256;
+      if (Choice("128 X 128", lg_size_ == 128, T("The smaller canvas (the size the game's own editor offers first).",
+                                                  "Kanvas yang lebih kecil (ukuran yang ditawarkan editor game sendiri pertama kali)."))) lg_size_ = 128;
       const int free = lg_save_.Free();
       char lab[48];
-      std::snprintf(lab, sizeof lab, "IMPORT %d LOGO%s", int(lg_picks_.size()), lg_picks_.size() == 1 ? "" : "S");
+      std::snprintf(lab, sizeof lab, T("IMPORT %d LOGO%s", "IMPOR %d LOGO%s"), int(lg_picks_.size()), lg_picks_.size() == 1 ? "" : "S");
       if (Button(lab, lg_save_.logos_file && int(lg_picks_.size()) <= free && !platform::GameAlive() && !TronZipRunning() && !FolderChanging()))
         LogoStartImport();
       if (!lg_save_.logos_file) Note(launcher::kNoLogoFileText);
-      else if (platform::GameAlive()) Note("The game is running: close it first, the logos go into its save.");
-      if (int(lg_picks_.size()) > free) Note(("Only " + std::to_string(free) + " free logo slot(s): take some off the list first.").c_str());
-      Note("Your save is backed up first, then each logo is written straight into a free slot of your save, as the game saves its own: "
-           "no game run, it takes a moment. The game must be closed. Transparency is kept.");
+      else if (platform::GameAlive()) Note(T("The game is running: close it first, the logos go into its save.",
+                                              "Game sedang berjalan: tutup dulu, logo masuk ke save-nya."));
+      if (int(lg_picks_.size()) > free) Note((std::string(T("Only ", "Hanya ")) + std::to_string(free) + T(" free logo slot(s): take some off the list first.", " slot logo kosong: keluarkan beberapa dari daftar dulu.")).c_str());
+      Note(T("Your save is backed up first, then each logo is written straight into a free slot of your save, as the game saves its own: "
+             "no game run, it takes a moment. The game must be closed. Transparency is kept.",
+             "Save kamu dicadangkan dulu, lalu setiap logo ditulis langsung ke slot kosong save kamu, seperti game menyimpan logonya sendiri: "
+             "tanpa menjalankan game, sebentar saja. Game harus ditutup. Transparansi dipertahankan."));
     }
     if (!lg_result_.empty()) Note(lg_result_.c_str());
-    GroupTitle("LOGO SAVE BACKUPS");
-    Note("Before every import or DELETE LOGO, and before the first game at 100 logo slots, the launcher copies your whole save (logos and "
-         "custom superstars). The last 10 are kept.");
-    Note("An older version of the recomp or a 360 cannot open a 100-slot logo file (it can crash at start): to go back, restore the "
-         "\"before 100 logo slots\" backup.");
-    if (lg_backups_.empty()) Note("No backups yet.");
+    GroupTitle(T("LOGO SAVE BACKUPS", "CADANGAN SAVE LOGO"));
+    Note(T("Before every import or DELETE LOGO, and before the first game at 100 logo slots, the launcher copies your whole save (logos and "
+           "custom superstars). The last 10 are kept.",
+           "Sebelum setiap impor atau HAPUS LOGO, dan sebelum game pertama dengan 100 slot logo, launcher menyalin seluruh save kamu (logo dan "
+           "superstar kustom). 10 terakhir disimpan."));
+    Note(T("An older version of the recomp or a 360 cannot open a 100-slot logo file (it can crash at start): to go back, restore the "
+           "\"before 100 logo slots\" backup.",
+           "Versi recomp yang lebih lama atau 360 tidak bisa membuka file logo 100-slot (bisa crash saat mulai): untuk kembali, pulihkan "
+           "cadangan \"before 100 logo slots\"."));
+    if (lg_backups_.empty()) Note(T("No backups yet.", "Belum ada cadangan."));
     for (size_t i = 0; i < lg_backups_.size(); ++i) {
       ImGui::PushID(int(i));
       const std::string& l = lg_backups_[i].label;
       if (lg_restore_confirm_ == int(i)) {
-        if (Button("TAP AGAIN TO RESTORE")) LogoRestore(int(i));
-        if (Button("CANCEL")) lg_restore_confirm_ = -1;
-      } else if (Button(("RESTORE " + l.substr(0, 19)).c_str(), !platform::GameAlive())) {
+        if (Button(T("TAP AGAIN TO RESTORE", "KETUK LAGI UNTUK MEMULIHKAN"))) LogoRestore(int(i));
+        if (Button(T("CANCEL", "BATAL"))) lg_restore_confirm_ = -1;
+      } else if (Button((std::string(T("RESTORE ", "PULIHKAN ")) + l.substr(0, 19)).c_str(), !platform::GameAlive())) {
         lg_restore_confirm_ = int(i);
       }
       ImGui::PopID();
     }
-    if (Button("BACK UP THE SAVE NOW", !platform::GameAlive())) {
+    if (Button(T("BACK UP THE SAVE NOW", "CADANGKAN SAVE SEKARANG"), !platform::GameAlive())) {
       LogoRefresh(true);
       const std::string e = launcher::MakeBackupIn(LogoBackupRoot(), lg_save_.title_dir, "by hand");
       lg_backups_ = launcher::ListBackupsIn(LogoBackupRoot(), lg_save_.title_dir);
-      ShowToast(e.empty() ? std::string("Save backed up") : "Backup: " + e);
+      ShowToast(e.empty() ? std::string(T("Save backed up", "Save dicadangkan")) : std::string(T("Backup: ", "Cadangan: ")) + e);
     }
-    if (!lg_backups_.empty()) Note("A restore puts back logos AND custom superstars as they were then. Your current save is backed up first.");
+    if (!lg_backups_.empty()) Note(T("A restore puts back logos AND custom superstars as they were then. Your current save is backed up first.",
+                                     "Pemulihan mengembalikan logo DAN superstar kustom seperti saat itu. Save kamu saat ini dicadangkan dulu."));
   }
 
   // ---- the lightbox (Frame, after the page): the tapped logo larger, centred, over the dimmed launcher; a tap outside it (or Back) closes it.
@@ -252,14 +268,16 @@
     std::string l1, l2;
     if (pick) {
       const std::string ext = U8(LogoOrigOf(lg_picks_[size_t(pi)]).extension());
-      l1 = "Waiting to import, as " + std::to_string(lg_size_) + "x" + std::to_string(lg_size_);
-      l2 = ext.size() > 1 ? "Your file (" + ext.substr(1) + ") is kept once it is in the game" : std::string();
+      l1 = std::string(T("Waiting to import, as ", "Menunggu diimpor, sebagai ")) + std::to_string(lg_size_) + "x" + std::to_string(lg_size_);
+      l2 = ext.size() > 1 ? std::string(T("Your file (", "File kamu (")) + ext.substr(1) + T(") is kept once it is in the game", ") disimpan setelah ada di game") : std::string();
     } else {
       const launcher::LogoSlot& sl = lg_save_.slots[size_t(lg_box_)];
-      l1 = "Logo " + std::to_string(lg_box_ + 1) + "  " + std::to_string(sl.w) + "x" + std::to_string(sl.h) + "  saved " + sl.date + " UTC";
-      l2 = lg_box_orig_.empty() ? std::string("Made in the game (no picked file kept)") : "Your file: logos/" + U8(lg_box_orig_.filename());
-      if (platform::GameAlive()) l2 = "The game is running: close it to delete this logo";
-      else if (lg_del_confirm_ == lg_box_) l2 = "Deleted for good (the save is backed up first). The other logos keep their places.";
+      l1 = "Logo " + std::to_string(lg_box_ + 1) + "  " + std::to_string(sl.w) + "x" + std::to_string(sl.h) + T("  saved ", "  disimpan ") + sl.date + " UTC";
+      l2 = lg_box_orig_.empty() ? std::string(T("Made in the game (no picked file kept)", "Dibuat di game (tidak ada file pilihan yang disimpan)"))
+                                : std::string(T("Your file: logos/", "File kamu: logos/")) + U8(lg_box_orig_.filename());
+      if (platform::GameAlive()) l2 = T("The game is running: close it to delete this logo", "Game sedang berjalan: tutup untuk menghapus logo ini");
+      else if (lg_del_confirm_ == lg_box_) l2 = T("Deleted for good (the save is backed up first). The other logos keep their places.",
+                                                  "Dihapus selamanya (save dicadangkan dulu). Logo lain tetap di tempatnya.");
     }
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(size);
@@ -290,7 +308,7 @@
       ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.11f, 0.13f, 1));
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.55f, 0.11f, 0.13f, 1));
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.15f, 0.18f, 1));
-      if (ImGui::Button("TAKE IT OFF THE LIST", ImVec2(side, D(48)))) {
+      if (ImGui::Button(T("TAKE IT OFF THE LIST", "KELUARKAN DARI DAFTAR"), ImVec2(side, D(48)))) {
         std::error_code ec;
         const fs::path png = lg_picks_[size_t(pi)], orig = LogoOrigOf(png);
         fs::remove(png, ec);
@@ -307,7 +325,7 @@
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.15f, 0.18f, 1));
       const bool armed = lg_del_confirm_ == lg_box_;
       ImGui::BeginDisabled(platform::GameAlive() || FolderChanging());
-      if (ImGui::Button(armed ? "TAP AGAIN TO DELETE" : "DELETE LOGO", ImVec2(side, D(48)))) {
+      if (ImGui::Button(armed ? T("TAP AGAIN TO DELETE", "KETUK LAGI UNTUK MENGHAPUS") : T("DELETE LOGO", "HAPUS LOGO"), ImVec2(side, D(48)))) {
         if (armed) lg_delete_ = lg_box_, lg_del_confirm_ = -1, lg_box_ = -1;
         else lg_del_confirm_ = lg_box_;
       }
@@ -325,9 +343,9 @@
   // ---- the import (S113 LOGOWRITE: the pictures written straight into free slots of the save, src\launcher\logo_write.h WriteLogosSafely;
   // no game run; the PC's StartLogoImport)
   void LogoStartImport() {
-    if (TronsBlock("IMPORT LOGOS")) return;
-    if (FolderBlock("IMPORT LOGOS")) return;
-    if (platform::GameAlive()) return ShowToast("The game is still running: close it, then import.", 6000);
+    if (TronsBlock("IMPORT LOGOS", "IMPOR LOGO")) return;
+    if (FolderBlock("IMPORT LOGOS", "IMPOR LOGO")) return;
+    if (platform::GameAlive()) return ShowToast(T("The game is still running: close it, then import.", "Game masih berjalan: tutup dulu, lalu impor."), 6000);
     LogoRefresh(true);
     if (!lg_save_.save_exists) return;
     if (!lg_save_.logos_file) {
@@ -335,13 +353,13 @@
       return;
     }
     if (!lg_save_.error.empty()) {
-      lg_result_ = "Can't read your logo save (" + lg_save_.error + "); nothing was changed.";
+      lg_result_ = std::string(T("Can't read your logo save (", "Tidak bisa membaca save logo kamu (")) + lg_save_.error + T("); nothing was changed.", "); tidak ada yang diubah.");
       return;
     }
     std::string err;
     const std::vector<launcher::LogoJob> jobs = launcher::PlanLogoJobs(lg_save_, lg_picks_, err, lg_size_);
     if (jobs.empty()) {
-      lg_result_ = err.empty() ? "Nothing to import." : err;
+      lg_result_ = err.empty() ? std::string(T("Nothing to import.", "Tidak ada yang diimpor.")) : err;
       return;
     }
     std::vector<launcher::LogoPicture> pics;
@@ -354,7 +372,7 @@
       else bad += U8(j.png.filename()) + ": " + e + "\n";
     }
     if (!bad.empty()) {
-      lg_result_ = "Not imported (nothing was changed):\n" + bad;
+      lg_result_ = std::string(T("Not imported (nothing was changed):\n", "Tidak diimpor (tidak ada yang diubah):\n")) + bad;
       return;
     }
     const launcher::LogoWriteResult r = launcher::WriteLogosSafely(LogoBackupRoot(), lg_save_, pics, std::time(nullptr), 0, s_.logo_slots);  // (a full file grows to the setting)
@@ -379,7 +397,7 @@
     }
     LogoKeepOriginals();
     LogoScanPicks();
-    lg_result_ = r.ok ? std::to_string(r.written) + " logo(s) imported into your save.\n" + r.detail : r.detail;
+    lg_result_ = r.ok ? std::to_string(r.written) + T(" logo(s) imported into your save.\n", " logo diimpor ke save kamu.\n") + r.detail : r.detail;
   }
   // The originals' queue (LogoKeepPath: "<slot 1-20>\t<picked file>" a line): copied into the player's folder as 2K14_LOGO<slot>.<ext> when it
   // can be written (not while it moves or is out of reach). A line that worked, or whose file is gone, leaves the queue.
@@ -415,22 +433,23 @@
   }
   void LogoRestore(int i) {
     lg_restore_confirm_ = -1;
-    if (platform::GameAlive()) return ShowToast("Close the game first, then restore", 6000);
+    if (platform::GameAlive()) return ShowToast(T("Close the game first, then restore", "Tutup game dulu, lalu pulihkan"), 6000);
     LogoRefresh(true);
     if (i < 0 || i >= int(lg_backups_.size())) return;
     const launcher::Backup b = lg_backups_[size_t(i)];
     const std::string err = launcher::RestoreBackupIn(LogoBackupRoot(), b, lg_save_.title_dir);
     Log("logos: restore %s: %s", b.label.c_str(), err.empty() ? "ok, byte-for-byte identical" : err.c_str());
-    ShowToast(err.empty() ? "Restored the save from " + b.label + " (checked: identical)" : "Restore: " + err, 8000);
+    ShowToast(err.empty() ? std::string(T("Restored the save from ", "Save dipulihkan dari ")) + b.label + T(" (checked: identical)", " (diperiksa: identik)")
+                  : std::string(T("Restore: ", "Pemulihan: ")) + err, 8000);
     LogoRefresh(true);
   }
   // S113 LOGODEL (docs\research\s113\LOGODEL.md): DELETE LOGO under the lightbox. The slot is freed in place as the game's own delete frees
   // it (logo_write.h DeleteLogosSafely: backup first, written, read back and checked); every other logo keeps its slot. The slot's picture
   // print is dropped (logo_originals::DropPrint); its kept original 2K14_LOGO<N> stays in the player's folder.
   void LogoDelete(int slot) {
-    if (TronsBlock("DELETE LOGO")) return;
-    if (FolderBlock("DELETE LOGO")) return;
-    if (platform::GameAlive()) return ShowToast("The game is still running: close it, then delete.", 6000);
+    if (TronsBlock("DELETE LOGO", "HAPUS LOGO")) return;
+    if (FolderBlock("DELETE LOGO", "HAPUS LOGO")) return;
+    if (platform::GameAlive()) return ShowToast(T("The game is still running: close it, then delete.", "Game masih berjalan: tutup dulu, lalu hapus."), 6000);
     LogoRefresh(true);
     if (slot < 0 || slot >= int(lg_save_.slots.size()) || !lg_save_.slots[size_t(slot)].used) return;
     const launcher::LogoWriteResult r = launcher::DeleteLogosSafely(LogoBackupRoot(), lg_save_, {slot}, std::time(nullptr));
@@ -441,7 +460,8 @@
     }
     LogoReadSave(true);
     lg_result_ = r.detail;
-    ShowToast(r.ok ? "Logo " + std::to_string(slot + 1) + " deleted. The other logos keep their places." : std::string("DELETE LOGO: see LOGOS"), 6000);
+    ShowToast(r.ok ? std::string(T("Logo ", "Logo ")) + std::to_string(slot + 1) + T(" deleted. The other logos keep their places.", " dihapus. Logo lain tetap di tempatnya.")
+                  : std::string(T("DELETE LOGO: see LOGOS", "HAPUS LOGO: lihat LOGO")), 6000);
   }
 
   // Before a game run on the player's save (Play, the tron export, the precompile; `args` = its arguments): the run's logo slot count

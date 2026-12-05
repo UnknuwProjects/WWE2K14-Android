@@ -96,6 +96,35 @@ final class UserFolder {
         Result(boolean ok, String message) { this.ok = ok; this.message = message; }
     }
 
+    // The launcher's language (mobile_settings.h kLanguages): INDONESIAN is 16, and the native launcher saves
+    // launcher_settings.json the moment the player picks it (mobile_main.cpp), so reading the same file here
+    // always sees the current choice. No new channel: Java reads the file the native side already owns.
+    static final int LANGUAGE_INDONESIAN = 16;
+
+    /** True when the player picked INDONESIAN in the launcher; false (English) when the file is missing or unreadable. */
+    static boolean isIndonesian(Context c) {
+        try {
+            File f = new File(homeDir(c), "launcher_settings.json");
+            if (!f.isFile()) return false;
+            String s = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            int k = s.indexOf("\"language\"");
+            if (k < 0) return false;
+            int colon = s.indexOf(':', k + 10);
+            if (colon < 0) return false;
+            int i = colon + 1;
+            while (i < s.length() && (s.charAt(i) == ' ' || s.charAt(i) == '\t' || s.charAt(i) == '\n' || s.charAt(i) == '\r')) i++;
+            int j = i;
+            while (j < s.length() && Character.isDigit(s.charAt(j))) j++;
+            if (j == i) return false;
+            return Integer.parseInt(s.substring(i, j)) == LANGUAGE_INDONESIAN;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** The string for the player's language: the Indonesian one when the launcher's language is INDONESIAN, else the English original. */
+    static String pick(boolean indonesian, String en, String id) { return indonesian ? id : en; }
+
     private UserFolder() {}
 
     /** The folder offered first: WWE 2K14 on the phone's own storage (0/WWE2K14). */
@@ -453,7 +482,7 @@ final class UserFolder {
         File part = staging(dst);
         deleteTree(part);
         try {
-            copyTree(src, part, new byte[1 << 20], new long[] {0}, need, null);
+            copyTree(src, part, new byte[1 << 20], new long[] {0}, need, null, false);  // a migration failure is only logged, never shown
             Files.move(part.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "user folder: migration could not copy " + src + " to " + dst, e);
@@ -497,6 +526,7 @@ final class UserFolder {
      */
     static synchronized Result move(Context c, File target, boolean resume, Progress progress) {
         migrateIfNeeded(c);
+        boolean indonesian = isIndonesian(c);  // the language for every message below (read once per move)
         File state = stateDir();
         File journal = new File(state, MOVE_FILE);
         String to = target == null ? DEFAULT : target.getAbsolutePath();
@@ -506,23 +536,23 @@ final class UserFolder {
             // in the same process while a move runs): the second finds the journal gone and must not run that move again.
             if (lines.isEmpty()) return new Result(false, "");
             // (decision 8) The choice is already the target: the move happened; what is left is deleting the originals it lists.
-            if (lines.get(0).equals(choice(c))) return cleanUp(journal, lines);
+            if (lines.get(0).equals(choice(c))) return cleanUp(journal, lines, indonesian);
         } else if (!writeLines(journal, Collections.singletonList(to))) {
-            return new Result(false, "The WWE 2K14 folder is not writable: nothing was moved.");
+            return new Result(false, pick(indonesian, "The WWE 2K14 folder is not writable: nothing was moved.", "Folder WWE 2K14 tidak bisa ditulis: tidak ada yang dipindahkan."));
         }
         Result r;
         try {
-            r = moveImpl(c, state, journal, target, resume ? lines : null, progress);
+            r = moveImpl(c, state, journal, target, resume ? lines : null, progress, indonesian);
         } catch (Throwable t) {  // (never an uncaught exception on the move thread)
             Log.w(TAG, "user folder: move failed", t);
-            r = new Result(false, "The move stopped (" + t + "). Nothing was changed.");
+            r = new Result(false, pick(indonesian, "The move stopped (", "Pemindahan berhenti (") + t + pick(indonesian, "). Nothing was changed.", "). Tidak ada yang diubah."));
         }
         if (!r.ok) journal.delete();
         return r;
     }
 
     // The journal's last stage at a start: the choice is written, the originals it lists are deleted now.
-    private static Result cleanUp(File journal, List<String> lines) {
+    private static Result cleanUp(File journal, List<String> lines, boolean indonesian) {
         int n = 0;
         for (String l : lines)
             if (l.startsWith(DELETE)) {
@@ -531,32 +561,32 @@ final class UserFolder {
             }
         journal.delete();
         Log.i(TAG, "user folder: the move's clean-up finished at this start (" + n + " original(s) deleted)");
-        return new Result(true, n > 0 ? "Finished cleaning up the old folder after the move of your files (" + n + " left-over item(s) removed)."
+        return new Result(true, n > 0 ? pick(indonesian, "Finished cleaning up the old folder after the move of your files (", "Selesai membersihkan folder lama setelah pemindahan file kamu (") + n + pick(indonesian, " left-over item(s) removed).", " item tersisa dihapus).")
                                       : "");
     }
 
-    private static Result moveImpl(Context c, File state, File journal, File target, List<String> resumed, Progress progress)
-            throws IOException {
+    private static Result moveImpl(Context c, File state, File journal, File target, List<String> resumed, Progress progress,
+            boolean indonesian) throws IOException {
         String from = choice(c), to = target == null ? DEFAULT : target.getAbsolutePath();
         boolean fromShared = isShared(from), toShared = target != null;
         File fromRoot = fromShared ? new File(from) : defaultDir(), toRoot = toShared ? target : defaultDir();
-        if (!allowed(c)) return new Result(false, "All files access is off: your files stay where they are.");
-        if (!toRoot.isDirectory() && !toRoot.mkdirs()) return new Result(false, "Could not make the folder " + toRoot + ".");
+        if (!allowed(c)) return new Result(false, pick(indonesian, "All files access is off: your files stay where they are.", "Akses semua file nonaktif: file kamu tetap di tempatnya."));
+        if (!toRoot.isDirectory() && !toRoot.mkdirs()) return new Result(false, pick(indonesian, "Could not make the folder ", "Tidak bisa membuat folder ") + toRoot + ".");
         File probe = new File(toRoot, ".wwe2k14_probe");
         try (OutputStream o = new FileOutputStream(probe)) {
             o.write('1');
         } catch (IOException e) {
-            return new Result(false, "The app cannot write in " + toRoot + " (" + e.getMessage() + "). Choose another folder.");
+            return new Result(false, pick(indonesian, "The app cannot write in ", "Aplikasi tidak bisa menulis di ") + toRoot + " (" + e.getMessage() + pick(indonesian, "). Choose another folder.", "). Pilih folder lain."));
         }
         probe.delete();
         String a = fromRoot.getCanonicalPath(), b = toRoot.getCanonicalPath();
         if (a.equals(b)) {
-            commit(target);
+            commit(target, indonesian);
             journal.delete();
-            return new Result(true, "Your files are in " + toRoot + ".");
+            return new Result(true, pick(indonesian, "Your files are in ", "File kamu ada di ") + toRoot + ".");
         }
         if (b.startsWith(a + File.separator) || a.startsWith(b + File.separator))
-            return new Result(false, "Choose a folder outside the one your files are in now: nothing was changed.");
+            return new Result(false, pick(indonesian, "Choose a folder outside the one your files are in now: nothing was changed.", "Pilih folder di luar folder tempat file kamu sekarang: tidak ada yang diubah."));
         boolean unreachable = fromShared && !fromRoot.isDirectory();
 
         // The items this move took on before an app kill (the journal's "item" lines): their content in the target is ours, arrived.
@@ -602,12 +632,12 @@ final class UserFolder {
             }
         }
         if (!both.isEmpty())
-            return new Result(false, "Both places hold " + String.join(", ", both) + " (" + fromRoot + " and " + toRoot + "): move or rename "
-                    + (both.size() == 1 ? "one of them" : "one of each") + " first, or choose another folder. Nothing was changed.");
+            return new Result(false, pick(indonesian, "Both places hold ", "Kedua tempat berisi ") + String.join(", ", both) + " (" + fromRoot + pick(indonesian, " and ", " dan ") + toRoot + pick(indonesian, "): move or rename ", "): pindahkan atau ganti nama ")
+                    + (both.size() == 1 ? pick(indonesian, "one of them", "salah satunya") : pick(indonesian, "one of each", "salah satu dari masing-masing")) + pick(indonesian, " first, or choose another folder. Nothing was changed.", " dulu, atau pilih folder lain. Tidak ada yang diubah."));
         List<String> plan = new ArrayList<>();
         plan.add(to);
         for (int k : items) plan.add(ITEM + k);
-        if (!writeLines(journal, plan)) return new Result(false, "The WWE 2K14 folder is not writable: nothing was moved.");
+        if (!writeLines(journal, plan)) return new Result(false, pick(indonesian, "The WWE 2K14 folder is not writable: nothing was moved.", "Folder WWE 2K14 tidak bisa ditulis: tidak ada yang dipindahkan."));
 
         // Renames first (the same storage: instant); what cannot be renamed is copied. Until the choice is written every way out (a
         // failure, an exception, the choice itself not written) puts back the renames and deletes the copies (the finally below): the
@@ -628,14 +658,14 @@ final class UserFolder {
             for (File[] op : copy) need += sizeOf(op[0]);
             long free = toRoot.getUsableSpace();
             if (need > 0 && free < need + (64L << 20))
-                return new Result(false, "Not enough free storage to move your files: they need " + (need >> 20) + " MB and " + toRoot
-                        + " has " + (free >> 20) + " MB free. Nothing was changed.");
+                return new Result(false, pick(indonesian, "Not enough free storage to move your files: they need ", "Ruang kosong tidak cukup untuk memindahkan file kamu: butuh ") + (need >> 20) + pick(indonesian, " MB and ", " MB dan ") + toRoot
+                        + pick(indonesian, " has ", " punya ") + (free >> 20) + pick(indonesian, " MB free. Nothing was changed.", " MB kosong. Tidak ada yang diubah."));
             long[] done = {0};
             byte[] buf = new byte[1 << 20];
             for (File[] op : copy) {
                 part = staging(op[1]);
-                copyTree(op[0], part, buf, done, need, progress);
-                if (!part.renameTo(op[1])) throw new IOException("could not finish " + op[1]);
+                copyTree(op[0], part, buf, done, need, progress, indonesian);
+                if (!part.renameTo(op[1])) throw new IOException(pick(indonesian, "could not finish ", "tidak bisa menyelesaikan ") + op[1]);
                 part = null;
                 copied.add(op[1]);
             }
@@ -643,12 +673,12 @@ final class UserFolder {
             List<String> last = new ArrayList<>(plan);
             for (File[] op : copy) last.add(DELETE + op[0].getAbsolutePath());
             for (File f : arrived) last.add(DELETE + f.getAbsolutePath());
-            if (!writeLines(journal, last)) throw new IOException("could not write the journal in " + state);
-            commit(target);
+            if (!writeLines(journal, last)) throw new IOException(pick(indonesian, "could not write the journal in ", "tidak bisa menulis jurnal di ") + state);
+            commit(target, indonesian);
             committed = true;
         } catch (IOException e) {
             Log.w(TAG, "user folder: move failed", e);
-            return new Result(false, "Your files could not be moved (" + e.getMessage() + "). Nothing was changed.");
+            return new Result(false, pick(indonesian, "Your files could not be moved (", "File kamu tidak bisa dipindahkan (") + e.getMessage() + pick(indonesian, "). Nothing was changed.", "). Tidak ada yang diubah."));
         } finally {
             if (!committed) {
                 if (part != null) deleteTree(part);
@@ -665,20 +695,20 @@ final class UserFolder {
         journal.delete();
         Log.i(TAG, "user folder: now " + toRoot + ": " + ops.size() + " moved (" + copy.size()
                 + " copied, " + (need >> 20) + " MB), " + arrived.size() + " arrived before, " + used.size() + " used as found");
-        StringBuilder msg = new StringBuilder("Your files are now in " + toRoot + ".");
-        if (unreachable) msg.append(" Nothing came from ").append(fromRoot).append(": it could not be reached, so whatever is there stays there.");
-        if (!used.isEmpty()) msg.append(" Already there and used as they are: ").append(String.join(", ", used)).append(".");
+        StringBuilder msg = new StringBuilder(pick(indonesian, "Your files are now in ", "File kamu sekarang ada di ") + toRoot + ".");
+        if (unreachable) msg.append(pick(indonesian, " Nothing came from ", " Tidak ada yang berasal dari ")).append(fromRoot).append(pick(indonesian, ": it could not be reached, so whatever is there stays there.", ": folder itu tidak bisa dijangkau, jadi apa pun yang ada di sana tetap di sana."));
+        if (!used.isEmpty()) msg.append(pick(indonesian, " Already there and used as they are: ", " Sudah ada di sana dan dipakai apa adanya: ")).append(String.join(", ", used)).append(".");
         return new Result(true, msg.toString());
     }
 
     // The choice written (the move's commit point); a root gets the marker that makes it a files folder of ours first.
-    private static void commit(File target) throws IOException {
+    private static void commit(File target, boolean indonesian) throws IOException {
         File root = target == null ? defaultDir() : target;
         try (OutputStream o = new FileOutputStream(new File(root, MARKER))) {
             o.write("WWE 2K14 files folder (the app's saves, mods, DLC, game folder, screenshots)\n".getBytes(StandardCharsets.UTF_8));
         }
         if (!writeLine(new File(stateDir(), CHOICE_FILE), target == null ? DEFAULT : target.getAbsolutePath()))
-            throw new IOException("could not write the choice in " + stateDir());
+            throw new IOException(pick(indonesian, "could not write the choice in ", "tidak bisa menulis pilihan di ") + stateDir());
     }
 
     // An item with something in it (a cache of the save and a stopped copy do not count).
@@ -707,12 +737,13 @@ final class UserFolder {
         return n;
     }
 
-    private static void copyTree(File src, File dst, byte[] buf, long[] done, long total, Progress progress) throws IOException {
+    private static void copyTree(File src, File dst, byte[] buf, long[] done, long total, Progress progress,
+            boolean indonesian) throws IOException {
         if (src.isDirectory()) {
-            if (!dst.isDirectory() && !dst.mkdirs()) throw new IOException("cannot make " + dst);
+            if (!dst.isDirectory() && !dst.mkdirs()) throw new IOException(pick(indonesian, "cannot make ", "tidak bisa membuat ") + dst);
             File[] kids = src.listFiles();
-            if (kids == null) throw new IOException("cannot list " + src);
-            for (File k : kids) copyTree(k, new File(dst, k.getName()), buf, done, total, progress);
+            if (kids == null) throw new IOException(pick(indonesian, "cannot list ", "tidak bisa membaca daftar ") + src);
+            for (File k : kids) copyTree(k, new File(dst, k.getName()), buf, done, total, progress, indonesian);
             return;
         }
         try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {

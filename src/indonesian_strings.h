@@ -7,13 +7,15 @@
 // itself (probed in runs 2409-2419: 2, 7, 9, 11, 12 and 16 show English; launcher_core.h AutoLanguage).
 // Id 16 is unused anywhere as a language id, so picking it means everything the game reads directly —
 // anything that does not go through the GetString hook — stays English, and only the strings the hook
-// answers come back Indonesian. The table itself lives in the player's pac\string.pac as new SDB entries
-// "0009".."5009" (one per group, same table format as slot 00), written by the repacker; a stock
+// answers come back Indonesian. The table comes from the translation file first: the launcher copies the
+// shipped payload (assets\launcher\indonesian_strings.bin) into the files folder and hands its host path to
+// the game (--wwe2k14_indonesian_strings), so Indonesian works whether the game files are an extracted folder
+// or a disc image - the game files themselves are never touched. Only when the launcher sent no file (an older
+// launcher, or a build without the payload) does the table come from the player's pac\string.pac as new SDB
+// entries "0009".."5009" (one per group, same table format as slot 00), written by the repacker; a stock
 // string.pac has no slot-09 entries, so the table is empty and every lookup falls through to the game's
-// English.
-//
-// The table is loaded once, lazily, on the first Indonesian lookup (a mutex guards the load; the
-// GetString hook runs on guest threads). A missing file, a missing SDB directory, or missing slot-09
+// English. Either way the table is loaded once, lazily, on the first Indonesian lookup (a mutex guards the
+// load; the GetString hook runs on guest threads). A missing file, a missing SDB directory, or missing slot-09
 // entries is not an error — it just means "no Indonesian strings". A slot-09 entry that is present but
 // damaged is skipped with a warning, so one bad group cannot take the other fourteen down. The parse
 // mirrors UiAssets::LoadStrings (renderer_scene/ui_assets.cpp): whole-file XCTD unpack, EPAC directory,
@@ -28,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <string>
@@ -35,6 +38,7 @@
 
 #include "game_files.h"
 #include "importer/pack_io.h"
+#include "indonesian_payload.h"
 #include "xctd_file.h"
 
 namespace wwe2k14::indonesian_strings {
@@ -52,6 +56,34 @@ inline std::mutex g_load_mutex;
 inline bool g_loaded = false;
 inline std::map<uint32_t, std::string> g_strings;  // id -> Indonesian text (host bytes, UTF-8 like the game's tables)
 
+// The translation file the launcher hands the table in: --wwe2k14_indonesian_strings=<host path> (the
+// launcher's GameArgs; the same flag-by-name read as user_language, no cvar of its own - the launcher sets it,
+// the game never needs a default for it). Empty = the launcher sent none: the slot-09 tables are the table.
+inline std::string PayloadPath() { return rex::cvar::GetFlagByName("wwe2k14_indonesian_strings"); }
+
+// The payload file's bytes into the table. False when it is missing, unreadable, or damaged - the caller falls
+// back to the slot-09 tables, so a bad file never stops the game. (A whole file's bytes, bounded: the payload
+// ships under 1 MB, so 16 MB is far past anything real.)
+inline bool LoadPayload(const std::string& path) {
+  std::ifstream f(path, std::ios::binary | std::ios::ate);
+  if (!f) return false;
+  const std::streamoff n = f.tellg();
+  if (n <= 0 || n > (16ll << 20)) return false;
+  std::vector<uint8_t> bytes;
+  bytes.resize(size_t(n));
+  f.seekg(0);
+  if (!f.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return false;
+  wwe2k14::indonesian_payload::Payload payload;
+  std::string err;
+  if (!wwe2k14::indonesian_payload::ReadPayload(bytes, payload, err)) {
+    REXLOG_WARN("[wwe2k14][indonesian] the translation file {} is damaged ({}): falling back to pac\\string.pac",
+                path, err);
+    return false;
+  }
+  g_strings = std::move(payload.strings);
+  return true;
+}
+
 // Loads the slot-09 tables once. Never fails startup: anything missing or damaged leaves the table
 // (partly) empty, and lookups fall through to the game's English.
 inline void Load() {
@@ -61,6 +93,17 @@ inline void Load() {
   // One line per run: the language the game actually started with. If this is not 16, the hook is off
   // by design and every later line is English - the first thing to check in a report, before the table.
   REXLOG_INFO("[wwe2k14][indonesian] user_language={} (16 = Indonesian)", UserLanguage());
+  // The translation file first: it works from a disc image too, where no repack can exist.
+  if (const std::string path = PayloadPath(); !path.empty()) {
+    if (LoadPayload(path)) {
+      REXLOG_INFO("[wwe2k14][indonesian] {} Indonesian strings from the translation file {}", g_strings.size(),
+                  path);
+      return;
+    }
+    REXLOG_WARN("[wwe2k14][indonesian] the translation file {} could not be read: falling back to "
+                "pac\\string.pac",
+                path);
+  }
   // The whole file through the game's own file system (GAME:), like the other host readers
   // (discord_status.h): a folder or a disc image, never the host folder directly.
   std::vector<uint8_t> raw(24u << 20);
@@ -134,8 +177,8 @@ inline void Load() {
               g_strings.size(), entries);
 }
 
-// The Indonesian text for `id`, or nullptr when the table has none (a stock string.pac, or an id the
-// repacker left untranslated): the caller falls through to the game's own answer.
+// The Indonesian text for `id`, or nullptr when the table has none (no translation file and a stock string.pac,
+// or an id no translation covers): the caller falls through to the game's own answer.
 inline const std::string* Lookup(uint32_t id) {
   Load();
   auto it = g_strings.find(id);

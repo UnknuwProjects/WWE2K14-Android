@@ -169,7 +169,12 @@ public final class TouchPad {
     /** What a tap in the edit mode's middle row did (editUp). RESET has already put the controls back. */
     public static final int EDIT_NONE = 0, EDIT_DONE = 1, EDIT_RESET = 2, EDIT_CANCEL = 3;
     private static final String[] kEditLabels = {"", "DONE", "RESET", "CANCEL"};
+    private static final String[] kEditLabelsId = {"", "SELESAI", "RESET", "BATAL"};
     private boolean editing;
+    private boolean indonesian;  // the player's language (TouchOverlay sets it): the edit mode's buttons and hint
+
+    /** The player's language for the edit mode's buttons and hint (English until set). */
+    public void setIndonesian(boolean indonesian) { this.indonesian = indonesian; }
     private float[] editStart;  // the offsets when editing began (CANCEL puts them back)
     // Each finger in the edit mode: the edit button it went down on, or (pointerControl) the control it drags, where
     // the finger started and the control's offset then.
@@ -633,7 +638,9 @@ public final class TouchPad {
             if (c.hw > 0) p.roundRect(c.cx - hx, c.cy - hy, c.cx + hx, c.cy + hy, hy * 0.6f, color, false, stroke * 1.3f);
             else p.circle(c.cx, c.cy, c.r + pad, color, false, stroke * 1.3f);
         }
-        p.text("DRAG A CONTROL TO MOVE IT, TAP IT TO RESIZE IT", width / 2, height / 2 - 0.12f * unit, 0.04f * unit, 0xFFFFFFFF);
+        p.text(indonesian ? "SERET KONTROL UNTUK MEMINDAHKANNYA, KETUK UNTUK MENGUBAH UKURANNYA"
+                : "DRAG A CONTROL TO MOVE IT, TAP IT TO RESIZE IT", width / 2, height / 2 - 0.12f * unit, 0.04f * unit, 0xFFFFFFFF);
+        String[] editLabels = indonesian ? kEditLabelsId : kEditLabels;
         for (int k = EDIT_DONE; k <= EDIT_CANCEL; k++) {
             float[] r = editButton(k);
             boolean down = false;
@@ -642,7 +649,7 @@ public final class TouchPad {
             float rad = (r[3] - r[1]) * 0.3f;
             p.roundRect(r[0], r[1], r[2], r[3], rad, fill, true, 0);
             p.roundRect(r[0], r[1], r[2], r[3], rad, 0xE6FFFFFF, false, stroke);
-            p.text(kEditLabels[k], (r[0] + r[2]) / 2, (r[1] + r[3]) / 2, 0.04f * unit, 0xFFFFFFFF);
+            p.text(editLabels[k], (r[0] + r[2]) / 2, (r[1] + r[3]) / 2, 0.04f * unit, 0xFFFFFFFF);
         }
         float[] s = slider();  // S114 PADSIZE: the selected control's size slider, on top
         if (s != null) TouchSizeSlider.draw(p, s, controls[selected].k, stroke);

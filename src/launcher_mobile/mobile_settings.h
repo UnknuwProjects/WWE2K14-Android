@@ -49,25 +49,30 @@ struct FrameRate {
 };
 struct FrameRateChoice {
   const char* name;
+  const char* name_id;  // v0.6.2: the name in Indonesian (the launcher follows the language)
   const char* note;
+  const char* note_id;  // v0.6.2: the note in Indonesian; the translations match the panel's (ingame_panel.h)
   int value;
 };
 inline constexpr FrameRateChoice kFrameRates[] = {
-    {"STANDARD", "60 fps matches, 30 fps entrances", 0},
-    {"60FPS ENTRANCES", "60 fps everywhere", 1},
-    {"120FPS", "For stronger phones: the game runs at 120 fps while keeping real-time speed", 2},
-    {"30FPS (EXPERIMENTAL)", "For weaker phones: 30 fps everywhere, matches included", 3}};
+    {"STANDARD", "STANDAR", "60 fps matches, 30 fps entrances", "Match 60 fps, entrance 30 fps", 0},
+    {"60FPS ENTRANCES", "60FPS ENTRANCES", "60 fps everywhere", "60 fps di mana-mana", 1},
+    {"120FPS", "120FPS", "For stronger phones: the game runs at 120 fps while keeping real-time speed",
+     "Untuk HP yang lebih kuat: game berjalan 120 fps dengan kecepatan tetap real-time", 2},
+    {"30FPS (EXPERIMENTAL)", "30FPS (EKSPERIMENTAL)", "For weaker phones: 30 fps everywhere, matches included",
+     "Untuk HP yang lebih lemah: 30 fps di mana-mana, termasuk match", 3}};
 
 // The game's languages (launcher_core.h AutoLanguage: the runtime's user_language ids that change its text).
 // INDONESIAN (16) is the host-served sixth language: the game itself shows English for 16, and the GetString
 // hook answers the Indonesian table (src\indonesian_strings.h).
 struct Language {
   const char* name;
+  const char* name_id;  // v0.6.2: the language's name in Indonesian (the launcher follows the language)
   int id;
 };
-inline constexpr Language kLanguages[] = {{"AUTOMATIC", 0}, {"ENGLISH", 1}, {"GERMAN", 3},
-                                          {"FRENCH", 4},    {"SPANISH", 5}, {"ITALIAN", 6},
-                                          {"INDONESIAN", 16}};
+inline constexpr Language kLanguages[] = {{"AUTOMATIC", "OTOMATIS", 0}, {"ENGLISH", "INGGRIS", 1}, {"GERMAN", "JERMAN", 3},
+                                          {"FRENCH", "PRANCIS", 4},    {"SPANISH", "SPANYOL", 5}, {"ITALIAN", "ITALIA", 6},
+                                          {"INDONESIAN", "BAHASA INDONESIA", 16}};
 
 // The render-scale slider (v0.6.0, work/graphics-slider-spec.md): 100% = 720 lines of draw height (the game's native
 // 1280x720 render), 50% = 360 lines (the host's floor), 400% = 2880 lines (the host's ceiling), steps of 5%.
@@ -190,13 +195,16 @@ struct BundledDriver {
   const char* file;  // in the app's native library folder
   const char* name;  // shown
   const char* note;  // which phones
+  const char* note_id;  // v0.6.2: the note in Indonesian; the translations match the panel's (ingame_panel.h)
 };
 inline constexpr BundledDriver kDrivers[] = {
     // Session 73: + upstream Mesa's Adreno 710 / 720 / 722 entries (tools\android\drivers\mesa_patches).
     {"libvulkan_freedreno.so", "TURNIP (Mesa 26.2.5)",
-     "Snapdragon phones: Adreno 6xx, 7xx (now also 710, 720 and 722) and 8xx."},
+     "Snapdragon phones: Adreno 6xx, 7xx (now also 710, 720 and 722) and 8xx.",
+     "HP Snapdragon: Adreno 6xx, 7xx (kini juga 710, 720 dan 722) dan 8xx."},
     {"libvulkan_panfrost.so", "PANVK (Mesa 27, experimental)",
-     "Exynos, MediaTek and Tensor phones with a Mali GPU (G52 to G720), Android 12 or newer."},
+     "Exynos, MediaTek and Tensor phones with a Mali GPU (G52 to G720), Android 12 or newer.",
+     "HP Exynos, MediaTek dan Tensor dengan GPU Mali (G52 sampai G720), Android 12 atau lebih baru."},
 };
 
 inline constexpr const char* kUserDriverPrefix = "user:";
@@ -377,6 +385,7 @@ struct LaunchContext {
   // Session 95 (LADDER): the SAFE MODE step in force (<files>/rung.txt, ladder.h); 0 = normal. Steps 1-2 are arguments only (not in the precompile key).
   int rung = 0;
   std::string boot_trial;  // Session 95 (LADDER): a file the game removes after 600 frames (or on the player's quit); left behind = it never got going
+  std::string indonesian_strings;  // the translation file (<files>/indonesian_strings.bin); empty = none
 };
 // Replaced by GameActivity with /proc/self/fd/N for the file it opened from game_uri (the open file stays with the
 // game's process; the launcher's process cannot hand it over).
@@ -494,6 +503,9 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
     f.push_back("--wwe2k14_aspect=" + std::to_string(std::max(c.screen_w, c.screen_h)) + ":" +
                 std::to_string(std::min(c.screen_w, c.screen_h)));
   if (s.language > 0) f.push_back("--user_language=" + std::to_string(s.language));
+  // The Indonesian translation file (IndonesianPayloadPath in mobile_main.cpp): the game reads its Indonesian
+  // from this host path, so the game files stay untouched and a disc image works too.
+  if (!c.indonesian_strings.empty()) f.push_back("--wwe2k14_indonesian_strings=" + c.indonesian_strings);
   // Session 73's dynamic resolution: removed (Session 100, Jarrod 2026-11-11 08:1x: "I'm honestly not the biggest fan of our dynamic
   // resolution either, should be removed"); the key is still read from older files and ignored.
   if (s.perf_overlay) f.push_back("--wwe2k14_perf_overlay=" + std::to_string(s.perf_overlay));  // Session 80

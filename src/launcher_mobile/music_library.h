@@ -216,6 +216,13 @@ class Library {
     sh_->on_installed = std::move(f);
   }
 
+  // v0.6.2: the launcher's language for the worker's toast sentences (an atomic bool: the worker reads it
+  // when it composes a message, so a message follows the language picked at that moment).
+  void SetInd(bool v) {
+    std::lock_guard lock(sh_->m);
+    sh_->ind = v;
+  }
+
   // A snapshot for drawing (a copy: the worker may be changing the original).
   std::vector<Entry> Entries() const {
     std::lock_guard lock(sh_->m);
@@ -283,15 +290,18 @@ class Library {
         [sh, staged, stem, dest_dir, final_path]() -> Message {
           std::error_code ec;
           const std::string shown = U8(staged.filename());
-          if (!fs::is_regular_file(staged, ec)) return {false, "Not given: " + shown + " was not found"};
+          if (!fs::is_regular_file(staged, ec))
+            return {false, std::string(T(*sh, "Not given: ", "Tidak diberikan: ")) + shown +
+                               T(*sh, " was not found", " tidak ditemukan")};
           const audio_import::Imported imp = Convert(*sh, staged);
           if (imp.cancelled) {
             fs::remove(staged, ec);
-            return {false, "Cancelled: your earlier theme is kept"};
+            return {false, T(*sh, "Cancelled: your earlier theme is kept", "Dibatalkan: tema lamamu tetap dipakai")};
           }
           if (!imp.ok) {
             fs::remove(staged, ec);
-            return {false, "Not given: " + shown + ": " + imp.err + " (your earlier theme is kept)"};
+            return {false, std::string(T(*sh, "Not given: ", "Tidak diberikan: ")) + shown + ": " + imp.err +
+                                 T(*sh, " (your earlier theme is kept)", " (tema lamamu tetap dipakai)")};
           }
           for (const auto& e : fs::directory_iterator(dest_dir, ec))
             if (e.is_regular_file(ec) && U8(e.path().stem()) == stem && audio_import::IsSupportedExt(e.path()) && e.path() != final_path)
@@ -299,10 +309,10 @@ class Library {
           fs::rename(staged, final_path, ec);
           if (ec) {
             fs::remove(staged, ec);
-            return {false, "Not given: " + shown + ": " + ec.message()};
+            return {false, std::string(T(*sh, "Not given: ", "Tidak diberikan: ")) + shown + ": " + ec.message()};
           }
           NotifyInstalled(*sh, staged);  // the theme is in place: the picked original may go
-          return {true, "Theme set: " + (imp.title.empty() ? shown : imp.title)};
+          return {true, std::string(T(*sh, "Theme set: ", "Tema dipasang: ")) + (imp.title.empty() ? shown : imp.title)};
         },
         final_path);  // converted again afterwards under its final path (a cache hit: same bytes)
   }
@@ -347,7 +357,8 @@ class Library {
       if (j.kind == Job::kImport && j.remove_source) fs::remove(j.path, ec);
       if (j.kind == Job::kRead) {  // an unread song of the library: listed as not converted (it is not wanted now)
         audio_import::Song s;
-        s.err = "not converted (cancelled): remove it or ADD it again";
+        s.err = T(*sh_, "not converted (cancelled): remove it or ADD it again",
+                  "tidak dikonversi (dibatalkan): hapus atau TAMBAH lagi");
         sh_->meta[KeyOf(j.path)] = s;
         sh_->queued.erase(KeyOf(j.path));
       }
@@ -355,7 +366,10 @@ class Library {
     }
     sh_->jobs.clear();
     sh_->total = sh_->done + (sh_->busy ? 1 : 0);
-    if (dropped) sh_->messages.push_back({false, "Cancelled: " + std::to_string(dropped) + " song(s) not added"});
+    if (dropped)
+      sh_->messages.push_back(
+          {false, std::string(T(*sh_, "Cancelled: ", "Dibatalkan: ")) + std::to_string(dropped) +
+                      T(*sh_, " song(s) not added", " lagu tidak ditambahkan")});
   }
   // What happened since the last call (one per imported / refused file).
   std::vector<Message> TakeMessages() {
@@ -380,9 +394,9 @@ class Library {
   }
   // "" = done, else a sentence. The file must be a song of the library.
   std::string SetCurrent(const std::string& file) {
-    if (!SafeName(file)) return "bad file name";
+    if (!SafeName(file)) return T(*sh_, "bad file name", "nama file tidak valid");
     std::error_code ec;
-    if (!fs::is_regular_file(LibraryDir(sh_->mods) / fs::u8path(file), ec)) return "that song is not in the library any more";
+    if (!fs::is_regular_file(LibraryDir(sh_->mods) / fs::u8path(file), ec)) return T(*sh_, "that song is not in the library any more", "lagu itu tidak ada lagi di pustaka");
     const std::string err = WriteText(ChoicesFile(sh_->mods), up::UpsertChoice(ReadText(ChoicesFile(sh_->mods)), up::kAnyKey, file));
     if (err.empty()) {
       std::lock_guard lock(sh_->m);
@@ -393,10 +407,10 @@ class Library {
   // Deletes the player's copy (since installs move the file in, this is the only copy: there is no picked original left to fall back on)
   // and every choices.txt line that named it; "" = done.
   std::string Remove(const std::string& file) {
-    if (!SafeName(file)) return "bad file name";
+    if (!SafeName(file)) return T(*sh_, "bad file name", "nama file tidak valid");
     std::error_code ec;
     const fs::path p = LibraryDir(sh_->mods) / fs::u8path(file);
-    if (!fs::remove(p, ec)) return ec ? "remove failed: " + ec.message() : "file not found";
+    if (!fs::remove(p, ec)) return ec ? T(*sh_, "remove failed: ", "gagal menghapus: ") + ec.message() : T(*sh_, "file not found", "file tidak ditemukan");
     auto c = up::ParseChoices(ReadText(ChoicesFile(sh_->mods)));
     const size_t before = c.size();
     c.erase(std::remove_if(c.begin(), c.end(), [&](const auto& kv) { return Lower(kv.second) == Lower(file); }), c.end());
@@ -420,10 +434,10 @@ class Library {
     {
       std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
       out << text;
-      if (!out) return "could not write " + U8(p.filename());
+      if (!out) return T(*sh_, "could not write ", "tidak bisa menulis ") + U8(p.filename());
     }
     fs::rename(tmp, p, ec);
-    return ec ? "could not write " + U8(p.filename()) + ": " + ec.message() : "";
+    return ec ? T(*sh_, "could not write ", "tidak bisa menulis ") + U8(p.filename()) + ": " + ec.message() : "";
   }
 
  private:
@@ -445,6 +459,8 @@ class Library {
     std::set<std::string> queued;
     std::vector<Entry> entries;
     std::vector<Message> messages;
+    std::atomic<bool> ind{false};  // v0.6.2: the launcher's language (set by SetInd each frame): the worker's
+                                   // toast sentences follow the picked language; the default (false) keeps English
     bool quit = false, busy = false, started = false, cancel_current = false;
     int total = 0, done = 0;
     std::string cur_name, stage;
@@ -490,6 +506,9 @@ class Library {
     sh->cv.notify_one();
   }
 
+  // v0.6.2: the worker's toast wording (the in-game panel's T pattern, read from the shared `ind` flag).
+  static const char* T(const Shared& sh, const char* en, const char* id) { return sh.ind.load() ? id : en; }
+
   static void Push(Shared& sh, bool ok, std::string text) {
     std::lock_guard lock(sh.m);
     sh.messages.push_back({ok, std::move(text)});
@@ -509,7 +528,7 @@ class Library {
         sh->busy = true;
         sh->pending = int(sh->jobs.size()) + 1;
         sh->cur_name = U8(job.path.filename()), sh->frac = -1, sh->cancel_current = false;
-        sh->stage = job.kind == Job::kRead ? "reading" : "converting";
+        sh->stage = job.kind == Job::kRead ? T(*sh, "reading", "membaca") : T(*sh, "converting", "mengonversi");
         if (job.kind != Job::kRead) ++sh->importing;
       }
       try {
@@ -521,17 +540,19 @@ class Library {
           const audio_import::Imported imp = Convert(*sh, job.path);
           if (imp.cancelled) {  // CANCEL (the batch was dropped; this one was running)
             s = audio_import::Song();
-            s.err = "not converted (cancelled): remove it or ADD it again";
+            s.err = T(*sh, "not converted (cancelled): remove it or ADD it again",
+                      "tidak dikonversi (dibatalkan): hapus atau TAMBAH lagi");
           } else {
             s = audio_import::LibraryCached(job.path, sh->cache);
-            if (!s.ok && s.err.empty()) s.err = imp.err.empty() ? "this song could not be converted" : imp.err;
+            if (!s.ok && s.err.empty())
+              s.err = imp.err.empty() ? T(*sh, "this song could not be converted", "lagu ini tidak bisa dikonversi") : imp.err;
           }
         }
         std::lock_guard lock(sh->m);
         sh->meta[KeyOf(job.path)] = std::move(s);
         sh->queued.erase(KeyOf(job.path));
       } else if (job.kind == Job::kTask) {
-        const Message m = job.fn ? job.fn() : Message{false, "nothing to do"};
+        const Message m = job.fn ? job.fn() : Message{false, T(*sh, "nothing to do", "tidak ada yang perlu dikerjakan")};
         Push(*sh, m.ok, m.text);
         if (m.ok && !job.after.empty()) CheckOne(*sh, Job{Job::kCheck, job.after, false, {}}, true);
         --sh->importing;
@@ -547,11 +568,11 @@ class Library {
         std::lock_guard lock(sh->m);
         if (job.kind == Job::kRead) {
           audio_import::Song bad;
-          bad.err = std::string("this song could not be read: ") + ex.what();
+          bad.err = std::string(T(*sh, "this song could not be read: ", "lagu ini tidak bisa dibaca: ")) + ex.what();
           sh->meta[KeyOf(job.path)] = bad;  // (KeyOf may itself throw on a bad name: then the catch is the last word)
           sh->queued.erase(KeyOf(job.path));
         }
-        sh->messages.push_back({false, std::string("Song skipped: ") + ex.what()});
+        sh->messages.push_back({false, std::string(T(*sh, "Song skipped: ", "Lagu dilewati: ")) + ex.what()});
       }
       sh->pending = int(sh->jobs.size());  // (the one that just ended is no longer pending)
       {
@@ -577,14 +598,16 @@ class Library {
     const audio_import::Imported imp = Convert(sh, job.path);
     if (imp.cancelled) return;  // the file stays as it is
     if (!imp.ok && !imp.io_failed && job.keep) {  // the start-up scan: report, keep the file
-      return Push(sh, false, shown + ": cannot be played: " + imp.err);
+      return Push(sh, false, shown + T(sh, ": cannot be played: ", ": tidak bisa dimainkan: ") + imp.err);
     }
     if (!imp.ok && !imp.io_failed) {  // refused (not audio): our copy goes; a write error (full disk) is not the song's fault, the file stays
       fs::remove(job.path, ec);
-      return Push(sh, false, "Not added: " + shown + ": " + imp.err);
+      return Push(sh, false, std::string(T(sh, "Not added: ", "Tidak ditambahkan: ")) + shown + ": " + imp.err);
     }
-    if (!imp.ok) return Push(sh, false, shown + ": could not be converted: " + imp.err + " (the file is kept)");
-    if (!quiet) Push(sh, true, "Added: " + (imp.title.empty() ? shown : imp.title));
+    if (!imp.ok)
+      return Push(sh, false, shown + T(sh, ": could not be converted: ", ": tidak bisa dikonversi: ") + imp.err +
+                                 T(sh, " (the file is kept)", " (file disimpan)"));
+    if (!quiet) Push(sh, true, std::string(T(sh, "Added: ", "Ditambahkan: ")) + (imp.title.empty() ? shown : imp.title));
   }
 
   // Runs the launcher's installed answer for a staged file, if one was set.
@@ -603,14 +626,16 @@ class Library {
     auto drop_source = [&] {
       if (job.remove_source) fs::remove(job.path, ec);
     };
-    if (!fs::is_regular_file(job.path, ec)) return Push(sh, false, "Not added: " + shown + " was not found");
+    if (!fs::is_regular_file(job.path, ec))
+      return Push(sh, false, std::string(T(sh, "Not added: ", "Tidak ditambahkan: ")) + shown +
+                                 T(sh, " was not found", " tidak ditemukan"));
     // 1. decode + measure + normalise FIRST: a file that cannot become audio is refused here, with the importer's own sentence,
     //    and nothing is copied into the library.
     const audio_import::Imported imp = Convert(sh, job.path);
     if (imp.cancelled) return drop_source();  // (Cancel() has said what was left out)
     if (!imp.ok) {
       drop_source();
-      return Push(sh, false, "Not added: " + shown + ": " + imp.err);
+      return Push(sh, false, std::string(T(sh, "Not added: ", "Tidak ditambahkan: ")) + shown + ": " + imp.err);
     }
     // 2. the library already has this very song (same bytes, whatever its name): say so, add nothing
     const fs::path lib = job.dest.empty() ? LibraryDir(sh.mods) : job.dest;
@@ -621,7 +646,8 @@ class Library {
       if (audio_import::ContentKey(e.path(), audio_import::kTargetLufs) == imp.key) {
         drop_source();
         NotifyInstalled(sh, job.path);  // the song is already in the library, byte for byte: the picked original may go
-        return Push(sh, false, shown + " is already in your library as " + U8(e.path().filename()));
+        return Push(sh, false, shown + T(sh, " is already in your library as ", " sudah ada di library kamu sebagai ") +
+                                 U8(e.path().filename()));
       }
     }
     // 3. a free file name in the library (a different song with the same name keeps both: "Name (2).mp3")
@@ -641,13 +667,14 @@ class Library {
     if (ec) {
       fs::remove(tmp, ec);
       drop_source();
-      return Push(sh, false, "Not added: " + shown + ": the copy failed (" + ec.message() + ")");
+      return Push(sh, false, std::string(T(sh, "Not added: ", "Tidak ditambahkan: ")) + shown + ": " +
+                                 T(sh, "the copy failed (", "penyalinan gagal (") + ec.message() + ")");
     }
     fs::rename(tmp, dst, ec);
     if (ec) {
       fs::remove(tmp, ec);
       drop_source();
-      return Push(sh, false, "Not added: " + shown + ": " + ec.message());
+      return Push(sh, false, std::string(T(sh, "Not added: ", "Tidak ditambahkan: ")) + shown + ": " + ec.message());
     }
     drop_source();
     // The copy has its own path, so it gets its own index.txt row: Import finds the same bytes in the cache (a hit, no decoding)
@@ -660,7 +687,7 @@ class Library {
       sh.queued.erase(KeyOf(dst));
     }
     NotifyInstalled(sh, job.path);  // the copy is whole in the library and indexed: the picked original may go
-    Push(sh, true, "Added: " + (s.title.empty() ? name : s.title));
+    Push(sh, true, std::string(T(sh, "Added: ", "Ditambahkan: ")) + (s.title.empty() ? name : s.title));
   }
 
   std::shared_ptr<Shared> sh_;

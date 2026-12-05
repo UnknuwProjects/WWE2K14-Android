@@ -2,20 +2,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // wwe2k14 launcher - the Indonesian string pack's install (Phase 2, distribution).
 //
-// The GetString hook (src\indonesian_strings.h) serves Indonesian from the player's own pac\string.pac, but only
-// when that file carries the slot-09 tables (SDB entries "0009".."5009"); a stock string.pac has none. This header is
-// the install that puts them there, shared by the phone launcher and the PC launcher. It is std only plus the
-// importer's pac readers and writers (src\importer\pack_io.h): no game runtime, no platform code, so both launchers
-// include it and the PC test build of the phone launcher gets it too.
+// The GetString hook (src\indonesian_strings.h) serves Indonesian from the translation file first: the launcher
+// copies the shipped payload into the files folder and hands its path to the game, so the game files are never
+// touched and a disc image works too. This header is the fallback for when no translation file can be placed:
+// it puts the slot-09 tables into the player's own pac\string.pac, but only when that file carries them - a
+// stock string.pac has none. It is std only plus the importer's pac readers and writers (src\importer\pack_io.h):
+// no game runtime, no platform code, so both launchers include it and the PC test build of the phone launcher
+// gets it too. The payload parser itself lives in src\indonesian_payload.h, shared with the game's loader, so
+// the file the game reads and the file this install builds from are parsed by the same code.
 //
-// Why the pack is built on the device instead of shipped or downloaded: a repacked string.pac is ~7.6 MB of the
-// game's own data (every shipped entry byte-identical), and this repo ships no game files; the only thing that ships
-// is the translations themselves, as a small payload (assets\launcher\indonesian_strings.bin, built from the
-// translation CSV by tools\indonesian\build_payload.py). The launcher reads the player's stock string.pac, mirrors
-// each group's slot-00 table with the payload's Indonesian text substituted per id (English where the payload has
-// none, the way the repacker does it), and writes the repacked file next to it. Building from the player's own file
-// also means a stock file that differs from ours - another region or disc revision - still works, as long as it is a
-// plain EPAC pac with the slot-00 tables; nothing here assumes our exact stock bytes.
+// Why the pack is built on the device instead of shipped or downloaded - and why this install is now the
+// fallback, not the way in: the game reads the translation file directly when the launcher can place it, so the
+// repack only runs when no translation file can be placed (a build without the payload, or a copy that failed).
+// A repacked string.pac is ~7.6 MB of the game's own data (every shipped entry byte-identical), and this repo
+// ships no game files; the only thing that ships is the translations themselves, as a small payload
+// (assets\launcher\indonesian_strings.bin, built from the translation CSV by tools\indonesian\build_payload.py).
+// The launcher reads the player's stock string.pac, mirrors each group's slot-00 table with the payload's
+// Indonesian text substituted per id (English where the payload has none, the way the repacker does it), and
+// writes the repacked file next to it. Building from the player's own file also means a stock file that differs
+// from ours - another region or disc revision - still works, as long as it is a plain EPAC pac with the slot-00
+// tables; nothing here assumes our exact stock bytes.
 //
 // When: at PLAY, in the launcher's launch path (the phone's Play, the PC's StartGame), never when the language is
 // picked - the game folder can change between the pick and the play, and the install is re-checked every launch.
@@ -60,6 +66,7 @@
 #include <vector>
 
 #include "../importer/pack_io.h"
+#include "../indonesian_payload.h"
 
 namespace launcher::indonesian {
 
@@ -72,10 +79,13 @@ inline constexpr int kFallbackLanguageId = 1;
 
 // The shipped translations, and the game file they go into. The payload is an APK asset on the phone
 // (assets\launcher\indonesian_strings.bin, copied by tools\android\build_apk.ps1) and a file beside the PC
-// launcher's exe; the launchers load it, this header only reads its bytes.
+// launcher's exe; the launchers load it, this header only reads its bytes. The parser lives in
+// src\indonesian_payload.h (shared with the game's loader): these names keep the rest of this header unchanged.
 inline constexpr const char* kPayloadFile = "indonesian_strings.bin";
-inline constexpr const char* kPayloadMagic = "INDOSTR1";
-inline constexpr uint32_t kPayloadVersion = 1;
+using Payload = wwe2k14::indonesian_payload::Payload;
+using wwe2k14::indonesian_payload::ReadPayload;
+inline constexpr const char* kPayloadMagic = wwe2k14::indonesian_payload::kPayloadMagic;
+inline constexpr uint32_t kPayloadVersion = wwe2k14::indonesian_payload::kPayloadVersion;
 inline constexpr const char* kPacName = "string.pac";
 inline constexpr const char* kBackupName = "string.pac.stock";  // the stock file, kept beside the installed one
 inline constexpr const char* kPartSuffix = ".part";
@@ -84,33 +94,8 @@ inline constexpr const char* kPartSuffix = ".part";
 inline constexpr int kGroups[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 50};
 
 // ------------------------------------------------------------------ the payload
-// id -> Indonesian text (UTF-8, no NUL: the table builder adds the terminator).
-struct Payload {
-  std::map<uint32_t, std::string> strings;
-};
-
-// The payload's bytes: magic, u32 version, u32 count, then count records (u32 id, u32 offset, u32 length into the
-// blob that follows) and the blob. Bounds-checked throughout; an empty file is not a payload, a zero count is (no
-// translations shipped yet - the caller treats it as "not in this build").
-inline bool ReadPayload(const std::vector<uint8_t>& bytes, Payload& out, std::string& error) {
-  out = {};
-  if (bytes.size() < 16 || std::memcmp(bytes.data(), kPayloadMagic, 8) != 0)
-    return error = "not an Indonesian strings file", false;
-  const uint32_t version = importer::io::L32(bytes.data() + 8), count = importer::io::L32(bytes.data() + 12);
-  if (version != kPayloadVersion) return error = "version " + std::to_string(version) + " (want 1)", false;
-  if (count > 1000000 || bytes.size() < 16 + 12ull * count) return error = "record table runs past the file", false;
-  const size_t blob = 16 + 12 * size_t(count);
-  for (uint32_t i = 0; i < count; ++i) {
-    const uint8_t* r = bytes.data() + 16 + 12 * size_t(i);
-    const uint32_t id = importer::io::L32(r), off = importer::io::L32(r + 4), len = importer::io::L32(r + 8);
-    if (uint64_t(off) + len > bytes.size() - blob) return error = "a string runs past the file", false;
-    if (len == 0) continue;  // an empty text means "not translated": the repack falls back to English
-    const std::string text(reinterpret_cast<const char*>(bytes.data()) + blob + off, len);
-    if (text.find('\0') != std::string::npos) return error = "a string holds a NUL byte", false;
-    if (!out.strings.emplace(id, text).second) return error = "id " + std::to_string(id) + " twice", false;
-  }
-  return true;
-}
+// The payload (Payload, ReadPayload) lives in src\indonesian_payload.h, shared with the game's loader; the
+// aliases above keep the names this header's install code uses.
 
 // A whole file's bytes (empty when it is missing or unreadable).
 inline std::vector<uint8_t> ReadFileBytes(const fs::path& p) {

@@ -40,12 +40,20 @@ final class DriverImport {
         return r;
     }
 
-    /** Imports the file `displayName` read from `in` into a new folder under `driversDir`. */
+    /** The string for the player's language (UserFolder.pick's shape, kept local: this class stays plain Java with no Android types). */
+    private static String pick(boolean indonesian, String en, String id) { return indonesian ? id : en; }
+
+    /** Imports the file `displayName` read from `in` into a new folder under `driversDir` (English messages). */
     static Result run(InputStream source, String displayName, File driversDir) {
-        if (!driversDir.isDirectory() && !driversDir.mkdirs()) return fail("Could not make the drivers folder");
+        return run(source, displayName, driversDir, false);
+    }
+
+    /** As run, with the player's language for the message shown. */
+    static Result run(InputStream source, String displayName, File driversDir, boolean indonesian) {
+        if (!driversDir.isDirectory() && !driversDir.mkdirs()) return fail(pick(indonesian, "Could not make the drivers folder", "Tidak bisa membuat folder driver"));
         File staging = new File(driversDir, ".incoming");
         deleteTree(staging);
-        if (!staging.mkdirs()) return fail("Could not make the drivers folder");
+        if (!staging.mkdirs()) return fail(pick(indonesian, "Could not make the drivers folder", "Tidak bisa membuat folder driver"));
         try {
             BufferedInputStream in = new BufferedInputStream(source);
             in.mark(8);
@@ -56,7 +64,7 @@ final class DriverImport {
             String file = baseName(displayName);
             if (got == 4 && magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F') {
                 library = safeName(file.toLowerCase(Locale.ROOT).endsWith(".so") ? file : file + ".so");
-                copy(in, new File(staging, library), MAX_BYTES);
+                copy(in, new File(staging, library), MAX_BYTES, indonesian);
                 name = stem(file);
             } else if (got == 4 && magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4) {
                 String meta = null;
@@ -69,7 +77,7 @@ final class DriverImport {
                         if (n.isEmpty() || n.startsWith(".") || n.equals(INFO)) continue;
                         n = safeName(n);
                         File out = new File(staging, n);
-                        total += copy(zip, out, MAX_BYTES - total);
+                        total += copy(zip, out, MAX_BYTES - total, indonesian);
                         if (n.equals("meta.json")) meta = new String(readAll(out), StandardCharsets.UTF_8);
                         if (n.toLowerCase(Locale.ROOT).endsWith(".so") && !libs.contains(n)) libs.add(n);
                     }
@@ -77,12 +85,12 @@ final class DriverImport {
                 library = meta != null ? field(meta, "libraryName") : "";
                 if (library.isEmpty()) {
                     if (libs.size() != 1)
-                        return fail(libs.isEmpty() ? "No driver (.so) in " + file
-                                                   : "Several .so files in " + file + " and no meta.json saying which is the driver");
+                        return fail(libs.isEmpty() ? pick(indonesian, "No driver (.so) in ", "Tidak ada driver (.so) di dalam ") + file
+                                                   : pick(indonesian, "Several .so files in ", "Ada beberapa file .so di dalam ") + file + pick(indonesian, " and no meta.json saying which is the driver", " dan tidak ada meta.json yang menyebutkan mana drivernya"));
                     library = libs.get(0);
                 }
                 library = safeName(baseName(library));
-                if (!new File(staging, library).isFile()) return fail(file + ": its meta.json names " + library + ", which is not in it");
+                if (!new File(staging, library).isFile()) return fail(file + pick(indonesian, ": its meta.json names ", ": meta.json-nya menyebutkan ") + library + pick(indonesian, ", which is not in it", ", yang tidak ada di dalamnya"));
                 name = meta != null ? field(meta, "name") : "";
                 if (name.isEmpty()) name = stem(file);
                 if (meta != null) {
@@ -91,9 +99,9 @@ final class DriverImport {
                     author = field(meta, "author");
                 }
             } else {
-                return fail(file + " is not a driver: pick a driver .zip or a .so");
+                return fail(file + pick(indonesian, " is not a driver: pick a driver .zip or a .so", " bukan driver: pilih .zip driver atau .so"));
             }
-            String why = checkLibrary(new File(staging, library));
+            String why = checkLibrary(new File(staging, library), indonesian);
             if (why != null) return fail(library + " " + why);
 
             // The folder: the driver's name, made safe, plus a number when it is taken.
@@ -113,30 +121,35 @@ final class DriverImport {
             if (files != null)
                 for (File f : files)
                     if (f.getName().toLowerCase(Locale.ROOT).endsWith(".so")) f.setWritable(false, false);
-            if (!staging.renameTo(dest)) return fail("Could not store the driver");
+            if (!staging.renameTo(dest)) return fail(pick(indonesian, "Could not store the driver", "Tidak bisa menyimpan driver"));
             Result r = new Result();
             r.ok = true;
             r.folder = dest.getName();
-            r.message = "Driver added and chosen: " + name;
+            r.message = pick(indonesian, "Driver added and chosen: ", "Driver ditambahkan dan dipilih: ") + name;
             return r;
         } catch (IOException e) {
-            return fail("Could not read " + baseName(displayName) + ": " + e.getMessage());
+            return fail(pick(indonesian, "Could not read ", "Tidak bisa membaca ") + baseName(displayName) + ": " + e.getMessage());
         } finally {
             deleteTree(staging);  // left only after a failure (renamed away on success)
         }
     }
 
-    /** null when `f` is a 64-bit little-endian ARM shared library (ELF ET_DYN, EM_AARCH64), else why not. */
+    /** null when `f` is a 64-bit little-endian ARM shared library (ELF ET_DYN, EM_AARCH64), else why not (English). */
     static String checkLibrary(File f) throws IOException {
+        return checkLibrary(f, false);
+    }
+
+    /** As checkLibrary, with the player's language for the reason shown. */
+    static String checkLibrary(File f, boolean indonesian) throws IOException {
         byte[] h = new byte[20];
         try (InputStream in = new FileInputStream(f)) {
-            if (readFully(in, h) < h.length) return "is too short to be a library";
+            if (readFully(in, h) < h.length) return pick(indonesian, "is too short to be a library", "terlalu pendek untuk menjadi library");
         }
-        if (h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F') return "is not a library (no ELF header)";
-        if (h[4] != 2 || h[5] != 1) return "is not a 64-bit library";
+        if (h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F') return pick(indonesian, "is not a library (no ELF header)", "bukan library (tidak ada header ELF)");
+        if (h[4] != 2 || h[5] != 1) return pick(indonesian, "is not a 64-bit library", "bukan library 64-bit");
         int type = (h[16] & 0xff) | (h[17] & 0xff) << 8, machine = (h[18] & 0xff) | (h[19] & 0xff) << 8;
-        if (machine != 183) return "is not for 64-bit ARM phones";
-        if (type != 3) return "is not a shared library";
+        if (machine != 183) return pick(indonesian, "is not for 64-bit ARM phones", "bukan untuk HP ARM 64-bit");
+        if (type != 3) return pick(indonesian, "is not a shared library", "bukan shared library");
         return null;
     }
 
@@ -191,13 +204,13 @@ final class DriverImport {
         return n;
     }
 
-    private static long copy(InputStream in, File out, long limit) throws IOException {
+    private static long copy(InputStream in, File out, long limit, boolean indonesian) throws IOException {
         long n = 0;
         try (OutputStream o = new FileOutputStream(out)) {
             byte[] buf = new byte[1 << 16];
             for (int r; (r = in.read(buf)) > 0; ) {
                 n += r;
-                if (n > limit) throw new IOException("bigger than " + (MAX_BYTES >> 20) + " MB");
+                if (n > limit) throw new IOException(pick(indonesian, "bigger than ", "lebih besar dari ") + (MAX_BYTES >> 20) + " MB");
                 o.write(buf, 0, r);
             }
         }

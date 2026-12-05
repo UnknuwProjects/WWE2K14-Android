@@ -48,6 +48,12 @@ final class CaseButton {
         cases = new File(filesDir, "cases");
     }
 
+    // The string for the player's language: the Indonesian one when the launcher's language is INDONESIAN, else the
+    // English original. Read fresh each time: the player can change the language in the launcher and come back here.
+    private String localized(String en, String id) {
+        return UserFolder.pick(UserFolder.isIndonesian(context), en, id);
+    }
+
     /** Adds the button to the game's layout. Call once from GameActivity.onCreate after the layout exists. */
     static void attach(Context c, ViewGroup layout, File filesDir) {
         CaseButton b = new CaseButton(c, filesDir);
@@ -109,11 +115,11 @@ final class CaseButton {
         lastTap = now;
         try {
             nativeCaseTap();
-            Toast.makeText(context, "Writing a case zip...", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, localized("Writing a case zip...", "Menulis case zip..."), Toast.LENGTH_SHORT).show();
             CaseUpload.watch(context, cases, ui);  // uploads it as soon as it appears
         } catch (UnsatisfiedLinkError e) {
             Log.w(TAG, "the native case tap is not in this build", e);
-            Toast.makeText(context, "This build has no case zip", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, localized("This build has no case zip", "Build ini tidak punya case zip"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -124,27 +130,27 @@ final class CaseButton {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding((int) (20 * d), (int) (8 * d), (int) (20 * d), 0);
         TextView note = new TextView(context);
-        note.setText("A case zip is written when you tap the corner button. Zips stay in the WWE 2K14 folder (cases/). To upload them, "
-                + "type your WebDAV address, user and password; they are kept only on this phone.");
+        note.setText(localized("A case zip is written when you tap the corner button. Zips stay in the WWE 2K14 folder (cases/). To upload them, ", "Case zip ditulis saat kamu mengetuk tombol sudut. Zip tersimpan di folder WWE 2K14 (cases/). Untuk mengunggahnya, ")
+                + localized("type your WebDAV address, user and password; they are kept only on this phone.", "ketik alamat WebDAV, nama pengguna, dan kata sandimu; semuanya hanya tersimpan di HP ini."));
         note.setTextColor(Color.WHITE);
         box.addView(note);
         EditText url = field("https://.../folder", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, p.getString("url", ""));
-        EditText user = field("user", InputType.TYPE_CLASS_TEXT, p.getString("user", ""));
-        EditText pass = field("password", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, p.getString("password", ""));
+        EditText user = field(localized("user", "Pengguna"), InputType.TYPE_CLASS_TEXT, p.getString("user", ""));
+        EditText pass = field(localized("password", "Kata sandi"), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, p.getString("password", ""));
         box.addView(url);
         box.addView(user);
         box.addView(pass);
         CheckBox hide = new CheckBox(context);
-        hide.setText("Hide the button (three quick taps still write a case)");
+        hide.setText(localized("Hide the button (three quick taps still write a case)", "Sembunyikan tombol (tiga ketukan cepat tetap menulis case)"));
         hide.setTextColor(Color.WHITE);
         hide.setButtonTintList(ColorStateList.valueOf(0xFFCB0100));  // menu red check
         hide.setChecked(hidden());
         box.addView(hide);
         AlertDialog dialog = new AlertDialog.Builder(context)
-                .setTitle("Report button")
+                .setTitle(localized("Report button", "Tombol laporan"))
                 .setView(box)
-                .setPositiveButton("Save", null)  // (the click is set below: a bad address keeps the dialog open)
-                .setNegativeButton("Cancel", null)
+                .setPositiveButton(localized("Save", "Simpan"), null)  // (the click is set below: a bad address keeps the dialog open)
+                .setNegativeButton(localized("Cancel", "Batal"), null)
                 .create();
         dialog.show();
         styleGameDialog(dialog);
@@ -152,7 +158,7 @@ final class CaseButton {
             String address = url.getText().toString().trim();
             // S101 lane 11: the password goes over Basic auth: https only (an empty address = no upload, zips stay on the phone).
             if (!address.isEmpty() && !address.toLowerCase(java.util.Locale.ROOT).startsWith("https://")) {
-                Toast.makeText(context, "The upload address must start with https://", Toast.LENGTH_LONG).show();
+                Toast.makeText(context, localized("The upload address must start with https://", "Alamat unggahan harus diawali dengan https://"), Toast.LENGTH_LONG).show();
                 return;
             }
             p.edit().putString("url", address).putString("user", user.getText().toString())

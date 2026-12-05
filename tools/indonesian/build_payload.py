@@ -5,11 +5,12 @@
 Reads a translation CSV with columns (id, Indonesian) - the same CSV the
 slot-09 repacker takes - and writes a small binary payload holding only
 the translated strings (id -> Indonesian text). The launcher ships the
-payload as an APK asset (assets/launcher/indonesian_strings.bin) and
-builds the repacked string.pac on the device from the player's own stock
-file plus this payload, so no game data is shipped or downloaded.
+payload as an APK asset (assets/launcher/indonesian_strings.bin). The
+game reads it straight from that file (src/indonesian_strings.h), so no
+game data is shipped or downloaded; the launcher's repacked string.pac
+is only the fallback for a run without the translation file.
 
-Format (little-endian, the reader is src/launcher/indonesian_install.h):
+Format (little-endian, the reader is src/indonesian_payload.h):
     magic "INDOSTR1", u32 version (1), u32 count,
     count records (u32 id, u32 offset, u32 length into the blob),
     the blob: the texts back to back, UTF-8, no terminators.
