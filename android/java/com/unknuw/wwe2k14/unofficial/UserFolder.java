@@ -54,7 +54,7 @@ final class UserFolder {
     static final String DEFAULT = "default";
     private static final String CHOICE_FILE = "user_folder.txt", MOVE_FILE = "user_folder_move.txt",
             MIGRATION_FILE = "migration.txt", MIGRATED = "migrated", STAGING = ".moving";
-    private static final int MIGRATION_VERSION = 1;
+    private static final int MIGRATION_VERSION = 2;
     // (S113 review, main session decision 6) A shared files folder is always one of ours: named WWE 2K14, with this marker in it.
     private static final String ROOT_NAME = "WWE 2K14", MARKER = ".wwe2k14-root";
     private static final String STATE_DIR = ".launcher";
@@ -159,6 +159,29 @@ final class UserFolder {
         return new File(picked, MARKER).isFile() ? picked : new File(picked, ROOT_NAME);
     }
 
+    /**
+     * True when the folder holds game files at its top level: the disc image, the executable, or the data folder.
+     * A files home never is one - it holds the player's saves, mods and DLC, with the game files under game/.
+     */
+    private static boolean isGameFolder(File f) {
+        if (f == null || !f.isDirectory()) return false;
+        if (new File(f, "default.xex").isFile() || new File(f, "pac").isDirectory()) return true;
+        File[] kids = f.listFiles();
+        if (kids == null) return false;
+        for (File kid : kids) {
+            String n = kid.getName().toLowerCase(java.util.Locale.ROOT);
+            if (kid.isFile() && (n.endsWith(".iso") || n.endsWith(".xex"))) return true;
+        }
+        return false;
+    }
+
+    /** A game file at a merge source's top level: the disc image, the executable, or the data folder. Never moved. */
+    private static boolean isGameFile(File kid) {
+        if (kid.isDirectory()) return kid.getName().equals("pac");
+        String n = kid.getName().toLowerCase(java.util.Locale.ROOT);
+        return n.equals("default.xex") || n.endsWith(".iso") || n.endsWith(".xex");
+    }
+
     /** null = never chosen; "default"; or a picked folder's path. Read from the state folder (migrateIfNeeded re-homes the old one). */
     static String choice(Context c) { return readLine(new File(stateDir(), CHOICE_FILE)); }
 
@@ -253,7 +276,10 @@ final class UserFolder {
      * so the next start picks up where it stopped. Sources: the legacy app folder and the old Download folder when they exist.
      * A picked folder is preserved, not moved: only the working files (launcher settings, logs, and the rest of the app folder that is
      * not a player item) move then, into that folder, and the choice is re-homed to the state folder. An old "app" choice, and a choice
-     * naming the old Download folder, both become "default".
+     * naming the old Download folder, both become "default". A root the first migration adopted that turns out to be a game folder
+     * (the disc image, the executable, or the data folder at its top level) is re-homed once, to the default folder: only the app's
+     * own files move, the game files stay where they are. The repair runs a single time (the marker's version says so); a game
+     * folder picked after that is the player's own pick and stays.
      * Merge rule (unlike a user move, which never merges): per file, newer wins by lastModified, then size; equal size and mtime means
      * already moved. A newer destination is kept and the source copy dropped (logged); a newer source overwrites it. No source file is
      * deleted until its destination copy is verified (size and mtime match, or a newer destination was kept). Renames where the storage
@@ -268,7 +294,13 @@ final class UserFolder {
     static synchronized boolean migrateIfNeeded(Context c) {
         File state = stateDir();
         File marker = new File(state, MIGRATED);
-        if (marker.isFile()) return true;
+        if (marker.isFile()) {
+            // Already on this migration: nothing to do. A game folder picked after the repair is the player's
+            // own pick, so it stays - only a root the old migration adopted gets re-homed (below).
+            if (String.valueOf(MIGRATION_VERSION).equals(readLine(marker))) return true;
+            String picked = readLine(new File(state, CHOICE_FILE));
+            if (picked == null || !isGameFolder(new File(picked))) return true;
+        }
         if (!state.isDirectory() && !state.mkdirs()) {
             Log.w(TAG, "user folder: cannot make " + state + ": the move of your files waits for the next start");
             return false;
@@ -296,6 +328,20 @@ final class UserFolder {
         }
         journal.add("choice " + (ch == null ? "unasked" : ch));
         journal.add("root " + dest.getAbsolutePath());
+        // A root the first migration adopted that is a game folder, not a files home (the disc image or the
+        // executable at its top level): the files move to the default folder instead, and only the app's own
+        // files move - the game files stay where they are (mergeSource skips them).
+        File repairSource = null;
+        if (isGameFolder(dest)) {
+            repairSource = dest;
+            ch = DEFAULT;
+            dest = defaultDir();
+            if (!dest.isDirectory() && !dest.mkdirs()) {
+                Log.w(TAG, "user folder: cannot make " + dest + ": migration waits for the next start");
+                return false;
+            }
+            journal.add("the old root is a game folder: re-homed to " + dest.getAbsolutePath());
+        }
         // An old move journal in the app's folder: fold it in first. Committed (its target is the choice): its originals are deleted
         // now; otherwise its target is one more merge source, and the items it lists already arrived there.
         Set<Integer> arrived = new HashSet<>();
@@ -329,7 +375,8 @@ final class UserFolder {
         }
         // The sources, each merged newer-wins: the app's folder (old names), the old Download folder, the old move's target.
         // (The merge never refuses: a newer destination is kept, so "arrived" only records which of the old target's content is ours.)
-        int r = mergeSource(app, dest, OLD_ITEMS, journal);
+        int r = repairSource != null ? mergeSource(repairSource, dest, ITEMS, journal) : MERGE_OK;
+        if (r == MERGE_OK) r = mergeSource(app, dest, OLD_ITEMS, journal);
         if (r == MERGE_OK) r = mergeSource(download, dest, ITEMS, journal);
         if (r == MERGE_OK && extra != null && !sameFile(extra, app)) r = mergeSource(extra, dest, ITEMS, journal);
         boolean deferred = r != MERGE_OK;
@@ -352,6 +399,17 @@ final class UserFolder {
             } catch (IOException e) {
                 Log.w(TAG, "user folder: cannot write the marker in " + dest, e);
             }
+            if (repairSource != null) {
+                // The old root is a game folder again, not a files home: drop its marker, so picking it later
+                // makes a WWE 2K14 folder inside it instead of adopting it. The choice is written last, after
+                // the merges, so a state folder copied in with the old root cannot put the old choice back.
+                if (!sameFile(repairSource, dest)) new File(repairSource, MARKER).delete();
+                if (!writeLine(new File(state, CHOICE_FILE), DEFAULT)) {
+                    Log.w(TAG, "user folder: cannot write the choice in " + state + ": migration waits for the next start");
+                    return false;
+                }
+                journal.add("re-homed to the default folder (" + dest.getAbsolutePath() + ")");
+            }
             journal.add("done");
         } else {
             journal.add("deferred: will retry at the next start");
@@ -367,7 +425,8 @@ final class UserFolder {
     }
 
     // One merge source: the player's items under their names in that source, then every other top-level entry (the working files:
-    // launcher settings, logs, and the rest) except the choice, the old journal, the marker and stopped copies. A source that is not
+    // launcher settings, logs, and the rest) except the choice, the old journal, the marker, the game files, and stopped copies.
+    // A source that is not
     // there is nothing to do; one that is there but cannot be read defers the whole migration (its files stay put for the next start).
     // The destination is never inside a source (merging would chase its own tail), and never the source itself.
     private static int mergeSource(File srcRoot, File dest, String[][] mapping, List<String> journal) {
@@ -399,7 +458,7 @@ final class UserFolder {
         for (File kid : kids) {
             String name = kid.getName();
             if (itemTop.contains(name) || name.equals(CHOICE_FILE) || name.equals(MOVE_FILE) || name.equals(MARKER)
-                    || name.endsWith(STAGING) || name.endsWith(".tmp")) continue;
+                    || name.endsWith(STAGING) || name.endsWith(".tmp") || isGameFile(kid)) continue;
             int r = mergeOne(kid, new File(dest, name), dest, journal);
             if (r != MERGE_OK) return r;
         }

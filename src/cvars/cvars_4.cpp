@@ -181,6 +181,12 @@ REXCVAR_DEFINE_BOOL(wwe2k14_hang_exit, false, "wwe2k14",
 REXCVAR_DEFINE_STRING(wwe2k14_inspector_addr, "", "wwe2k14",
                       "Inspector: memory viewer start address or chain 0xADDR[>OFF...] (empty = none)");
 
+//@ src/indonesian_strings.h | - | -
+REXCVAR_DEFINE_STRING(wwe2k14_indonesian_strings, "", "wwe2k14",
+                      "The Indonesian strings payload (indonesian_strings.bin) the launcher hands the game at PLAY. "
+                      "Empty = no payload file, so Indonesian falls back to the slot-09 entries in pac\\string.pac "
+                      "(empty for a disc image that was never repacked).");
+
 //@ src/kernel_overrides.h | - | -
 REXCVAR_DEFINE_BOOL(wwe2k14_ignore_offset_for_ranged_allocations, true, "wwe2k14",
                     "Xenia's ignore_offset_for_ranged_allocations: don't apply the heap's physical "

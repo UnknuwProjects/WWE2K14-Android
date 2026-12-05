@@ -57,8 +57,9 @@ inline bool g_loaded = false;
 inline std::map<uint32_t, std::string> g_strings;  // id -> Indonesian text (host bytes, UTF-8 like the game's tables)
 
 // The translation file the launcher hands the table in: --wwe2k14_indonesian_strings=<host path> (the
-// launcher's GameArgs; the same flag-by-name read as user_language, no cvar of its own - the launcher sets it,
-// the game never needs a default for it). Empty = the launcher sent none: the slot-09 tables are the table.
+// launcher's GameArgs; the same flag-by-name read as user_language, backed by the wwe2k14_indonesian_strings
+// cvar in src/cvars/cvars_4.cpp - the launcher sets it, the game never needs a default for it). Empty = the
+// launcher sent none: the slot-09 tables are the table.
 inline std::string PayloadPath() { return rex::cvar::GetFlagByName("wwe2k14_indonesian_strings"); }
 
 // The payload file's bytes into the table. False when it is missing, unreadable, or damaged - the caller falls

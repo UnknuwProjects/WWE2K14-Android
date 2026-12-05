@@ -377,6 +377,24 @@ public class LauncherActivity extends SDLActivity {
 
     public void jAddDlc(String dir) {
         runOnUiThread(() -> {
+            // The packs are copied into the WWE 2K14 folder by path, which needs All files access (Android 11+):
+            // without it every copy fails and the player only gets "Moved 0 of N file(s) ... failed". Say so now
+            // and open the system's screen (the same one withAccess() opens for a shared folder) instead of a
+            // picker whose files cannot be installed.
+            if (!UserFolder.allowed(this)) {
+                event(EV_MESSAGE, true, localized("Allow All files access for WWE 2K14, then come back", "Izinkan akses semua file untuk WWE 2K14, lalu kembali"), null);
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                    } catch (Exception e2) {
+                        Log.w(TAG, "launcher: no All files access screen", e2);
+                    }
+                }
+                return;
+            }
             pendingDir = dir;
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -1352,6 +1370,17 @@ public class LauncherActivity extends SDLActivity {
 
     private void copyDlcImpl(ArrayList<Uri> uris, File dir) {
         dir.mkdirs();
+        // Safety net for the gate in jAddDlc: the permission can go away between the pick and this copy. Refuse
+        // with the reason instead of a "Moved 0 of N" toast that names a file but never says why. The same for a
+        // folder that cannot be made or written for another reason.
+        if (!UserFolder.allowed(this)) {
+            event(EV_DLC_ADDED, false, localized("DLC needs All files access: allow it for WWE 2K14, then add the files again.", "DLC butuh akses semua file: izinkan untuk WWE 2K14, lalu tambahkan lagi file-nya."), null);
+            return;
+        }
+        if (!dir.isDirectory() || !dir.canWrite()) {
+            event(EV_DLC_ADDED, false, localized("The DLC folder cannot be written: ", "Folder DLC tidak bisa ditulis: ") + dir.getAbsolutePath(), null);
+            return;
+        }
         // Session 95 (LADDER): the free space is checked before the copy starts, so a full phone says so instead of leaving half a file.
         long need = 0;
         for (Uri u : uris) need += sizeOf(u);
@@ -1362,7 +1391,7 @@ public class LauncherActivity extends SDLActivity {
         }
         int copied = 0;
         long bytes = 0;
-        String failed = null, kept = null;  // kept = an original that could not be removed after its install
+        String failed = null, failedReason = null, kept = null;  // kept = an original that could not be removed after its install
         for (Uri u : uris) {
             String name = displayName(u).replaceAll("[\\\\/:*?\"<>|]", "_");
             File out = new File(dir, name);
@@ -1376,14 +1405,14 @@ public class LauncherActivity extends SDLActivity {
             } catch (Exception e) {
                 Log.w(TAG, "launcher: DLC copy failed for " + u, e);
                 out.delete();
-                failed = name;
+                if (failed == null) { failed = name; failedReason = e.getMessage(); }  // first failure names the file and its reason
                 continue;
             }
             // The installed copy is verified whole: the picked original may go now.
             if (!ModSourceDelete.deleteSource(this, u) && kept == null) kept = name;
         }
         String msg = localized("Moved ", "Dipindahkan ") + copied + localized(" of ", " dari ") + uris.size() + localized(" file(s), ", " file, ") + (bytes >> 20) + " MB"
-                + (failed != null ? " (" + failed + localized(" failed)", " gagal)") : "")
+                + (failed != null ? " (" + failed + localized(" failed", " gagal") + (failedReason != null ? ": " + failedReason : "") + ")" : "")
                 + (kept != null ? localized(" (the original of ", " (file asli ") + kept + localized(" could not be removed, so it stays as a copy)", " tidak bisa dihapus, jadi tetap tersimpan sebagai salinan)") : "");
         event(EV_DLC_ADDED, failed == null, msg, null);
     }

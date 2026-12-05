@@ -4042,7 +4042,7 @@ class App {
   bool indonesian_payload_tried_ = false;
   std::string indonesian_note_;  // the LANGUAGE group's line (a file check; refreshed when the game files change)
 
-  // The APK's translation payload (assets\launcher\indonesian_strings.bin, copied by tools\android\build_apk.ps1),
+  // The APK's translation payload (assets\indonesian_strings.bin, copied by tools\android\build_apk.ps1),
   // read once; empty = this build has none.
   const std::vector<uint8_t>& IndonesianPayload() {
     if (!indonesian_payload_tried_) {

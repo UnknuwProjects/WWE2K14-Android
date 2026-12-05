@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- The DLC installer now checks the storage permission before opening the picker. Without All files access it says so plainly and opens the permission screen, instead of reporting "Moved 0 of 4 file(s)" with no reason.
+
+### Fixed
+
+- Indonesian now loads from the disc image. The game never received the translation-file flag because it had no registered setting; one line registers it, so the 11,303 Indonesian strings load straight from the app.
+- The app-data folder moves to 0/WWE2K14 for players whose data still lives in the game folder. The move happens once, on the next start, and the disc image and game files stay where they are.
+
 ## [v0.6.3] - 2026-12-05
 
 ### Added

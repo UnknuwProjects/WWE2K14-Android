@@ -93,7 +93,7 @@ public class UserFolderTest {
             for (String n : new String[] {"mods", "dlc", "game", "WWE 2K14", "logos", "launcher_settings.json"})
                 wipe(new File(c.externalFilesDir, n));
             check(UserFolder.migrateIfNeeded(c), "1: a fresh install migrates at once");
-            check(marker().isFile() && "1".equals(read(marker()).trim()), "1: the marker holds the version");
+            check(marker().isFile() && "2".equals(read(marker()).trim()), "1: the marker holds the version");
             check(UserFolder.state(c).equals("unasked") && UserFolder.choice(c) == null, "1: the choice stays unset");
             check(UserFolder.homeDir(c).equals(UserFolder.defaultDir()), "1: the root is the default folder");
             check(UserFolder.migrateIfNeeded(c), "1: the marker is the fast path on the next start");

@@ -1124,15 +1124,15 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       }
     }
     // The panel switches at once (it reads cur.language every frame); the game does not - it keeps the
-    // language it started with until a restart, and the install itself happens at PLAY in the launcher.
+    // language it started with until a restart, and the payload is handed to it at PLAY in the launcher.
     // Saying so here, in plain words, is the fix for a pick that looked like it did nothing.
     Note("%s", T("This panel switches at once. The game switches after a restart: press RESTART below, "
                  "then PLAY in the launcher.",
                  "Panel ini langsung berganti. Gamenya berganti setelah restart: tekan MULAI ULANG di bawah, "
                  "lalu PLAY di launcher."));
     if (cur.language == 16)
-      Note("%s", T("Bahasa Indonesia is installed into your game files when you press PLAY in the launcher.",
-                   "Bahasa Indonesia dipasang ke file game saat kamu menekan PLAY di launcher."));
+      Note("%s", T("Bahasa Indonesia loads into the game when you press PLAY in the launcher.",
+                   "Bahasa Indonesia dimuat ke game saat kamu menekan PLAY di launcher."));
   }
 
   void DrawTouch(State& s, float scale) {
