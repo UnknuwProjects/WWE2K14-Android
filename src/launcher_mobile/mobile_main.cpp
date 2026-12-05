@@ -1395,7 +1395,7 @@ class App {
         [&] {
           GroupTitle("SCREEN SHAPE");
           if (Choice("16:9", s_.aspect == 0)) s_.aspect = 0, Save();
-          if (Choice("FILL THE SCREEN", s_.aspect == 1, "Still experimental and prone to visual glitches. Menus stay 16:9."))
+          if (Choice("FILL THE SCREEN", s_.aspect == 1, "Widens the view without stretching it. Still new: watch the far edges for anything popping in and out. Menus stay 16:9."))
             s_.aspect = 1, Save();
         },
         [&] {

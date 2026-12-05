@@ -823,7 +823,7 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       cur.aspect = 1;
       SaveInt("aspect", 1);
     }
-    Note("Fill is still experimental and prone to visual glitches. Menus stay 16:9.");
+    Note("Fill widens the view without stretching it. Still new: watch the far edges for anything popping in and out. Menus stay 16:9.");
 
     ImGui::Text("EFFECTS");
     if (ToggleRow("SHADOWS", &cur.shadows)) SaveBool("shadows", cur.shadows);

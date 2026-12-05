@@ -85,8 +85,11 @@ inline void Configure() {
 // 16:9 (SDK gpu_wide_all); in game only the scene and the HUD (states.toml seq: 9 = in game).
 inline void OnFrame(uint8_t* base, uint64_t frame) {
   static int on = -1;
-  // S105 A2 review F4 (known, not changed): the in-play verdict is polled every 15th frame, so a flip lags 0-14 guest frames (the stream build's gpu_wide_all had the same cadence). Polling every frame while `on` is the fix if it ever shows.
-  if (on == 0 || frame % 15 != 0) return;
+  // S105 A2 review F4: the in-play verdict used to be polled every 15th frame, so a flip lagged 0-14 guest frames (the
+  // picture snapped from bars to full a quarter second into a match). The poll is three guest-word reads, so it runs
+  // every frame now; the snap is gone.
+  (void)frame;
+  if (on == 0) return;
   if (on < 0) {
     on = std::strtod(rex::cvar::GetFlagByName("gpu_wide_factor").c_str(), nullptr) > 1.001 ||
                  std::strtod(rex::cvar::GetFlagByName("gpu_tall_factor").c_str(), nullptr) > 1.001
