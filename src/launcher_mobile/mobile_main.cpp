@@ -3349,7 +3349,11 @@ class App {
         ImGui::TextColored(kGood, T("New release: %s", "Rilis baru: %s"), (update_.name.empty() ? update_.tag : update_.name).c_str());
         if (!update_.notes.empty()) {
           ImGui::BeginChild("update_notes", ImVec2(0, D(260)), ImGuiChildFlags_Borders);
-          launcher::RenderMarkdown(update_.notes, ImGui::GetContentRegionAvail().x - D(6), D(1),
+          // The release body GitHub serves is HTML plus GitHub Markdown; ImGui renders neither, so the
+          // note is flattened to plain prose first (ReleaseNotesPlainText) — otherwise the player reads
+          // the tags themselves ("<p align=...>", "<code>", ...) instead of the note.
+          launcher::RenderMarkdown(launcher::ReleaseNotesPlainText(update_.notes),
+                                   ImGui::GetContentRegionAvail().x - D(6), D(1),
                                    [](const std::string& l) { if (l.rfind("https://", 0) == 0) platform::OpenUrl(l); });
           ImGui::EndChild();
         }

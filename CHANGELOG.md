@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- The update note in the launcher no longer shows raw HTML and Markdown tags. The release notes GitHub serves are HTML plus Markdown, and the launcher now flattens them to plain text first, so the LOG DAN UPDATE page reads the note instead of its markup.
+
 ## [v0.6.4] - 2026-12-05
 
 ### Added
