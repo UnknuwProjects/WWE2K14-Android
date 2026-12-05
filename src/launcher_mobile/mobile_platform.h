@@ -24,6 +24,7 @@ inline std::string U8(const std::filesystem::path& p) {
 namespace mlauncher::platform {
 
 namespace fs = std::filesystem;
+namespace driver_feed = wwe2k14::driver_feed;  // v0.6.0 (driver packs): Event::offers
 
 struct Event {
   enum Kind {

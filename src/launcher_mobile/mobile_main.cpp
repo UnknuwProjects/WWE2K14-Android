@@ -98,6 +98,7 @@ namespace tpage = wwe2k14::trons_page;      // S114 TRONSPHONE (trons_page.inc)
 namespace tfiles = wwe2k14::tron_files;     // S114 TRONSPHONE
 namespace tslots = wwe2k14::tron_slots_ui;  // S114 TRONSPHONE
 namespace indonesian = launcher::indonesian;  // the Indonesian pack's install (Phase 2, distribution)
+namespace driver_feed = wwe2k14::driver_feed;  // v0.6.0 (driver packs)
 
 #ifdef WWE2K14_VERSION
 constexpr const char* kVersion = WWE2K14_VERSION;  // android\VERSION
