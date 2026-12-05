@@ -52,7 +52,7 @@ inline void StartTimelineIfRequested() {
     char anatomy[48];
     std::snprintf(anatomy, sizeof(anatomy), "anatomy_%03d_%%d.csv", log_number);
 #if defined(__ANDROID__)
-    // Session 64: the "exe" folder is the APK's read-only library folder; the logs are in the app's files folder.
+    // Session 64: the "exe" folder is the APK's read-only library folder; the logs are in the WWE 2K14 folder.
     const std::string anatomy_path = (std::filesystem::current_path() / "logs" / anatomy).string();
 #else
     const std::string anatomy_path = (rex::filesystem::GetExecutableFolder() / "logs" / anatomy).string();

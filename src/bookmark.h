@@ -477,7 +477,7 @@ inline int TakeImpl(const std::string& reason) {
 }
 
 // S101 lane 5/11: where case zips go. A +dev build: out\cases under the working folder (the repo root in runs; the folder is gitignored and kept).
-// Everything else (a release exe, the phone, whose working folder is the app's files folder): cases\ there. --wwe2k14_case_dir overrides.
+// Everything else (a release exe, the phone, whose working folder is the WWE 2K14 folder): cases\ there. --wwe2k14_case_dir overrides.
 inline std::filesystem::path CaseDefaultDir() {
   const auto cwd = std::filesystem::current_path();
 #if defined(WWE2K14_VERSION) && !defined(__ANDROID__)

@@ -1,0 +1,139 @@
+// wwe2k14 - Indonesian text (Phase 1): the host-served sixth language.
+//
+// Why a host table, and why id 16: the game only maps five user_language ids to its own string slots
+// (1 English, 3 German, 4 French, 5 Spanish, 6 Italian); every other id falls back to English in the game
+// itself (probed in runs 2409-2419: 2, 7, 9, 11, 12 and 16 show English; launcher_core.h AutoLanguage).
+// Id 16 is unused anywhere as a language id, so picking it means everything the game reads directly —
+// anything that does not go through the GetString hook — stays English, and only the strings the hook
+// answers come back Indonesian. The table itself lives in the player's pac\string.pac as new SDB entries
+// "0009".."5009" (one per group, same table format as slot 00), written by the repacker; a stock
+// string.pac has no slot-09 entries, so the table is empty and every lookup falls through to the game's
+// English.
+//
+// The table is loaded once, lazily, on the first Indonesian lookup (a mutex guards the load; the
+// GetString hook runs on guest threads). A missing file, a missing SDB directory, or missing slot-09
+// entries is not an error — it just means "no Indonesian strings". A slot-09 entry that is present but
+// damaged is skipped with a warning, so one bad group cannot take the other fourteen down. The parse
+// mirrors UiAssets::LoadStrings (renderer_scene/ui_assets.cpp): whole-file XCTD unpack, EPAC directory,
+// PACH leaves, ZLIB decode, the same record checks, first hit wins per id.
+#pragma once
+
+#include <rex/cvar.h>
+#include <rex/logging.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "game_files.h"
+#include "importer/pack_io.h"
+#include "xctd_file.h"
+
+namespace wwe2k14::indonesian_strings {
+
+// The user_language id for Indonesian: unused by the game, probed to show English on its own
+// (see the header comment), so the game itself never serves a wrong language for it.
+inline constexpr int kLanguageId = 16;
+
+// The runtime's user_language (the launcher passes --user_language=<id>; the host answers XGetLanguage
+// with it). Read fresh each call: the tester-check profile can re-pin it after startup (xdet_check.h).
+inline int UserLanguage() { return std::atoi(rex::cvar::GetFlagByName("user_language").c_str()); }
+inline bool Enabled() { return UserLanguage() == kLanguageId; }
+
+inline std::mutex g_load_mutex;
+inline bool g_loaded = false;
+inline std::map<uint32_t, std::string> g_strings;  // id -> Indonesian text (host bytes, UTF-8 like the game's tables)
+
+// Loads the slot-09 tables once. Never fails startup: anything missing or damaged leaves the table
+// (partly) empty, and lookups fall through to the game's English.
+inline void Load() {
+  std::lock_guard<std::mutex> lock(g_load_mutex);
+  if (g_loaded) return;
+  g_loaded = true;
+  // The whole file through the game's own file system (GAME:), like the other host readers
+  // (discord_status.h): a folder or a disc image, never the host folder directly.
+  std::vector<uint8_t> raw(24u << 20);
+  const size_t n = game_files::Read("game:\\pac\\string.pac", raw);
+  raw.resize(n);
+  if (raw.empty()) {
+    REXLOG_WARN("[wwe2k14][indonesian] pac\\string.pac is missing or unreadable: no Indonesian strings");
+    return;
+  }
+  std::vector<uint8_t> plain;
+  if (wwe2k14::xctd::IsXctd(raw)) {
+    std::string e;
+    if (!wwe2k14::xctd::Unpack(raw, plain, e)) {
+      REXLOG_WARN("[wwe2k14][indonesian] pac\\string.pac: {}: no Indonesian strings", e);
+      return;
+    }
+  } else {
+    plain = std::move(raw);
+  }
+  importer::io::Pac sp;
+  std::string err;
+  if (!importer::io::ReadPac(plain, sp, err)) {
+    REXLOG_WARN("[wwe2k14][indonesian] pac\\string.pac: {}: no Indonesian strings", err);
+    return;
+  }
+  importer::io::Dir* sdb = sp.FindDir("SDB ");
+  if (!sdb) {
+    REXLOG_WARN("[wwe2k14][indonesian] pac\\string.pac: no SDB directory: no Indonesian strings");
+    return;
+  }
+  // One slot-09 entry per group (00-09, 11-14, 50): a stock string.pac has none of them, so this loop
+  // simply finds nothing and the table stays empty.
+  static constexpr int kGroups[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 50};
+  size_t entries = 0;
+  for (const int g : kGroups) {
+    char wanted[8];
+    std::snprintf(wanted, sizeof(wanted), "%02d09", g);
+    const importer::io::Entry* ent = nullptr;
+    for (const importer::io::Entry& e : sdb->ents)
+      if (importer::io::Trim(e.name) == wanted) ent = &e;
+    if (!ent) continue;  // a stock string.pac: no Indonesian table for this group
+    ++entries;
+    std::vector<importer::io::Leaf> leaves;
+    if (!importer::io::ReadPach(importer::io::Blob(*sdb, *ent), leaves)) {
+      REXLOG_WARN("[wwe2k14][indonesian] SDB {} is not a PACH: skipped", wanted);
+      continue;
+    }
+    for (const importer::io::Leaf& l : leaves) {
+      if (l.raw.size() < 16 || std::memcmp(l.raw.data(), "ZLIB", 4) != 0) continue;
+      const importer::io::Bytes d = importer::io::Decode(l.raw);
+      if (d.size() < 8 || importer::io::L32(d.data()) != 0) continue;  // (a leaf can be an empty table)
+      const uint32_t count = importer::io::L32(d.data() + 4);
+      if (count > 200000 || 8 + 12ull * count > d.size()) {
+        REXLOG_WARN("[wwe2k14][indonesian] SDB {}: a string table claims {} records: skipped", wanted, count);
+        continue;
+      }
+      for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t off = importer::io::L32(d.data() + 8 + 12 * size_t(i)),
+                       len = importer::io::L32(d.data() + 8 + 12 * size_t(i) + 4),
+                       id = importer::io::L32(d.data() + 8 + 12 * size_t(i) + 8);
+        if (uint64_t(off) + len > d.size() || len == 0) {
+          REXLOG_WARN("[wwe2k14][indonesian] SDB {}: a string record lies outside its table: skipped", wanted);
+          break;
+        }
+        if (g_strings.count(id)) continue;  // first hit wins, like LoadStrings
+        g_strings.emplace(id, std::string(reinterpret_cast<const char*>(d.data()) + off, len - 1));  // (the length counts the NUL)
+      }
+    }
+  }
+  REXLOG_INFO("[wwe2k14][indonesian] {} Indonesian strings from {} slot-09 entries in pac\\string.pac",
+              g_strings.size(), entries);
+}
+
+// The Indonesian text for `id`, or nullptr when the table has none (a stock string.pac, or an id the
+// repacker left untranslated): the caller falls through to the game's own answer.
+inline const std::string* Lookup(uint32_t id) {
+  Load();
+  auto it = g_strings.find(id);
+  return it == g_strings.end() ? nullptr : &it->second;
+}
+
+}  // namespace wwe2k14::indonesian_strings

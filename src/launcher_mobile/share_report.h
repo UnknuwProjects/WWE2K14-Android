@@ -75,6 +75,9 @@ struct GameLog {
   std::vector<Window> windows;
   std::vector<Heat> heat;
   std::string driver_used;  // Session 95 (LADDER): "[driver] using X (custom driver)"; empty = the phone's own driver
+  // v0.6.0 (driver packs): the driver's own test line — "[driver] <soname>: N GPU(s); first: <gpu>, Vulkan <v>,
+  // driver 0x<hex>" — and what the launcher chose (the command-line cvars). Empty when the game never started one.
+  std::string driver_gpu, driver_vulkan, driver_hex, driver_soname, driver_dir;
   std::vector<std::string> gpu_notes;  // b77: the GPU clock source, GPU time reports, keep-warm switches
   int warm_switches = 0;
   // Session 95 (Lane E): the open Android items (r3_report.txt:187,200): the Savage attire latch, read-back slot failures, the crowd rank diag. Capped.
@@ -92,6 +95,19 @@ inline void ReadGameLog(const fs::path& file, GameLog& g) {
     if (g.driver_used.empty()) {
       if (const size_t at = line.find("[driver] using "); at != std::string::npos) g.driver_used = Trim(line.substr(at + 15));
     }
+    if (g.driver_gpu.empty()) {  // v0.6.0: the driver's test start (android_driver.h TestStart).
+      if (const size_t at = line.find(" GPU(s); first: "); at != std::string::npos) {
+        const size_t gpu = at + 16;
+        if (const size_t v = line.find(", Vulkan ", gpu); v != std::string::npos) {
+          g.driver_gpu = line.substr(gpu, v - gpu);
+          const size_t ver = v + 9;
+          if (const size_t d = line.find(", driver 0x", ver); d != std::string::npos) {
+            g.driver_vulkan = line.substr(ver, d - ver);
+            g.driver_hex = Trim(line.substr(d + 11));
+          }
+        }
+      }
+    }
     if (g.version.empty()) {
       if (const size_t at = line.find("[wwe2k14] version "); at != std::string::npos) g.version = Trim(line.substr(at + 18));
     }
@@ -108,6 +124,9 @@ inline void ReadGameLog(const fs::path& file, GameLog& g) {
             if (s.first == name) s.second = rest.substr(eq + 4, end - eq - 4), seen = true;
           if (!seen) g.settings.emplace_back(name, rest.substr(eq + 4, end - eq - 4));
         }
+        // v0.6.0: what the launcher chose (the cvar value, without quotes).
+        if (name == "wwe2k14_android_driver") g.driver_soname = rest.substr(eq + 4, end - eq - 4);
+        if (name == "wwe2k14_android_driver_dir") g.driver_dir = rest.substr(eq + 4, end - eq - 4);
       }
       continue;
     }
@@ -275,7 +294,36 @@ struct Inputs {
   fs::path frames_csv;                 // may not exist
   std::string rung_text;               // Session 95 (LADDER): the SAFE MODE step in force, empty = normal
   std::string cpu_text;                // S108 MOB: the CPU block (cpu_block.h PhoneText), lines ending in \n; empty = none
+  // v0.6.0 (driver packs): the driver the launcher has chosen now (s_.driver): "" = the phone's own; a bundled file
+  // name, or "user:<folder>" for an imported one. name/version/library come from kDrivers / FindUserDriver.
+  std::string driver_id, driver_name, driver_version, driver_library;
 };
+
+// v0.6.0 (driver packs): the driver line for the report — what the game really loaded (the test-start line), which
+// kind it was (bundled / imported / the phone's own, from the command-line cvars), and the version the launcher
+// knows, when the loaded library is the one the launcher has chosen now.
+inline std::string DriverLine(const GameLog& g, const Inputs& in) {
+  const std::string soname = !g.driver_soname.empty() ? g.driver_soname : g.driver_used;
+  const bool custom = !soname.empty();
+  const bool imported = custom && !g.driver_dir.empty();
+  // The name the launcher knows, when the loaded library is the one it has chosen now.
+  std::string shown = soname;
+  if (!in.driver_library.empty() && in.driver_library == soname && !in.driver_name.empty()) {
+    shown = in.driver_name;
+    if (!in.driver_version.empty()) shown += " " + in.driver_version;
+  }
+  if (!g.driver_gpu.empty()) {
+    return shown + " (" + (imported ? "imported" : "bundled") + ") - " + g.driver_gpu +
+           ", Vulkan " + g.driver_vulkan + ", driver " + g.driver_hex;
+  }
+  if (custom)
+    return shown + " (" + (imported ? "imported" : "bundled") +
+           ") - chosen, but the game never got far enough to start it";
+  if (!in.driver_id.empty())
+    return "the phone's own (no custom driver in this log) - the launcher has " + in.driver_name +
+           " chosen; it never reached a game log";
+  return "the phone's own (no custom driver in this log)";
+}
 
 inline std::string Build(const Inputs& in) {
   std::string r;
@@ -297,7 +345,7 @@ inline std::string Build(const Inputs& in) {
   {
     const std::string kernel = FirstAfter(startup, "KERNEL: ");
     r += "Kernel: " + (kernel.empty() ? std::string("not in startup.txt") : kernel) + "\n";
-    r += "GPU driver loaded: " + (g.driver_used.empty() ? std::string("the phone's own (no custom driver in this log)") : g.driver_used) + "\n";
+    r += "GPU driver loaded: " + DriverLine(g, in) + "\n";
     std::string tier = kNot;
     for (const auto& st : g.settings)
       if (st.first == "wwe2k14_quality_note") tier = st.second;

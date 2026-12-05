@@ -28,7 +28,7 @@
 //   "1" / "true" = default. Example: --wwe2k14_det_hash=default,objects (what tools/determinism/run_det.ps1 uses).
 // Session 77 (cross-device, all default off / unchanged on Windows):
 // --wwe2k14_det_hash_dir=DIR      where det_NNN.csv / .bin go (default: out/harness/determinism next to out/build on
-//                                 Windows; <working folder>/logs/det elsewhere: the app's files folder on Android).
+//                                 Windows; <working folder>/logs/det elsewhere: the WWE 2K14 folder on Android).
 // --wwe2k14_det_hash_v2=true      cells say why a region was not hashed: '0' = a pointer in its chain was null
 //                                 (e.g. an empty slot), '!' = the memory was not readable (instead of '-' for both);
 //                                 '# xdet ...' lines after line 1 give the platform, CPU and build of the run;
@@ -657,7 +657,7 @@ class FrameHash {
             ? std::filesystem::weakly_canonical(exe.parent_path() / ".." / ".." / "harness" / "determinism", ec)
             : std::filesystem::path(given_dir);
 #else
-    // Session 77: the working folder is the app's files folder on Android (writable; <exe>/../.. is not).
+    // Session 77: the working folder is the WWE 2K14 folder on Android (writable; <exe>/../.. is not).
     const std::filesystem::path dir =
         given_dir.empty() ? std::filesystem::current_path() / "logs" / "det" : std::filesystem::path(given_dir);
 #endif

@@ -12,7 +12,7 @@
       $Jdk         JDK used by sdkmanager / d8 / apksigner (also sets JAVA_HOME for this shell)
       $Adb         platform-tools\adb.exe
       $Pkg         the app's package name (Jarrod's Q1 answer 2026-10-25; renamed to Unknuw's package 2026-12-04 by the owner's decision)
-      $PhoneFiles  the app's own folder on the phone
+      $PhoneFiles  the WWE 2K14 folder on the phone (0/WWE2K14)
       $AndroidOut  out\android, with the folders below
     Throws a clear message for anything missing, unless -AllowMissing is passed (doctor.ps1 uses that to report).
     Only affects the current shell.
@@ -29,7 +29,7 @@ $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $AndroidSdk  = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "$env:LOCALAPPDATA\Android\Sdk" }
 $Pkg         = "com.unknuw.wwe2k14.unofficial"
 $GameProc    = "${Pkg}:game"   # Session 71: the game runs in its own process (GameActivity, android:process=":game")
-$PhoneFiles  = "/sdcard/Android/data/$Pkg/files"
+$PhoneFiles  = "/sdcard/WWE2K14"
 $ApiLevel    = 36
 $MinApi      = 28
 

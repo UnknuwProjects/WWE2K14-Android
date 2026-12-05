@@ -24,7 +24,7 @@ inline bool g_active = false;   // this run started with the flag (the host's ch
 
 inline const char* FlagPath() {
 #if defined(__ANDROID__)
-  return rdr::present_probe::kFlagFile;   // relative: the working folder is the app's files folder (android_dev_flags.h reads dev_flags.txt the same way)
+  return rdr::present_probe::kFlagFile;   // relative: the working folder is the WWE 2K14 folder (android_dev_flags.h reads dev_flags.txt the same way)
 #else
   return "";
 #endif

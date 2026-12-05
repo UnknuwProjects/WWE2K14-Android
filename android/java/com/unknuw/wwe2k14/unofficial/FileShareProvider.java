@@ -1,6 +1,6 @@
-// wwe2k14 Android port (Session 71): read-only access to files in the app's own folder for the share sheet ("Share the
+// wwe2k14 Android port (Session 71): read-only access to files in the WWE 2K14 folder for the share sheet ("Share the
 // last game log"). A minimal stand-in for androidx's FileProvider (the APK is built without Gradle / androidx):
-// content://com.unknuw.wwe2k14.unofficial.files/<path under Android/data/<package>/files>. Not exported; the share intent
+// content://com.unknuw.wwe2k14.unofficial.files/<path under 0/WWE2K14>. Not exported; the share intent
 // grants the receiving app read access to the files it names, nothing else.
 package com.unknuw.wwe2k14.unofficial;
 
@@ -21,13 +21,13 @@ public class FileShareProvider extends ContentProvider {
 
     public static Uri uriFor(File base, File f) throws IOException {
         String b = base.getCanonicalPath(), p = f.getCanonicalPath();
-        if (!p.startsWith(b + File.separator)) throw new IOException("outside the app folder: " + p);
+        if (!p.startsWith(b + File.separator)) throw new IOException("outside the WWE 2K14 folder: " + p);
         return new Uri.Builder().scheme("content").authority(AUTHORITY).encodedPath(Uri.encode(p.substring(b.length()), "/")).build();
     }
 
     private File fileFor(Uri uri) throws FileNotFoundException {
-        File base = getContext().getExternalFilesDir(null);
-        if (base == null || uri.getPath() == null) throw new FileNotFoundException("no app folder");
+        File base = UserFolder.homeDir(getContext());
+        if (base == null || uri.getPath() == null) throw new FileNotFoundException("no WWE 2K14 folder");
         try {
             File f = new File(base, uri.getPath()).getCanonicalFile();
             if (!f.getPath().startsWith(base.getCanonicalPath() + File.separator) || !f.isFile())

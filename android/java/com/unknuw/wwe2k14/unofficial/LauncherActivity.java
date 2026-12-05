@@ -20,6 +20,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.util.Log;
@@ -38,6 +39,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -68,6 +70,9 @@ public class LauncherActivity extends SDLActivity {
     // S114 TRONSPHONE: one video picked for MODS > TRONS, copied into the launcher's staging folder (EV_VIDEO_PICKED: ok = copied, a = the
     // copy's file name or why not, b = the purpose the launcher gave). = mobile_platform.h Event::kVideoPicked.
     static final int EV_VIDEO_PICKED = 15;
+    // v0.6.0 (driver packs): a driver feed's GitHub answer (EV_DRIVER_FEED: ok = fetched, a = the releases list,
+    // b = its address). = mobile_platform.h Event::kDriverFeed.
+    static final int EV_DRIVER_FEED = 16;
     private static final int REQ_VIDEO = 7111;
     private static final String[] VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".bik2"};  // the files the game plays as a tron (src\tron_slots_core.h kTronExts)
     private String pendingLogoDir;  // the staging folder of the picture picker that is open
@@ -113,6 +118,7 @@ public class LauncherActivity extends SDLActivity {
         }
         writeLastGameExit();  // Session 73: before the native launcher starts (it reads the file at its start)
         writeLastLauncherExit();  // Session 95 (LADDER): the launcher's own process
+        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into 0/WWE2K14 once, before the move resume below
         if (savedInstanceState != null) {  // Session 95 (LADDER)
             pendingDir = savedInstanceState.getString("pendingDir");
             String st = savedInstanceState.getString("pendingStem");
@@ -122,6 +128,17 @@ public class LauncherActivity extends SDLActivity {
             leftForAccess = askedAccess;  // (a rebuilt activity was away)
         }
         super.onCreate(savedInstanceState);
+        if (savedInstanceState == null && getIntent().getBooleanExtra(GameActivity.EXTRA_RESTART_GAME, false)) {
+            // v0.6.0: the settings panel restarted the game for new settings. The native launcher auto-PLAYs once
+            // at its start when it finds this marker (mobile_main.cpp ResumeAfterRestart, beside the precompile
+            // resume): it deletes the marker first, so a refused PLAY never loops and the player just stays here
+            // with the reason. Nothing else writes this file.
+            try (FileOutputStream out = new FileOutputStream(new File(filesDir(), "restart_play.txt"))) {
+                out.write("restart\n".getBytes(StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                Log.w(TAG, "launcher: cannot write the restart marker, PLAY stays manual", e);
+            }
+        }
         HighRefresh.ask(this, "launcher");  // S112 SCROLLFEEL: the screen's fastest mode for the launcher window (OPPO holds 60 otherwise)
         // Back = the launcher's own page back (the main page leaves the app). Android 13+ with predictive back
         // (the manifest opts in) sends it here; older versions send the Back key to SDL, which the native side reads.
@@ -131,7 +148,7 @@ public class LauncherActivity extends SDLActivity {
         }
         // S113 ANDSTORE: a move of the player's files that an app kill interrupted is finished now (the launcher shows "moving" meanwhile).
         String unfinished = UserFolder.moving(this);
-        if (unfinished != null) startMove(unfinished.equals(UserFolder.APP) ? null : new File(unfinished), true);
+        if (unfinished != null) startMove(unfinished.equals(UserFolder.DEFAULT) ? null : new File(unfinished), true);
     }
 
     // Session 95 (LADDER): the folder a picker is for (DLC, saves, drivers) is kept when Android recreates this activity while the
@@ -296,8 +313,7 @@ public class LauncherActivity extends SDLActivity {
     }
 
     private File filesDir() {
-        File f = getExternalFilesDir(null);
-        return f != null ? f : getFilesDir();
+        return UserFolder.homeDir(this);
     }
 
     // ------------------------------------------------------------------ called by the native launcher
@@ -406,7 +422,8 @@ public class LauncherActivity extends SDLActivity {
         });
     }
 
-    /** S114 TRONSPHONE: copies the picked video into dir (jPickVideo), through a ".part" renamed when whole. */
+    /** S114 TRONSPHONE: moves the picked video into dir (jPickVideo), through a ".part" renamed when whole. The picked original is
+     * removed only after the installed copy is verified whole; a video that cannot be saved leaves it alone. */
     private void copyVideo(Uri u, File dir, String purpose) {
         try {
             String name = displayName(u).replaceAll("[\\\\/:*?\"<>|]", "_").replaceAll("^\\.+", "");
@@ -436,6 +453,11 @@ public class LauncherActivity extends SDLActivity {
                 byte[] buf = new byte[1 << 20];
                 for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
             }
+            if (need > 0 && part.length() != need) {  // a stream that ended early: not a whole video
+                part.delete();
+                event(EV_VIDEO_PICKED, false, "The video could not be moved (the file came out short)", purpose);
+                return;
+            }
             out.delete();
             if (!part.renameTo(out)) {
                 part.delete();
@@ -443,9 +465,11 @@ public class LauncherActivity extends SDLActivity {
                 return;
             }
             event(EV_VIDEO_PICKED, true, name, purpose);
+            if (!ModSourceDelete.deleteSource(this, u))  // the installed copy is verified: the picked original may go now
+                event(EV_MESSAGE, true, "Installed, but the original file could not be removed, so it stays as a copy.", purpose);
         } catch (Throwable t) {  // never an uncaught exception on the copy thread (a vanished file, a full phone ...)
             Log.w(TAG, "launcher: video copy failed", t);
-            event(EV_VIDEO_PICKED, false, "The video could not be copied: " + t.getMessage(), purpose);
+            event(EV_VIDEO_PICKED, false, "The video could not be moved: " + t.getMessage(), purpose);
         }
     }
 
@@ -474,13 +498,15 @@ public class LauncherActivity extends SDLActivity {
         return dot < 0 ? "" : name.substring(dot).toLowerCase(Locale.ROOT);
     }
 
-    /** Copies the picked songs into dir (lane 286). A "x.part" file first, renamed when whole, so a stopped copy leaves no half song. */
+    /** Moves the picked songs into dir (lane 286). A "x.part" file first, renamed when whole, so a stopped copy leaves no half song.
+     * The picked original is removed only after the native side installs the staged file (jModSourceInstalled); a song that is refused
+     * or cancelled leaves it alone. */
     private void copySongs(ArrayList<Uri> uris, File dir, String purpose) {
         try {
             copySongsImpl(uris, dir, purpose);
         } catch (Throwable t) {  // never an uncaught exception on the copy thread (a null name, a vanished file ...)
             Log.w(TAG, "launcher: song copy crashed", t);
-            event(EV_SONGS_ADDED, false, "The songs could not be copied: " + t, purpose);
+            event(EV_SONGS_ADDED, false, "The songs could not be moved: " + t.getMessage(), purpose);
         }
     }
 
@@ -516,22 +542,32 @@ public class LauncherActivity extends SDLActivity {
                 if (failed == null) failed = name;  failedCount++;
                 continue;
             }
+            long expect = sizeOf(u);
+            if (expect > 0 && part.length() != expect) {  // a stream that ended early: not a whole song
+                part.delete();
+                if (failed == null) failed = name;  failedCount++;
+                continue;
+            }
             if (!stem.isEmpty()) for (String e : SONG_EXTS) new File(dir, stem + e).delete();  // (lane 297b: dir is the theme STAGING folder; the earlier theme in the music folder is replaced by the app only after this file converts)
-            if (part.renameTo(out)) copied++;
-            else { part.delete(); if (failed == null) failed = name;  failedCount++; }
+            if (part.renameTo(out)) {
+                copied++;
+                pendingSourceDelete.put(out.getAbsolutePath(), u);  // removed by jModSourceInstalled once the song is installed
+            } else { part.delete(); if (failed == null) failed = name;  failedCount++; }
         }
         String msg = copied + " song(s) added" + (skipped > 0 ? ", " + skipped + " not a song file (mp3, m4a, wav, flac, ogg, opus, aac, wma)" : "")
                 + (failed != null ? ", " + (failedCount > 1 ? failed + " and " + (failedCount - 1) + " more" : failed) + " failed" : "");
         event(EV_SONGS_ADDED, copied > 0, msg, purpose);  // ok = something was copied (the rest is in the message)
     }
 
-    /** S113 ANDLOGO: copies the picked pictures into dir (jPickLogos). Each file through a ".part" first, renamed when whole. */
+    /** S113 ANDLOGO: moves the picked pictures into dir (jPickLogos). Each file through a ".part" first, renamed when whole. The picked
+     * original is removed only after the native side writes the logo into the save (jModSourceInstalled); a picture that is not picked up
+     * leaves it alone. */
     private void copyLogos(ArrayList<Uri> uris, File dir) {
         try {
             copyLogosImpl(uris, dir);
         } catch (Throwable t) {  // never an uncaught exception on the copy thread (a vanished file, a picture too big to decode ...)
             Log.w(TAG, "launcher: logo copy crashed", t);
-            event(EV_LOGOS_PICKED, false, "The pictures could not be copied: " + t, null);
+            event(EV_LOGOS_PICKED, false, "The pictures could not be moved: " + t.getMessage(), null);
         }
     }
 
@@ -564,6 +600,8 @@ public class LauncherActivity extends SDLActivity {
                     byte[] buf = new byte[1 << 20];
                     for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
                 }
+                long expect = sizeOf(u);
+                if (expect > 0 && part.length() != expect) throw new java.io.IOException("the file came out short");
                 if (!part.renameTo(orig)) throw new java.io.IOException("cannot rename");
                 // The picture the game reads: Android's decoder (JPEG, PNG, WebP, HEIF, GIF, BMP ...), under 2048 px a side, as a PNG.
                 // (S113 ANDLOGO review) ImageDecoder (API 28, the app's minimum), not BitmapFactory: it turns the picture upright by its
@@ -591,6 +629,7 @@ public class LauncherActivity extends SDLActivity {
                 }
                 if (!part.renameTo(png)) throw new java.io.IOException("cannot rename");
                 added++;
+                pendingSourceDelete.put(orig.getAbsolutePath(), u);  // removed by jModSourceInstalled once the logo is in the save
             } catch (Exception e) {
                 Log.w(TAG, "launcher: logo copy failed for " + u, e);
                 part.delete();
@@ -670,25 +709,21 @@ public class LauncherActivity extends SDLActivity {
                 UserFolder.defaultDir().getAbsolutePath()};
     }
 
-    /** how: "download" (Download/WWE 2K14), "pick" (the system's folder picker), "app" (back into the app's own folder). Ends with EV_USER_FOLDER. */
+    /** how: "default" (the WWE 2K14 folder on the phone's storage), "pick" (the system's folder picker). Ends with EV_USER_FOLDER. */
     public void jChangeUserFolder(String how) {
         runOnUiThread(() -> {
-            if ("app".equals(how)) {
-                startMove(null, false);
-                return;
-            }
-            if ("download".equals(how)) {
+            if ("default".equals(how)) {
                 withAccess(UserFolder.defaultDir());
                 return;
             }
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
                     android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents",
-                            "primary:" + android.os.Environment.DIRECTORY_DOWNLOADS));
+                            "primary:"));
             try {
                 startActivityForResult(i, REQ_FOLDER);
             } catch (Exception e) {
                 Log.w(TAG, "launcher: no folder picker", e);
-                event(EV_USER_FOLDER, false, "This phone has no folder picker: use the Download folder instead.", null);
+                event(EV_USER_FOLDER, false, "This phone has no folder picker: use the WWE 2K14 folder instead.", null);
             }
         });
     }
@@ -789,9 +824,9 @@ public class LauncherActivity extends SDLActivity {
             int status = 0;
             HttpURLConnection c = null;
             try {
-                // Session 81 test hook, development builds only (android:debuggable): files/update_test.json is a
+                // Session 81 test hook, development builds only (android:debuggable): update/update_test.json is a
                 // release list as GitHub would answer, so the update screens can be tried without a real release.
-                File test = new File(getExternalFilesDir(null), "update_test.json");
+                File test = new File(updateDir(), "update_test.json");
                 if (isDebuggableBuild() && test.isFile()) {
                     byte[] raw = java.nio.file.Files.readAllBytes(test.toPath());
                     event(EV_UPDATE, true, new String(raw, StandardCharsets.UTF_8), "200");
@@ -821,8 +856,112 @@ public class LauncherActivity extends SDLActivity {
         }, "wwe2k14-update").start();
     }
 
+    // v0.6.0 (driver packs): the feed for one driver repo — its GitHub releases, newest first. Only the driver
+    // repos' API addresses are fetched (the native side asks by repo). Answers EV_DRIVER_FEED with the releases
+    // list; the native side picks the packs for this phone's GPU.
+    private static final String[] DRIVER_FEED_REPOS = {
+            "bmdhacks/armsx2-turnip", "bmdhacks/malisx2", "StevenMXZ/Adreno-Tools-Drivers",
+            "WearyConcern1165/ExynosTools", "JimVulkan/mali-panvk", "JimVulkan/radv-xclipse"};
+
+    public void jFetchDriverFeed(String address) {
+        new Thread(() -> {
+            String body = "";
+            int status = 0;
+            HttpURLConnection c = null;
+            try {
+                boolean allowed = false;
+                for (String repo : DRIVER_FEED_REPOS)
+                    if (address.equals("https://api.github.com/repos/" + repo + "/releases?per_page=5")) allowed = true;
+                if (!allowed) throw new java.io.IOException("unexpected feed address");
+                c = (HttpURLConnection) new URL(address).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(6000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+                c.setRequestProperty("User-Agent", "wwe2k14-launcher-android");
+                status = c.getResponseCode();
+                if (status == 200) {
+                    try (InputStream in = c.getInputStream()) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        byte[] buf = new byte[16384];
+                        for (int n; (n = in.read(buf)) > 0 && out.size() < (4 << 20); ) out.write(buf, 0, n);
+                        body = new String(out.toByteArray(), StandardCharsets.UTF_8);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "launcher: driver feed failed", e);
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            event(EV_DRIVER_FEED, status == 200, body, address);
+        }, "wwe2k14-feed").start();
+    }
+
+    // v0.6.0 (driver packs): one offered pack, downloaded from its project's GitHub release and imported through
+    // DriverImport — the same path as a picked file, into getFilesDir()/drivers/ (internal storage: the external
+    // folders cannot hold code that loads). Only the driver repos' release downloads are allowed. arg =
+    // "ADDRESS SHA256" (SHA256 empty when the release notes carry none: the import's own checks and the driver
+    // trial still watch it). Answers EV_DRIVER_IMPORTED, like a picked file — the launcher then chooses it.
+    public void jDownloadDriver(String arg) {
+        new Thread(() -> {
+            String err = null;
+            DriverImport.Result r = null;
+            File dir = new File(getFilesDir(), "drivers");
+            File zip = new File(dir, ".incoming-driver.zip");
+            HttpURLConnection c = null;
+            try {
+                String[] p = arg.split(" ", 2);
+                if (p.length < 1 || p[0].isEmpty()) throw new java.io.IOException("unexpected download address");
+                String sha = p.length > 1 ? p[1].trim() : "";
+                boolean allowed = false;
+                for (String repo : DRIVER_FEED_REPOS)
+                    if (p[0].startsWith("https://github.com/" + repo + "/releases/download/")) allowed = true;
+                if (!allowed) throw new java.io.IOException("unexpected download address");
+                String file = p[0].substring(p[0].lastIndexOf('/') + 1);
+                dir.mkdirs();
+                c = (HttpURLConnection) new URL(p[0]).openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(20000);
+                c.setRequestProperty("User-Agent", "wwe2k14-launcher-android");
+                int status = c.getResponseCode();
+                if (status != 200) throw new java.io.IOException("GitHub answered " + status);
+                java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                long downloaded = 0;
+                try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(zip)) {
+                    byte[] buf = new byte[65536];
+                    for (int n; (n = in.read(buf)) > 0; ) {
+                        downloaded += n;
+                        if (downloaded > (256L << 20)) throw new java.io.IOException("the driver pack is too big");
+                        out.write(buf, 0, n);
+                        md.update(buf, 0, n);
+                    }
+                }
+                if (!sha.isEmpty()) {
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : md.digest()) hex.append(String.format(Locale.ROOT, "%02x", b));
+                    if (!hex.toString().equalsIgnoreCase(sha))
+                        throw new java.io.IOException("the download did not match the release's checksum; nothing was changed");
+                }
+                try (InputStream in = new java.io.FileInputStream(zip)) {
+                    r = DriverImport.run(in, file, dir);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "launcher: driver download failed", e);
+                err = (e.getMessage() == null ? e.toString() : e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+                zip.delete();
+            }
+            if (r != null) {
+                event(EV_DRIVER_IMPORTED, r.ok, r.message, r.folder);
+            } else {
+                event(EV_DRIVER_IMPORTED, false, err == null ? "The driver could not be downloaded" : err, null);
+            }
+        }, "wwe2k14-driver-dl").start();
+    }
+
     // Session 81 (Jarrod): the launcher installs its own updates. The player presses UPDATE NOW; the APK is downloaded
-    // to Android/data/<package>/files/update/, checked against GitHub's SHA-256 and then handed to Android's own
+    // to 0/WWE2K14/update/, checked against GitHub's SHA-256 and then handed to Android's own
     // installer (one tap on its "Update this app?" screen; the first time the player also allows installs from this
     // app). Updates only install over the same signing key. Any failure is an EV_UPDATE_DOWNLOADED with the reason.
     private static final String UPDATE_PREFIX = "https://github.com/UnknuwProjects/WWE2K14-Android/releases/download/";
@@ -832,8 +971,7 @@ public class LauncherActivity extends SDLActivity {
     }
 
     private File updateDir() {
-        File base = getExternalFilesDir(null);
-        return base == null ? null : new File(base, "update");
+        return new File(filesDir(), "update");
     }
 
     /** arg = "ADDRESS SHA256". Progress goes back as EV_UPDATE_PROGRESS ("done total"). */
@@ -845,13 +983,13 @@ public class LauncherActivity extends SDLActivity {
             HttpURLConnection c = null;
             try {
                 String[] p = arg.split(" ");
-                // (a development build also takes file:/// addresses: a test APK pushed into the app's own folder)
+                // (a development build also takes file:/// addresses: a test APK pushed into the WWE 2K14 folder)
                 if (dir == null || p.length != 2 || !(p[0].startsWith(UPDATE_PREFIX) || (isDebuggableBuild() && p[0].startsWith("file:///")))) throw new java.io.IOException("unexpected download address");
                 dir.mkdirs();
                 if (apk.exists()) apk.delete();
                 InputStream src;
                 long total;
-                if (p[0].startsWith("file:///")) {  // development builds: a file in the app's own folder (test hook)
+                if (p[0].startsWith("file:///")) {  // development builds: a file in the WWE 2K14 folder (test hook)
                     File f = new File(p[0].substring(7));
                     src = new java.io.FileInputStream(f);
                     total = f.length();
@@ -912,7 +1050,7 @@ public class LauncherActivity extends SDLActivity {
                             Uri.parse("package:" + getPackageName())));
                     return;
                 }
-                Uri u = FileShareProvider.uriFor(getExternalFilesDir(null), apk);
+                Uri u = FileShareProvider.uriFor(filesDir(), apk);
                 startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (Exception e) {
@@ -959,7 +1097,7 @@ public class LauncherActivity extends SDLActivity {
     }
 
     /** Session 98 (Arena Viewer phone port): ARENA VIEWER - ViewerActivity (its own process) over the launcher, which stays below. */
-    // Session 98 stage C review: a one-time token in the app's files folder proves the extras come from here (ViewerActivity is
+    // Session 98 stage C review: a one-time token in the WWE 2K14 folder proves the extras come from here (ViewerActivity is
     // exported for adb; it ignores extras without the matching token and deletes the file).
     public void jStartViewer(String[] args, String gameUri) {
         runOnUiThread(() -> {
@@ -968,7 +1106,7 @@ public class LauncherActivity extends SDLActivity {
                 out.write(token.getBytes(StandardCharsets.UTF_8));
             } catch (Exception e) {
                 Log.w(TAG, "launcher: cannot write the viewer's launch token", e);
-                event(EV_MESSAGE, true, "The Arena Viewer could not be started (the app's files folder is not writable).", null);
+                event(EV_MESSAGE, true, "The Arena Viewer could not be started (the WWE 2K14 folder is not writable).", null);
                 return;
             }
             startActivity(new Intent(this, ViewerActivity.class)
@@ -1028,7 +1166,7 @@ public class LauncherActivity extends SDLActivity {
                     for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
                 else if (data.getData() != null) uris.add(data.getData());
                 final String dir = pendingDir;
-                event(EV_MESSAGE, true, "Copying " + uris.size() + " file(s)...", null);
+                event(EV_MESSAGE, true, "Moving " + uris.size() + " file(s)...", null);
                 copiesRunning.incrementAndGet();  // S113 ANDSTORE review: a move waits for it
                 new Thread(() -> {
                     try {
@@ -1101,7 +1239,7 @@ public class LauncherActivity extends SDLActivity {
                 if (uris.isEmpty()) return;
                 final String dir = pendingDir, purpose = pendingStem;
                 if (dir == null) return;
-                event(EV_MESSAGE, true, "Copying " + uris.size() + " song(s)...", null);
+                event(EV_MESSAGE, true, "Moving " + uris.size() + " song(s)...", null);
                 copiesRunning.incrementAndGet();  // S113 ANDSTORE review: a move waits for it
                 new Thread(() -> {
                     try {
@@ -1120,8 +1258,8 @@ public class LauncherActivity extends SDLActivity {
                 else if (data.getData() != null) uris.add(data.getData());
                 final String dir = pendingLogoDir;
                 if (uris.isEmpty() || dir == null) return;
-                event(EV_MESSAGE, true, "Copying " + uris.size() + " picture(s)...", null);
-                new Thread(() -> copyLogos(uris, new File(dir)), "wwe2k14-logos").start();  // (into the app's own folder: no move waits for it)
+                event(EV_MESSAGE, true, "Moving " + uris.size() + " picture(s)...", null);
+                new Thread(() -> copyLogos(uris, new File(dir)), "wwe2k14-logos").start();  // (into the WWE 2K14 folder: no move waits for it)
                 return;
             }
             case REQ_VIDEO: {  // S114 TRONSPHONE (MODS > TRONS)
@@ -1131,7 +1269,7 @@ public class LauncherActivity extends SDLActivity {
                     return;
                 }
                 final Uri uri = data.getData();
-                event(EV_MESSAGE, true, "Copying the video...", null);
+                event(EV_MESSAGE, true, "Moving the video...", null);
                 copiesRunning.incrementAndGet();  // (into the player's files folder, beside titantron: a move of that folder waits for it)
                 new Thread(() -> {
                     try {
@@ -1174,12 +1312,35 @@ public class LauncherActivity extends SDLActivity {
         return 0;
     }
 
+    // The move system: a staged file's absolute path -> the picked original it came from.
+    // The copy thread records it once the staged copy is verified whole; the native side
+    // calls jModSourceInstalled once the file is installed in its final place, and only
+    // then is the original removed. A file that is never installed (refused, cancelled,
+    // the app killed first) simply stays in the map and its original is never touched.
+    private final ConcurrentHashMap<String, Uri> pendingSourceDelete = new ConcurrentHashMap<>();
+
+    /** Called by the native side when a staged mod file is installed: its picked original may go now. */
+    public void jModSourceInstalled(String stagedPath) {
+        Uri uri = stagedPath == null ? null : pendingSourceDelete.remove(stagedPath);
+        if (uri == null && stagedPath != null) {  // the native side may hand back the same file under a rebuilt path: match by name
+            String name = new File(stagedPath).getName();
+            for (String key : pendingSourceDelete.keySet())
+                if (new File(key).getName().equals(name)) { uri = pendingSourceDelete.remove(key); break; }
+        }
+        if (uri == null) return;
+        final Uri src = uri;
+        new Thread(() -> {
+            if (!ModSourceDelete.deleteSource(LauncherActivity.this, src))
+                event(EV_MESSAGE, true, "Installed, but the original file could not be removed, so it stays as a copy.", null);
+        }, "wwe2k14-modmove").start();
+    }
+
     private void copyDlc(ArrayList<Uri> uris, File dir) {
         try {
             copyDlcImpl(uris, dir);
         } catch (Throwable t) {
             Log.w(TAG, "launcher: DLC copy crashed", t);
-            event(EV_DLC_ADDED, false, "The files could not be copied: " + t, null);
+            event(EV_DLC_ADDED, false, "The files could not be moved: " + t.getMessage(), null);
         }
     }
 
@@ -1195,23 +1356,29 @@ public class LauncherActivity extends SDLActivity {
         }
         int copied = 0;
         long bytes = 0;
-        String failed = null;
+        String failed = null, kept = null;  // kept = an original that could not be removed after its install
         for (Uri u : uris) {
             String name = displayName(u).replaceAll("[\\\\/:*?\"<>|]", "_");
             File out = new File(dir, name);
+            long expect = sizeOf(u), written = 0;
             try (InputStream in = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(out)) {
                 if (in == null) throw new java.io.IOException("cannot read");
                 byte[] buf = new byte[1 << 20];
-                for (int n; (n = in.read(buf)) > 0; ) { o.write(buf, 0, n); bytes += n; }
+                for (int n; (n = in.read(buf)) > 0; ) { o.write(buf, 0, n); bytes += n; written += n; }
+                if (expect > 0 && written != expect) throw new java.io.IOException("the file came out short");
                 copied++;
             } catch (Exception e) {
                 Log.w(TAG, "launcher: DLC copy failed for " + u, e);
                 out.delete();
                 failed = name;
+                continue;
             }
+            // The installed copy is verified whole: the picked original may go now.
+            if (!ModSourceDelete.deleteSource(this, u) && kept == null) kept = name;
         }
-        String msg = "Copied " + copied + " of " + uris.size() + " file(s), " + (bytes >> 20) + " MB"
-                + (failed != null ? " (" + failed + " failed)" : "");
+        String msg = "Moved " + copied + " of " + uris.size() + " file(s), " + (bytes >> 20) + " MB"
+                + (failed != null ? " (" + failed + " failed)" : "")
+                + (kept != null ? " (the original of " + kept + " could not be removed, so it stays as a copy)" : "");
         event(EV_DLC_ADDED, failed == null, msg, null);
     }
 }

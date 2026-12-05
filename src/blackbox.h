@@ -86,7 +86,7 @@ inline void Note(const char* format, ...) {
 
 inline void Step(const char* what) { Note("step: %s", what); }
 
-// Once logging is up (the working folder is the app's files folder on Android).
+// Once logging is up (the working folder is the WWE 2K14 folder on Android).
 inline void Open() {
   if (g_open || !REXCVAR_GET(wwe2k14_blackbox)) return;
   std::error_code ec;

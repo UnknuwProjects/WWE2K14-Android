@@ -137,7 +137,7 @@ inline void Install(std::function<void(std::function<void()>)> post_to_ui) {
 }
 
 // Asks GameActivity to bring the launcher back and end this process. Renamed into place, so the poll never sees half a file. The
-// working folder is the app's files folder, as for logs/startup.txt.
+// working folder is the WWE 2K14 folder, as for logs/startup.txt.
 inline void WriteExitRequest(const char* why) {
   if (FILE* f = std::fopen("logs/exit_request.tmp", "wb")) {
     std::fprintf(f, "%s\n", why);

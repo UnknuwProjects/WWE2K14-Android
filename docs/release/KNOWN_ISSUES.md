@@ -73,7 +73,7 @@
   page shows logos 1 to 20 only. The Championship and Arena logo pickers past slot 20 have not been seen yet.
 - The 512 MB memory layout is gone by default (v0.5.0): checked on PC, not yet on a phone. If the game misbehaves with very large mods, add
   `--wwe2k14_mem_unbound=false` in Settings -> Advanced (extra flags) to get the console's layout back, and please send a report.
-- Phones (v0.5.0): your saves, mods and user files move to a WWE 2K14 folder in Downloads (or a folder you pick) on the first start of this
+- Phones (v0.5.0): your saves, mods and user files move to a WWE 2K14 folder on the phone's storage (0/WWE2K14, or a folder you pick) on the first start of this
   version. Checked on my own phone; to be safe, keep a copy of your saves before updating, and send a report if anything is missing afterwards.
 - Phones with Mali graphics (Mali-G610, realme / MediaTek Mali-G57): a black screen from boot on graphics drivers r38 to r44. v0.5.2.1 sets
   the drawing state the way v0.4.5 did on every Mali phone (Arm's own recommended way); not confirmed on such a phone yet. If it

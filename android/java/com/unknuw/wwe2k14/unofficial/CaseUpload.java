@@ -1,4 +1,4 @@
-// wwe2k14 Android port (Session 101, lane 5): uploads case zips from the app's files folder cases\ to the WebDAV address the player typed into
+// wwe2k14 Android port (Session 101, lane 5): uploads case zips from the WWE 2K14 folder cases\ to the WebDAV address the player typed into
 // the report-button dialog (CaseButton). One HTTP PUT per zip with Basic auth, streamed (a zip can be hundreds of MB); a zip that went up is
 // marked with <name>.uploaded beside it and never sent twice. Nothing is uploaded until the player has typed an address; the credentials live in
 // this app's private preferences only. The fallback when there is no address: adb pull of cases\ (tools\android\pull_cases.ps1).

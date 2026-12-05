@@ -208,8 +208,7 @@ public class TronExportService extends Service {
     private long overSince;
 
     private boolean exitRequested() {
-        File files = getExternalFilesDir(null);
-        if (files == null) files = getFilesDir();
+        File files = UserFolder.homeDir(this);
         return new File(new File(files, "logs"), "exit_request.txt").isFile();
     }
 

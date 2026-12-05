@@ -106,6 +106,9 @@ struct Platform {
   // Session 98 (Superstar Importer): several .pac / .zip at once (bulk import; empty = cancelled) and a PNG / JPG picker.
   std::function<std::vector<std::string>()> pick_characters;
   std::function<std::string()> pick_image;
+  // The move system: a picked file is installed in the mods folder (its staged path): the picked original may be removed now.
+  // Null = nobody removes it (the PC build, where the pick reads the original in place: deleting it would destroy the player's file).
+  std::function<void(const std::string&)> source_installed;
   std::function<bool(const fs::path&, std::string&)> recycle;                            // to the Recycle Bin
   std::function<void(const fs::path&)> open_folder;
   std::string recycle_name = "the Recycle Bin";  // where `recycle` puts a file, for the UI (the phone: the app's removed folder)

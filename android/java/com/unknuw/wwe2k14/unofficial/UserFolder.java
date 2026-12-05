@@ -1,18 +1,24 @@
-// wwe2k14 Android port (S113 lane ANDSTORE; Jarrod 2026-12-02: "android 17 made the folder we use for storing data hard to access. I'd like
-// to make it so Android users can choose a folder that holds their saves and mods ... Default would be a created WWE 2K14 folder in their
-// downloads, or they can choose their own"). THE one place that decides where the player's own files live:
-//   - never chosen ("unasked") or kept in the app ("app"): the app's own folder (Android/data/<package>/files), laid out as before:
-//     the save in .local/share/wwe2k14 (the SDK's default user folder, HOME = that folder), photos in "WWE 2K14" (photo mode's default);
-//   - a shared folder of ours, always named WWE 2K14 (Download/WWE 2K14 by default, or one made inside the folder the player picked: rootFor):
-//     saves/, mods/, dlc/, game/, screenshots/, logos/ (S113 ANDLOGO) and the marker .wwe2k14-root.
-// The app's working data (launcher settings, logs, reports, the shader and pipeline caches, tron previews, update downloads, markers)
-// stays in the app's own folder either way. The native code opens files by path, so a shared folder needs "All files access"
-// (MANAGE_EXTERNAL_STORAGE, Android 11+; WRITE_EXTERNAL_STORAGE on Android 9 / 10).
+// wwe2k14 Android port (storage move; the S113 ANDSTORE folder the player could choose is folded into one home):
+// THE one place that decides where the player's own files live. One root, on the phone's own storage:
+//   - Environment.getExternalStorageDirectory()/WWE 2K14 (0/WWE2K14) by default, or a folder the player picked (rootFor),
+//     which is still honored as an override. The working folder and the player-data folder are the same resolved root
+//     (UserFolder.homeDir): the old split between the app's own folder and a shared folder is gone.
+//   - under that root: .launcher/ (the choice, the move journal, the migration journal and marker), logs/, update/, saves/
+//     (the game saves; --user_data_root) with saves/cache/ (the shader and pipeline caches; --cache_root; never moved),
+//     mods/, dlc/, game/ (default.xex, pac/, movies/, sound/), screenshots/, logos/, trons/ (+ trons_pending.txt),
+//     touch_layout.txt, launcher_settings.json, args.txt, viewer_args.txt, the viewer launch token, precompile_return.txt,
+//     driver_trial, driver_ask, rung.txt, save_snapshots/, cases/.
+// The drivers folder is NOT here: player-imported drivers stay in getFilesDir()/drivers/ (internal storage), because external
+// storage is mounted noexec and a .so there cannot load. Nothing in this file puts a driver pack under the new root.
+// The native code opens files by path, so a folder on shared storage needs "All files access" (MANAGE_EXTERNAL_STORAGE,
+// Android 11+; WRITE_EXTERNAL_STORAGE on Android 9 / 10).
 // Readers: LauncherActivity.jUserFolder (the phone launcher, mobile_main.cpp SaveDir / ModsDir / DlcDir / UsbGameDir) and
 // GameActivity (addGameArgs: the game's --user_data_root, --cache_root and --wwe2k14_photo_dir).
-// The choice: user_folder.txt in the app's own folder (one line: "app" or the shared folder's path). A move that has not finished:
-// user_folder_move.txt (its target, the items it took on, then the originals to delete once the choice is written), finished by the next
-// launcher start (LauncherActivity.onCreate) if the app was killed.
+// The choice: user_folder.txt in .launcher/ inside the DEFAULT root (a fixed path, always findable; one line: "default" or the
+// picked folder's path). A move that has not finished: user_folder_move.txt beside it (its target, the items it took on, then
+// the originals to delete once the choice is written), finished by the next launcher start (LauncherActivity.onCreate) if the
+// app was killed. Phones on the old layout are moved over once by migrateIfNeeded (see there): the legacy app folder and the
+// old Download/WWE 2K14, newer wins per file, nothing deleted until its destination copy is verified.
 package com.unknuw.wwe2k14.unofficial;
 
 import android.Manifest;
@@ -45,25 +51,42 @@ import java.util.Set;
 
 final class UserFolder {
     private static final String TAG = "wwe2k14";
-    static final String APP = "app";
-    private static final String CHOICE_FILE = "user_folder.txt", MOVE_FILE = "user_folder_move.txt", STAGING = ".moving";
+    static final String DEFAULT = "default";
+    private static final String CHOICE_FILE = "user_folder.txt", MOVE_FILE = "user_folder_move.txt",
+            MIGRATION_FILE = "migration.txt", MIGRATED = "migrated", STAGING = ".moving";
+    private static final int MIGRATION_VERSION = 1;
     // (S113 review, main session decision 6) A shared files folder is always one of ours: named WWE 2K14, with this marker in it.
     private static final String ROOT_NAME = "WWE 2K14", MARKER = ".wwe2k14-root";
+    private static final String STATE_DIR = ".launcher";
     // The journal's lines after its first (the target): an item this move took on, an original to delete once the choice is written.
     private static final String ITEM = "item ", DELETE = "delete ";
-    // Each of the player's items: its name in the app's own folder, its name in a shared folder.
+    // Each of the player's items: the same name on both sides of a move now (the old app-folder names live in OLD_ITEMS, for the
+    // migration only). "logos" stays one of the items (S113 ANDLOGO: 2K14_LOGO<N>.<ext>, each imported logo's picked file).
     private static final String[][] ITEMS = {
+        {"saves", "saves"},
+        {"mods", "mods"},
+        {"dlc", "dlc"},
+        {"game", "game"},
+        {"screenshots", "screenshots"},
+        {"logos", "logos"},
+    };
+    // The same items as they were named in the app's own folder before the storage move: the save in .local/share/wwe2k14 (the SDK's
+    // default user folder) and the photos in "WWE 2K14" (photo mode's default). Only the migration reads these names.
+    private static final String[][] OLD_ITEMS = {
         {".local/share/wwe2k14", "saves"},
         {"mods", "mods"},
         {"dlc", "dlc"},
         {"game", "game"},
         {"WWE 2K14", "screenshots"},
-        {"logos", "logos"},  // S113 ANDLOGO: 2K14_LOGO<N>.<ext>, each imported logo's picked file (phone launcher logos_group.inc)
+        {"logos", "logos"},
     };
     private static final int SAVES = 0, PHOTOS = 4;
-    // The shader / pipeline caches: the SDK keeps them in <save folder>/cache unless told; they stay in the app's own folder (addGameArgs
-    // passes --cache_root there), so a move never carries them and the shader precompile's stamp stays true.
+    // The shader / pipeline caches: the SDK keeps them in <save folder>/cache; they live in <root>/saves/cache now (addGameArgs passes
+    // --cache_root there), so a move never carries them and the shader precompile's stamp stays true.
     private static final String CACHE = "cache";
+    // A merge's outcome: done, or put off until the next start (a source that cannot be read, a copy that did not verify, or not
+    // enough free storage for the copy).
+    private static final int MERGE_OK = 0, MERGE_DEFER = 1, MERGE_NOSPACE = 2;
 
     interface Progress { void at(long done, long total); }
 
@@ -75,20 +98,31 @@ final class UserFolder {
 
     private UserFolder() {}
 
-    static File appDir(Context c) {
-        File f = c.getExternalFilesDir(null);
-        return f != null ? f : c.getFilesDir();
+    /** The folder offered first: WWE 2K14 on the phone's own storage (0/WWE2K14). */
+    static File defaultDir() {
+        return new File(Environment.getExternalStorageDirectory(), ROOT_NAME);
     }
 
-    /** The shared folder offered first: Download/WWE 2K14 on the phone's own storage. */
-    static File defaultDir() {
+    /** The old default (Download/WWE 2K14): a migration source only, never the home anymore. */
+    private static File oldDownloadDir() {
         return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), ROOT_NAME);
+    }
+
+    /** The state folder: .launcher/ inside the default root, so the choice is always findable however the home moved. */
+    static File stateDir() {
+        return new File(defaultDir(), STATE_DIR);
+    }
+
+    /** The app's own folder before the storage move: only the migration reads it (the old choice, journal and files). */
+    private static File legacyAppDir(Context c) {
+        File f = c.getExternalFilesDir(null);
+        return f != null ? f : c.getFilesDir();
     }
 
     /**
      * (S113 review, main session decision 6) The files folder for a folder the player picked: never the picked folder itself (its own
      * game / mods / saves / dlc / screenshots folders, Pictures' or DCIM's Screenshots among them, would be merged into and carried away
-     * by a later move back into the app) but a WWE 2K14 folder made inside it, as the Download default is; the picked folder itself only
+     * by a later move back to the default) but a WWE 2K14 folder made inside it, as the default is; the picked folder itself only
      * when it already is a files folder of ours (it holds the marker).
      */
     static File rootFor(File picked) {
@@ -96,11 +130,11 @@ final class UserFolder {
         return new File(picked, MARKER).isFile() ? picked : new File(picked, ROOT_NAME);
     }
 
-    /** null = never chosen; "app"; or a shared folder's path. */
-    static String choice(Context c) { return readLine(new File(appDir(c), CHOICE_FILE)); }
+    /** null = never chosen; "default"; or a picked folder's path. Read from the state folder (migrateIfNeeded re-homes the old one). */
+    static String choice(Context c) { return readLine(new File(stateDir(), CHOICE_FILE)); }
 
-    /** The target of a move that has not finished ("app" = back into the app's folder), or null. */
-    static String moving(Context c) { return readLine(new File(appDir(c), MOVE_FILE)); }
+    /** The target of a move that has not finished ("default" = back to the default folder), or null. */
+    static String moving(Context c) { return readLine(new File(stateDir(), MOVE_FILE)); }
 
     /** May the app open files by path in shared storage? */
     static boolean allowed(Context c) {
@@ -108,33 +142,38 @@ final class UserFolder {
         return c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private static boolean isShared(String choice) { return choice != null && !choice.equals(APP); }
+    private static boolean isShared(String choice) { return choice != null && !choice.equals(DEFAULT); }
+
+    /** The one root: the default folder, or the folder the player picked. Runs the storage migration first. */
+    static File homeDir(Context c) {
+        migrateIfNeeded(c);
+        String ch = choice(c);
+        return isShared(ch) ? new File(ch) : defaultDir();
+    }
 
     /** The folder that holds mods/, dlc/ and game/. */
-    static File root(Context c) {
-        String ch = choice(c);
-        return isShared(ch) ? new File(ch) : appDir(c);
-    }
+    static File root(Context c) { return homeDir(c); }
 
     private static File item(File root, boolean shared, int k) { return new File(root, ITEMS[k][shared ? 1 : 0]); }
 
-    static File saves(Context c) { String ch = choice(c); return item(root(c), isShared(ch), SAVES); }
-    static File photos(Context c) { String ch = choice(c); return item(root(c), isShared(ch), PHOTOS); }
-    static File cache(Context c) { return new File(item(appDir(c), false, SAVES), CACHE); }
+    static File saves(Context c) { return new File(homeDir(c), ITEMS[SAVES][1]); }
+    static File photos(Context c) { return new File(homeDir(c), ITEMS[PHOTOS][1]); }
+    static File cache(Context c) { return new File(saves(c), CACHE); }
 
-    /** "unasked", "app", "shared", "moving" (a move has not finished) or "lost" (the shared folder or All files access is gone). */
+    /** "unasked", "default", "shared" (a picked folder), "moving" (a move has not finished) or "lost" (the picked folder or All files access is gone). */
     static String state(Context c) {
+        migrateIfNeeded(c);
         if (moving(c) != null) return "moving";
         String ch = choice(c);
         if (ch == null) return "unasked";
-        if (!isShared(ch)) return APP;
+        if (!isShared(ch)) return DEFAULT;
         File r = new File(ch);
         return allowed(c) && r.isDirectory() && r.canWrite() ? "shared" : "lost";
     }
 
     /**
-     * Every game run (GameActivity): the game's save folder, its caches (where they always were) and photo mode's folder. A run that
-     * names its own save (the launcher's diagnostics: a save of their own) keeps the SDK's defaults beside it, as before.
+     * Every game run (GameActivity): the game's save folder, its caches and photo mode's folder. A run that names its own save
+     * (the launcher's diagnostics: a save of their own) keeps the SDK's defaults beside it, as before.
      */
     static void addGameArgs(Context c, List<String> list) {
         if (has(list, "--user_data_root=")) return;
@@ -149,7 +188,7 @@ final class UserFolder {
     }
 
     /**
-     * The system folder picker's answer (ACTION_OPEN_DOCUMENT_TREE) as a path: the phone's own storage ("primary:Download/WWE 2K14") or an
+     * The system folder picker's answer (ACTION_OPEN_DOCUMENT_TREE) as a path: the phone's own storage ("primary:WWE2K14") or an
      * SD card ("1234-ABCD:Games"). null = a place with no path (a cloud or app provider). The files folder in it is rootFor's.
      */
     static File fromTree(Context c, Uri tree) {
@@ -179,7 +218,277 @@ final class UserFolder {
     }
 
     /**
-     * Moves the player's items to `target` (null = back into the app's own folder) and makes it the choice. Never a merge (S113 review,
+     * Moves the player's files out of the old layout (the app's own folder, and the old Download/WWE 2K14) into the one root, once.
+     * Trigger: the first homeDir() call (the marker is the fast path: it exists, return at once) and an explicit call at the top of
+     * each activity's onCreate. Idempotent: every later start finds the marker and does nothing, and a run cut short leaves no marker,
+     * so the next start picks up where it stopped. Sources: the legacy app folder and the old Download folder when they exist.
+     * A picked folder is preserved, not moved: only the working files (launcher settings, logs, and the rest of the app folder that is
+     * not a player item) move then, into that folder, and the choice is re-homed to the state folder. An old "app" choice, and a choice
+     * naming the old Download folder, both become "default".
+     * Merge rule (unlike a user move, which never merges): per file, newer wins by lastModified, then size; equal size and mtime means
+     * already moved. A newer destination is kept and the source copy dropped (logged); a newer source overwrites it. No source file is
+     * deleted until its destination copy is verified (size and mtime match, or a newer destination was kept). Renames where the storage
+     * allows, else copies (free space checked first: the copy's size plus 64 MB headroom). The shader cache never moves: after a
+     * successful migration its old copy is deleted (the new root's cache is rebuilt by the shader precompile), so nothing of ours
+     * stays in the old app folder. An old move journal in the app's folder is folded first: committed (its target is the choice), its
+     * DELETE lines name originals to delete now; otherwise its target is one more merge source, and its ITEM lines mark the content
+     * that already arrived there. A source that exists but cannot be read (no All files access for Download) is deferred, not forced:
+     * what is readable still moves, no marker is written, and the next start retries it. A fresh install has no old locations, so the
+     * marker is written at once and the choice stays unset ("unasked"). Returns true when the migration is done (or was already done).
+     */
+    static synchronized boolean migrateIfNeeded(Context c) {
+        File state = stateDir();
+        File marker = new File(state, MIGRATED);
+        if (marker.isFile()) return true;
+        if (!state.isDirectory() && !state.mkdirs()) {
+            Log.w(TAG, "user folder: cannot make " + state + ": the move of your files waits for the next start");
+            return false;
+        }
+        File app = legacyAppDir(c);
+        File download = oldDownloadDir();
+        List<String> journal = new ArrayList<>();
+        journal.add("migration " + MIGRATION_VERSION);
+        // The choice, re-homed: the old "app" (and the old Download folder) is the default now; a folder the player picked is kept.
+        String ch = readLine(new File(state, CHOICE_FILE));
+        if (ch == null) {
+            String old = readLine(new File(app, CHOICE_FILE));
+            if (old != null) {
+                ch = "app".equals(old) || sameFile(new File(old), download) ? DEFAULT : old;
+                if (!writeLine(new File(state, CHOICE_FILE), ch)) {
+                    Log.w(TAG, "user folder: cannot write the choice in " + state + ": migration waits for the next start");
+                    return false;
+                }
+            }
+        }
+        File dest = isShared(ch) ? new File(ch) : defaultDir();
+        if (!dest.isDirectory() && !dest.mkdirs()) {
+            Log.w(TAG, "user folder: cannot make " + dest + ": migration waits for the next start");
+            return false;
+        }
+        journal.add("choice " + (ch == null ? "unasked" : ch));
+        journal.add("root " + dest.getAbsolutePath());
+        // An old move journal in the app's folder: fold it in first. Committed (its target is the choice): its originals are deleted
+        // now; otherwise its target is one more merge source, and the items it lists already arrived there.
+        Set<Integer> arrived = new HashSet<>();
+        File extra = null;
+        List<String> oldJournal = readLines(new File(app, MOVE_FILE));
+        String oldChoice = readLine(new File(app, CHOICE_FILE));
+        if (!oldJournal.isEmpty()) {
+            String oldTarget = oldJournal.get(0);
+            if (oldTarget.equals(oldChoice)) {
+                int n = 0;
+                for (String l : oldJournal)
+                    if (l.startsWith(DELETE)) {
+                        deleteTree(new File(l.substring(DELETE.length())));
+                        n++;
+                    }
+                new File(app, MOVE_FILE).delete();
+                journal.add("folded committed move journal (" + n + " original(s) deleted)");
+                Log.i(TAG, "user folder: an old move's clean-up finished during migration (" + n + " original(s) deleted)");
+            } else {
+                extra = "app".equals(oldTarget) ? app : new File(oldTarget);
+                for (String l : oldJournal)
+                    if (l.startsWith(ITEM)) {
+                        try {
+                            arrived.add(Integer.parseInt(l.substring(ITEM.length()).trim()));
+                        } catch (NumberFormatException ignored) {
+                            // a hand-edited journal line: the target is still a source, the item just is not marked arrived
+                        }
+                    }
+                journal.add("folded uncommitted move journal: " + oldTarget + " is one more source (arrived: " + arrived + ")");
+            }
+        }
+        // The sources, each merged newer-wins: the app's folder (old names), the old Download folder, the old move's target.
+        // (The merge never refuses: a newer destination is kept, so "arrived" only records which of the old target's content is ours.)
+        int r = mergeSource(app, dest, OLD_ITEMS, journal);
+        if (r == MERGE_OK) r = mergeSource(download, dest, ITEMS, journal);
+        if (r == MERGE_OK && extra != null && !sameFile(extra, app)) r = mergeSource(extra, dest, ITEMS, journal);
+        boolean deferred = r != MERGE_OK;
+        if (r == MERGE_NOSPACE) {
+            journal.add("deferred: not enough free storage for the copy");
+            Log.w(TAG, "user folder: migration waits for the next start: not enough free storage for the copy");
+        }
+        if (!deferred) {
+            new File(app, MOVE_FILE).delete();  // the old journal is folded; the choice lives in the state folder now
+            new File(app, CHOICE_FILE).delete();
+            // The old shader cache is never read again (the new root's cache is rebuilt by the shader precompile), so it is
+            // deleted with the move: nothing of ours stays in the old app folder.
+            File oldSave = new File(app, OLD_ITEMS[SAVES][0]);
+            deleteTree(new File(oldSave, CACHE));
+            deleteEmptyDirs(oldSave);
+            // The root is a files folder of ours now: the marker says so (rootFor, and a later pick of this folder).
+            try (OutputStream o = new FileOutputStream(new File(dest, MARKER))) {
+                o.write("WWE 2K14 files folder (the app's saves, mods, DLC, game folder, screenshots)\n"
+                        .getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                Log.w(TAG, "user folder: cannot write the marker in " + dest, e);
+            }
+            journal.add("done");
+        } else {
+            journal.add("deferred: will retry at the next start");
+        }
+        writeLines(new File(state, MIGRATION_FILE), journal);
+        if (deferred) return false;
+        if (!writeLine(marker, String.valueOf(MIGRATION_VERSION))) {
+            Log.w(TAG, "user folder: cannot write the marker in " + state + ": migration waits for the next start");
+            return false;
+        }
+        Log.i(TAG, "user folder: moved into " + dest + " (choice " + (ch == null ? "unasked" : ch) + ")");
+        return true;
+    }
+
+    // One merge source: the player's items under their names in that source, then every other top-level entry (the working files:
+    // launcher settings, logs, and the rest) except the choice, the old journal, the marker and stopped copies. A source that is not
+    // there is nothing to do; one that is there but cannot be read defers the whole migration (its files stay put for the next start).
+    // The destination is never inside a source (merging would chase its own tail), and never the source itself.
+    private static int mergeSource(File srcRoot, File dest, String[][] mapping, List<String> journal) {
+        if (!srcRoot.exists()) return MERGE_OK;
+        if (!srcRoot.isDirectory() || !srcRoot.canRead() || srcRoot.listFiles() == null) {
+            Log.i(TAG, "user folder: migration waits for " + srcRoot + ": it is there but cannot be read "
+                    + "(All files access may be off); it will be retried at the next start");
+            journal.add("deferred source (not readable): " + srcRoot.getAbsolutePath());
+            return MERGE_DEFER;
+        }
+        try {
+            String s = srcRoot.getCanonicalPath(), d = dest.getCanonicalPath();
+            if (s.equals(d) || d.startsWith(s + File.separator)) return MERGE_OK;
+        } catch (IOException e) {
+            return MERGE_DEFER;
+        }
+        Set<String> itemTop = new HashSet<>();
+        for (int k = 0; k < mapping.length; k++) {
+            String from = mapping[k][0];
+            File src = new File(srcRoot, from);
+            if (!src.exists()) continue;
+            int slash = from.indexOf('/');
+            itemTop.add(slash < 0 ? from : from.substring(0, slash));
+            int r = mergeItem(src, new File(dest, mapping[k][1]), dest, journal, k == SAVES);
+            if (r != MERGE_OK) return r;
+        }
+        File[] kids = srcRoot.listFiles();
+        if (kids == null) return MERGE_DEFER;
+        for (File kid : kids) {
+            String name = kid.getName();
+            if (itemTop.contains(name) || name.equals(CHOICE_FILE) || name.equals(MOVE_FILE) || name.equals(MARKER)
+                    || name.endsWith(STAGING) || name.endsWith(".tmp")) continue;
+            int r = mergeOne(kid, new File(dest, name), dest, journal);
+            if (r != MERGE_OK) return r;
+        }
+        return MERGE_OK;
+    }
+
+    // One player item. The save keeps its cache behind: the cache is merged child by child, skipping "cache", so it never moves.
+    private static int mergeItem(File src, File dst, File destRoot, List<String> journal, boolean keepCache) {
+        if (keepCache && src.isDirectory()) {
+            if (!dst.isDirectory() && !dst.mkdirs()) return MERGE_DEFER;
+            File[] kids = src.listFiles();
+            if (kids == null) return MERGE_DEFER;
+            for (File kid : kids) {
+                if (kid.getName().equals(CACHE)) continue;
+                int r = mergeOne(kid, new File(dst, kid.getName()), destRoot, journal);
+                if (r != MERGE_OK) return r;
+            }
+            return MERGE_OK;  // the source folder stays, holding the cache that never moved
+        }
+        return mergeOne(src, dst, destRoot, journal);
+    }
+
+    // Merges one file or folder into its destination, newer wins per file. Renames where the storage allows, else copies (free space
+    // checked first: the copy plus 64 MB headroom). A source file is deleted only once its destination copy is verified (size and
+    // mtime match, or a newer destination was kept); a copy that does not verify defers the migration, the source untouched.
+    private static int mergeOne(File src, File dst, File destRoot, List<String> journal) {
+        if (src.isDirectory()) {
+            if (!dst.exists()) {
+                if (src.renameTo(dst)) return MERGE_OK;
+                long need = sizeOf(src);
+                if (destRoot.getUsableSpace() < need + (64L << 20)) return MERGE_NOSPACE;
+                if (!copyVerified(src, dst, need)) return MERGE_DEFER;
+                deleteTree(src);
+                return MERGE_OK;
+            }
+            if (!dst.isDirectory()) {
+                Log.w(TAG, "user folder: migration waits: " + src + " is a folder but " + dst + " is a file");
+                return MERGE_DEFER;
+            }
+            File[] kids = src.listFiles();
+            if (kids == null) return MERGE_DEFER;
+            for (File kid : kids) {
+                int r = mergeOne(kid, new File(dst, kid.getName()), destRoot, journal);
+                if (r != MERGE_OK) return r;
+            }
+            deleteEmptyDirs(src);
+            return MERGE_OK;
+        }
+        if (dst.exists() && !dst.isFile()) {
+            Log.w(TAG, "user folder: migration waits: " + src + " is a file but " + dst + " is a folder");
+            return MERGE_DEFER;
+        }
+        if (!dst.exists()) {
+            if (src.renameTo(dst)) return MERGE_OK;
+            if (destRoot.getUsableSpace() < src.length() + (64L << 20)) return MERGE_NOSPACE;
+            if (!copyVerified(src, dst, src.length())) return MERGE_DEFER;
+            src.delete();
+            return MERGE_OK;
+        }
+        if (src.length() == dst.length() && src.lastModified() == dst.lastModified()) return dropSource(src, dst, "already moved");
+        if (src.lastModified() > dst.lastModified()
+                || (src.lastModified() == dst.lastModified() && src.length() > dst.length())) {
+            if (!copyVerified(src, dst, src.length())) return MERGE_DEFER;
+            src.delete();
+            return MERGE_OK;
+        }
+        return dropSource(src, dst, "the destination is newer");
+    }
+
+    // The destination already holds this file (or a newer one): the source copy is dropped, said in the log.
+    private static int dropSource(File src, File dst, String why) {
+        Log.i(TAG, "user folder: migration kept " + dst + " (" + why + "); dropped the source copy " + src);
+        src.delete();
+        return MERGE_OK;
+    }
+
+    // Copies a file or folder beside its destination, then renames it over, and checks the copy holds what the source holds (size and
+    // mtime, per file). The source is untouched either way; false means the copy did not verify (or could not be made).
+    private static boolean copyVerified(File src, File dst, long need) {
+        File part = staging(dst);
+        deleteTree(part);
+        try {
+            copyTree(src, part, new byte[1 << 20], new long[] {0}, need, null);
+            Files.move(part.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "user folder: migration could not copy " + src + " to " + dst, e);
+            deleteTree(part);
+            return false;
+        }
+        if (!verifyTree(src, dst)) {
+            Log.w(TAG, "user folder: migration copy did not verify: " + src + " -> " + dst);
+            return false;
+        }
+        return true;
+    }
+
+    // Do the two trees hold the same files (size and mtime per file)? A folder's own mtime is not compared (a copy remakes it).
+    private static boolean verifyTree(File src, File dst) {
+        if (src.isDirectory()) {
+            if (!dst.isDirectory()) return false;
+            File[] kids = src.listFiles();
+            if (kids == null) return false;
+            for (File kid : kids) if (!verifyTree(kid, new File(dst, kid.getName()))) return false;
+            return true;
+        }
+        return dst.isFile() && dst.length() == src.length() && dst.lastModified() == src.lastModified();
+    }
+
+    private static boolean sameFile(File a, File b) {
+        try {
+            return a.getCanonicalPath().equals(b.getCanonicalPath());
+        } catch (IOException e) {
+            return a.getAbsolutePath().equals(b.getAbsolutePath());
+        }
+    }
+
+    /**
+     * Moves the player's items to `target` (null = back to the default folder) and makes it the choice. Never a merge (S113 review,
      * main session decision 7): an item with content in both places stops the move before anything changes, naming every such item; an
      * item ours lacks is used as the target has it; an item only ours has moves. Renames where the storage allows, else copies (free space
      * checked first). The journal holds the target, the items taken on, and (written just before the choice) the originals to delete; the
@@ -187,9 +496,10 @@ final class UserFolder {
      * by this run or by the next start (decision 8). resume = finishing a move an app kill interrupted (LauncherActivity.onCreate).
      */
     static synchronized Result move(Context c, File target, boolean resume, Progress progress) {
-        File app = appDir(c);
-        File journal = new File(app, MOVE_FILE);
-        String to = target == null ? APP : target.getAbsolutePath();
+        migrateIfNeeded(c);
+        File state = stateDir();
+        File journal = new File(state, MOVE_FILE);
+        String to = target == null ? DEFAULT : target.getAbsolutePath();
         List<String> lines = readLines(journal);
         if (resume) {
             // (review) A resume finishes a move whose journal is still there. Two resumes can be queued on this lock (an activity rebuilt
@@ -198,11 +508,11 @@ final class UserFolder {
             // (decision 8) The choice is already the target: the move happened; what is left is deleting the originals it lists.
             if (lines.get(0).equals(choice(c))) return cleanUp(journal, lines);
         } else if (!writeLines(journal, Collections.singletonList(to))) {
-            return new Result(false, "The app's own folder is not writable: nothing was moved.");
+            return new Result(false, "The WWE 2K14 folder is not writable: nothing was moved.");
         }
         Result r;
         try {
-            r = moveImpl(c, app, journal, target, resume ? lines : null, progress);
+            r = moveImpl(c, state, journal, target, resume ? lines : null, progress);
         } catch (Throwable t) {  // (never an uncaught exception on the move thread)
             Log.w(TAG, "user folder: move failed", t);
             r = new Result(false, "The move stopped (" + t + "). Nothing was changed.");
@@ -225,29 +535,27 @@ final class UserFolder {
                                       : "");
     }
 
-    private static Result moveImpl(Context c, File app, File journal, File target, List<String> resumed, Progress progress)
+    private static Result moveImpl(Context c, File state, File journal, File target, List<String> resumed, Progress progress)
             throws IOException {
-        String from = choice(c), to = target == null ? APP : target.getAbsolutePath();
+        String from = choice(c), to = target == null ? DEFAULT : target.getAbsolutePath();
         boolean fromShared = isShared(from), toShared = target != null;
-        File fromRoot = fromShared ? new File(from) : app, toRoot = toShared ? target : app;
-        if (toShared) {
-            if (!allowed(c)) return new Result(false, "All files access is off: your files stay where they are.");
-            if (!toRoot.isDirectory() && !toRoot.mkdirs()) return new Result(false, "Could not make the folder " + toRoot + ".");
-            File probe = new File(toRoot, ".wwe2k14_probe");
-            try (OutputStream o = new FileOutputStream(probe)) {
-                o.write('1');
-            } catch (IOException e) {
-                return new Result(false, "The app cannot write in " + toRoot + " (" + e.getMessage() + "). Choose another folder.");
-            }
-            probe.delete();
+        File fromRoot = fromShared ? new File(from) : defaultDir(), toRoot = toShared ? target : defaultDir();
+        if (!allowed(c)) return new Result(false, "All files access is off: your files stay where they are.");
+        if (!toRoot.isDirectory() && !toRoot.mkdirs()) return new Result(false, "Could not make the folder " + toRoot + ".");
+        File probe = new File(toRoot, ".wwe2k14_probe");
+        try (OutputStream o = new FileOutputStream(probe)) {
+            o.write('1');
+        } catch (IOException e) {
+            return new Result(false, "The app cannot write in " + toRoot + " (" + e.getMessage() + "). Choose another folder.");
         }
+        probe.delete();
         String a = fromRoot.getCanonicalPath(), b = toRoot.getCanonicalPath();
-        if (fromShared == toShared && a.equals(b)) {
-            commit(app, target);
+        if (a.equals(b)) {
+            commit(target);
             journal.delete();
-            return new Result(true, toShared ? "Your files are in " + toRoot + "." : "Your files stay in the app's own folder.");
+            return new Result(true, "Your files are in " + toRoot + ".");
         }
-        if (toShared && (b.startsWith(a + File.separator) || (fromShared && a.startsWith(b + File.separator))))
+        if (b.startsWith(a + File.separator) || a.startsWith(b + File.separator))
             return new Result(false, "Choose a folder outside the one your files are in now: nothing was changed.");
         boolean unreachable = fromShared && !fromRoot.isDirectory();
 
@@ -263,8 +571,8 @@ final class UserFolder {
         List<Integer> items = new ArrayList<>();
         for (int k = 0; k < ITEMS.length; k++) {
             File src = item(fromRoot, fromShared, k), dst = item(toRoot, toShared, k);
-            boolean keepCache = k == SAVES && !fromShared;  // the caches stay in the app's own folder
-            boolean srcHas = present(src, keepCache), dstHas = present(dst, k == SAVES && !toShared);
+            boolean keepCache = k == SAVES;  // the caches stay where they are, in the old root's saves/cache
+            boolean srcHas = present(src, keepCache), dstHas = present(dst, k == SAVES);
             if (!srcHas) {  // nothing of ours: the target's, if any, is used as it is (or, resuming, is ours that arrived)
                 if (dstHas && !ours.contains(k)) used.add(ITEMS[k][1]);
                 continue;
@@ -299,7 +607,7 @@ final class UserFolder {
         List<String> plan = new ArrayList<>();
         plan.add(to);
         for (int k : items) plan.add(ITEM + k);
-        if (!writeLines(journal, plan)) return new Result(false, "The app's own folder is not writable: nothing was moved.");
+        if (!writeLines(journal, plan)) return new Result(false, "The WWE 2K14 folder is not writable: nothing was moved.");
 
         // Renames first (the same storage: instant); what cannot be renamed is copied. Until the choice is written every way out (a
         // failure, an exception, the choice itself not written) puts back the renames and deletes the copies (the finally below): the
@@ -335,8 +643,8 @@ final class UserFolder {
             List<String> last = new ArrayList<>(plan);
             for (File[] op : copy) last.add(DELETE + op[0].getAbsolutePath());
             for (File f : arrived) last.add(DELETE + f.getAbsolutePath());
-            if (!writeLines(journal, last)) throw new IOException("could not write the journal in " + app);
-            commit(app, target);
+            if (!writeLines(journal, last)) throw new IOException("could not write the journal in " + state);
+            commit(target);
             committed = true;
         } catch (IOException e) {
             Log.w(TAG, "user folder: move failed", e);
@@ -352,28 +660,28 @@ final class UserFolder {
         for (File f : arrived) deleteTree(f);
         for (int k = 0; k < ITEMS.length; k++) {
             File src = item(fromRoot, fromShared, k);
-            if (!(k == SAVES && !fromShared)) deleteEmptyDirs(src);  // (the app's save folder keeps its cache)
+            if (k != SAVES) deleteEmptyDirs(src);  // (the old save folder keeps its cache)
         }
         journal.delete();
-        Log.i(TAG, "user folder: now " + (toShared ? toRoot : "the app's own folder") + ": " + ops.size() + " moved (" + copy.size()
+        Log.i(TAG, "user folder: now " + toRoot + ": " + ops.size() + " moved (" + copy.size()
                 + " copied, " + (need >> 20) + " MB), " + arrived.size() + " arrived before, " + used.size() + " used as found");
-        StringBuilder msg = new StringBuilder(toShared ? "Your files are now in " + toRoot + "." : "Your files are back in the app's own folder.");
+        StringBuilder msg = new StringBuilder("Your files are now in " + toRoot + ".");
         if (unreachable) msg.append(" Nothing came from ").append(fromRoot).append(": it could not be reached, so whatever is there stays there.");
         if (!used.isEmpty()) msg.append(" Already there and used as they are: ").append(String.join(", ", used)).append(".");
         return new Result(true, msg.toString());
     }
 
-    // The choice written (the move's commit point); a shared folder gets the marker that makes it a files folder of ours first.
-    private static void commit(File app, File target) throws IOException {
-        if (target != null)
-            try (OutputStream o = new FileOutputStream(new File(target, MARKER))) {
-                o.write("WWE 2K14 files folder (the app's saves, mods, DLC, game folder, screenshots)\n".getBytes(StandardCharsets.UTF_8));
-            }
-        if (!writeLine(new File(app, CHOICE_FILE), target == null ? APP : target.getAbsolutePath()))
-            throw new IOException("could not write the choice in " + app);
+    // The choice written (the move's commit point); a root gets the marker that makes it a files folder of ours first.
+    private static void commit(File target) throws IOException {
+        File root = target == null ? defaultDir() : target;
+        try (OutputStream o = new FileOutputStream(new File(root, MARKER))) {
+            o.write("WWE 2K14 files folder (the app's saves, mods, DLC, game folder, screenshots)\n".getBytes(StandardCharsets.UTF_8));
+        }
+        if (!writeLine(new File(stateDir(), CHOICE_FILE), target == null ? DEFAULT : target.getAbsolutePath()))
+            throw new IOException("could not write the choice in " + stateDir());
     }
 
-    // An item with something in it (a cache of the app's save and a stopped copy do not count).
+    // An item with something in it (a cache of the save and a stopped copy do not count).
     private static boolean present(File f, boolean ignoreCache) {
         if (f.isFile()) return true;
         File[] kids = f.listFiles();

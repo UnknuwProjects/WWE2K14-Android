@@ -1,0 +1,152 @@
+// wwe2k14 phone launcher - the graphics presets and the FPS lock (v0.6.0).
+//
+// Pure (no includes beyond the standard library) so a host test can pin it:
+//   tools/tests/presets_test.cpp
+//
+// PRESETS: LOW / MEDIUM / HIGH write the full graphics config at once (the
+// sliders then show it; the player can still tweak after, and the row shows
+// CUSTOM when the settings no longer match a preset). AUTO is not a value
+// bundle: it is the quality tier (mobile_settings.h), whose LOW start still
+// applies on a first run. MEDIUM is tuned for a mid-range Mali phone (720p,
+// 60 fps), so it runs well on that class and LOW is for weaker phones.
+//
+//   LOW     the "potato" phone: 480p, no shadows / depth of field / film
+//           grain, half the crowd, 30 FPS mode, locked to 30 FPS.
+//   MEDIUM  the usual look: 720p, all effects on, full crowd, 60 FPS
+//           everywhere, locked to 60 FPS.
+//   HIGH    for stronger phones: 1080p, 8x filtering, all effects on, full
+//           crowd, 60 FPS everywhere, locked to 60 FPS. 120 FPS is not a
+//           preset: it needs a 120 Hz panel, so it stays on the FPS LOCK row.
+//
+// FPS LOCK: the cap is the game's step rate (--wwe2k14_step_hz), NOT a pump
+// cap. The live game has no FramePump (src/renderer/frame_pump.h is the
+// offline rplay player only; the live game renders straight from
+// src/fview/session.cpp into the swapchain). The host paces the pictures
+// from the step flag (renderer_host/host_start.cpp BuildOptions: at 30 the
+// game keeps its 60 updates and the host draws one picture per two
+// vblanks; at 120 it draws halfway pictures when the panel can show them),
+// the screen rate follows it (src/android_frame_rate.h: 30 divides 60, so
+// it declares 60), and the Android pacing defaults (display-timed
+// presents, the pace gate, the thermal step-down) do the rest. A lock
+// holds the rate steady instead of letting it swing with the load: at 30
+// the GPU gets 33 ms a picture instead of 16 ms.
+//
+// The lock wins over FRAME RATE's step rate while set; the entrance look
+// (30 fps entrances) still follows FRAME RATE, except a 30 lock also keeps
+// the entrances at 30 (a 60 fps entrance would spike the GPU the lock is
+// protecting). A lock of 60 with FRAME RATE 30FPS keeps the 30 fps
+// entrances and runs the matches at 60. SAFE MODE (rung 2 and up) forces
+// 30 for that launch, lock or not, as it already forced frame_rate 3.
+//
+// LIVE vs RESTART (for the in-game settings panel, a separate task): the
+// launcher passes every one of these as a launch flag, so a preset pick or
+// a lock change takes effect when the game starts. The only setting the
+// game's own GRAPHICS menu applies at once is the texture filter
+// (src/gfx_menu.h: the SDK's anisotropic_override is read per sampler);
+// the step rate needs a restart even there (its ACCEPT flags frame_rate
+// changes as restart-needed), shadows and depth of field are read once
+// into the start settings (src/start_settings.cpp), film grain is set once
+// before the first frame (src/renderer_adapter/binder.h), and resolution /
+// draw height feed the renderer and the shader store key. Crowd density is
+// an SDK scene cvar whose live re-read could not be proven from this repo,
+// so it stays restart-required until a device run says otherwise.
+#pragma once
+
+#include <algorithm>
+
+namespace mlauncher {
+
+// One preset: every field it writes. resolution / draw_height are the
+// kResolutions pair (mobile_settings.h ResolutionIndex): LOW (0, 480),
+// MEDIUM (0, 0) = 720p at the whole size, HIGH (1, 1080).
+struct Preset {
+  const char* name;
+  const char* note;
+  int resolution;
+  int draw_height;
+  int texture_filter;  // 0 standard, 1 8x, 2 16x
+  bool shadows;
+  bool depth_of_field;
+  bool film_grain;
+  int crowd_density;  // 0..100, steps of 10
+  int frame_rate;     // 0 classic, 1 60 everywhere, 2 120, 3 30 everywhere
+  int fps_lock;       // 0 off, else 30 / 60 / 120
+  bool sgsr;
+};
+
+inline constexpr Preset kPresets[] = {
+    {"LOW", "For weaker phones: the lightest settings, locked to 30 FPS.", 0, 480, 0, false, false, false, 50, 3, 30, true},
+    {"MEDIUM", "The usual look: 720p, all effects on, locked to 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
+    {"HIGH", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.", 1, 1080, 1, true, true, true, 100, 1, 60, true},
+};
+inline constexpr int kPresetCount = int(sizeof(kPresets) / sizeof(kPresets[0]));
+
+// The crowd LOW leaves behind (the value LeaveLow gives back when the
+// player leaves LOW with the slider untouched).
+inline constexpr int kLowPresetCrowd = 50;
+
+// The FPS LOCK choices: 0 = off (FRAME RATE decides), else the cap. Only
+// rates the screen can show evenly: 30 and 60 divide the 60 Hz game
+// clock, 120 is the decoupled rate for 120 Hz panels. 45 and 90 are not
+// offered: neither divides 60 evenly, so the pictures would judder.
+struct FpsLock {
+  const char* name;
+  const char* note;
+  int value;
+};
+inline constexpr FpsLock kFpsLocks[] = {
+    {"OFF", "No lock: FRAME RATE decides.", 0},
+    {"30 FPS", "Steadiest on a weak phone: 30 pictures a second.", 30},
+    {"60 FPS", "The usual 60.", 60},
+    {"120 FPS", "For 120 Hz screens: 120 pictures a second.", 120},
+};
+inline constexpr int kFpsLockCount = int(sizeof(kFpsLocks) / sizeof(kFpsLocks[0]));
+
+// The lock choices the row shows for a preset (preset_index is
+// PresetMatch's answer: 0 LOW, 1 MEDIUM, 2 HIGH, -1 no preset matches).
+// LOW only offers 30 and 60: 30 is the lowest and the steadiest on a weak
+// phone; OFF would let the rate swing and 120 needs a 120 Hz panel, so
+// neither belongs on the weakest preset. The other presets, and tweaked
+// (CUSTOM) settings, offer all four.
+inline bool FpsLockShown(int preset_index, int lock_value) {
+  if (preset_index == 0) return lock_value == 30 || lock_value == 60;
+  return true;
+}
+
+// A lock from a hand-edited file that is not one of the choices reads as off.
+inline int ClampFpsLock(int v) { return v == 30 || v == 60 || v == 120 ? v : 0; }
+
+// What the launcher emits for the step rate. step_hz 60 is the default
+// (no flag); step_hz_entrance 0 means unset (the default 60).
+struct StepFlags {
+  int step_hz = 60;
+  int step_hz_entrance = 0;
+  bool entrance_60fps = true;
+  bool step_vblank = false;
+  bool texture_direct_unscaled = false;
+};
+
+// The effective step from FRAME RATE (0 classic, 1 60 everywhere, 2 120,
+// 3 30 everywhere), the FPS LOCK (0 off, else the cap) and the ladder's
+// SAFE MODE rung (0 normal; 2 and up force 30 for that launch). The lock
+// wins over FRAME RATE's step rate; the entrance look still follows FRAME
+// RATE, except a 30 lock also keeps the entrances at 30.
+inline StepFlags ResolveStep(int frame_rate, int fps_lock, int rung) {
+  StepFlags r;
+  int lock = ClampFpsLock(fps_lock);
+  if (rung >= 2) lock = 30;  // SAFE MODE forces 30 for this launch
+  const int step = lock == 30 ? 30 : lock == 120 ? 120 : lock == 60 ? 60 : (frame_rate == 3 ? 30 : frame_rate == 2 ? 120 : 60);
+  r.step_hz = step;
+  r.entrance_60fps = !(frame_rate == 0 || frame_rate == 3 || lock == 30);
+  if (step == 30) {  // the 30 mode: entrances keep their stock rate, direct texture loads
+    r.step_hz_entrance = 60;
+    r.texture_direct_unscaled = true;
+  }
+  if (step == 120) {
+    r.step_hz_entrance = 120;
+    r.step_vblank = true;
+  }
+  return r;
+}
+
+}  // namespace mlauncher

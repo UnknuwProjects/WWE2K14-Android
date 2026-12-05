@@ -50,6 +50,7 @@
 
 #include "../thread_name.h"  // S102 H1
 #include "launcher_core.h"
+#include "indonesian_install.h"  // the Indonesian pack's install (Phase 2, distribution)
 #include "../tron_slots_ui_core.h"  // S110 TRON-B: the custom-tron screens' decisions
 #include "tab_strip.h"
 #include "bench_button.h"  // S102 U4: the benchmark button's numbers and results writer

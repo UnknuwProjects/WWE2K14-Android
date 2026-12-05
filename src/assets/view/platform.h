@@ -86,7 +86,7 @@ class Platform {
 std::unique_ptr<Platform> MakeWin32Platform();  // (Windows builds)
 std::unique_ptr<Platform> MakeSdlPlatform();     // (builds with SDL3)
 
-// The per-user data folder (Windows: %LOCALAPPDATA%; Android: the app's files folder, $WWE2K14_FILES_DIR set by ViewerActivity;
+// The per-user data folder (Windows: %LOCALAPPDATA%; Android: the WWE 2K14 folder, $WWE2K14_FILES_DIR set by ViewerActivity;
 // elsewhere $HOME/.local/share or ".").
 std::string LocalDataDir();
 

@@ -217,6 +217,8 @@ void RegisterModsPlatform() {
   p.pick_character = PickCharacter;
   p.pick_characters = PickCharacters;  // Session 98 (Superstar Importer)
   p.pick_image = PickImage;
+  // source_installed is deliberately left unset: the PC pick reads the player's original in place (no staging copy), so there is
+  // nothing to remove - calling it would delete the file the player just picked.
   p.recycle = Recycle;
   p.open_folder = OpenFolder;
   if (const char* la = std::getenv("LOCALAPPDATA")) p.cache_dir = std::filesystem::path(la) / "wwe2k14-asset-viewer" / "mod_frames";

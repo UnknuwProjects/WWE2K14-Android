@@ -1,6 +1,6 @@
 // wwe2k14 Android port (Session 63, ANDROID_PLAN.md 4.2; Session 71: started by the launcher): the game's activity, in
 // its own process (android:process=":game"). SDL's activity (org.libsdl.app, zlib licence, vendored in the SDK) owns
-// the window, input and sound; this class names our libraries, the app's files folder and the run's arguments, puts the
+// the window, input and sound; this class names our libraries, the WWE 2K14 folder and the run's arguments, puts the
 // touch controls over the game (TouchOverlay) and asks before Back leaves the game (ANDROID_PLAN F10; Jarrod
 // 2026-10-28: "Quit after a confirm", back to the launcher).
 package com.unknuw.wwe2k14.unofficial;
@@ -23,6 +23,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.RelativeLayout;
@@ -49,6 +50,10 @@ public class GameActivity extends SDLActivity {
     // Session 95: the launcher started by this activity (the game process may still be going down: never bring it back), and
     // this activity started by the launcher only to bring a running game forward (no arguments: never boot from it).
     static final String EXTRA_FROM_GAME = "wwe2k14.from_game", EXTRA_BRING_BACK = "wwe2k14.bring_back";
+    // v0.6.0: the settings panel's restart (its RESTART button) asked the launcher to come back to the game.
+    // The launcher auto-PLAYs once from the restart marker (LauncherActivity writes restart_play.txt;
+    // mobile_main.cpp ResumeAfterRestart consumes it) — a refused PLAY just leaves the player on the launcher.
+    static final String EXTRA_RESTART_GAME = "wwe2k14.restart_game";
     // The launcher's placeholder for the game file the game's process opens itself (mobile_settings.h kGameFdToken).
     private static final String GAME_FD_TOKEN = "@GAME_FD@";
     private static final String PRECOMPILE_ARG = "--wwe2k14_precompile=";
@@ -109,7 +114,8 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // The app's own folder (Android/data/<package>/files): the native side makes it the working folder and HOME
+        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into 0/WWE2K14 once, before anything reads it
+        // The WWE 2K14 folder (0/WWE2K14, or the folder the player picked): the native side makes it the working folder and HOME
         // (logs, user data, files the PC build keeps next to its exe). Set before SDL starts the native thread.
         File files = filesDir();
         try {
@@ -195,6 +201,15 @@ public class GameActivity extends SDLActivity {
                     }
         }
         if (precompileFile != null && mLayout != null) startPrecompileWatch();
+        // v0.6.0: the settings gear (TouchOverlay.GearButton, top right), over the game and the touch controls.
+        // Not in a precompile / tron-export / diagnostic run (no game to set up there), and not in a test run
+        // from args.txt. Without touch controls the gear stands on its own; with them it is the overlay's.
+        if (mLayout != null && !fromArgsFile && precompileFile == null && !tronExport && diagRun == null) {
+            View gear = overlay != null ? overlay.gear() : new TouchOverlay.GearButton(this);
+            if (gear != null)
+                mLayout.addView(gear, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         if (tronExport && mLayout != null) showTronExportNote();
         if (tronExport) {
             TronExportService.start(this, tronDir);  // S101: no notification permission is asked for (AndroidManifest.xml)
@@ -406,14 +421,36 @@ public class GameActivity extends SDLActivity {
 
     // Every way out of the game: the launcher, marked as started from here, then this process ends at once.
     private void leaveForLauncher() {
-        startActivity(new Intent(this, LauncherActivity.class).putExtra(EXTRA_FROM_GAME, true));
+        leaveForLauncher(false);
+    }
+
+    // v0.6.0: restart = the settings panel asked to come back (EXTRA_RESTART_GAME); the launcher
+    // auto-PLAYs once from the restart marker — see LauncherActivity.
+    private void leaveForLauncher(boolean restart) {
+        Intent i = new Intent(this, LauncherActivity.class).putExtra(EXTRA_FROM_GAME, true);
+        if (restart) i.putExtra(EXTRA_RESTART_GAME, true);
+        startActivity(i);
         finish();
         overridePendingTransition(0, 0);
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 
+    // v0.6.0: the settings panel asked for a restart (its RESTART button). The player chose this, so the run
+    // got going: the boot trial goes (a player restart is not a failed boot) and the black box says why it ended.
+    private void restartToLauncher() {
+        Log.i(TAG, "settings restart to the launcher");
+        removeBootTrial();
+        blackBoxNote("the player restarted from the settings panel");
+        leaveForLauncher(true);
+    }
+
     // Session 95: see exitHandler. The file stays for the report; the next game start removes it.
     private void pollExitRequest() {
+        if (panelRestartRequested()) {  // v0.6.0: the settings panel's RESTART button (polled with the exit request)
+            Log.i(TAG, "the settings panel asked for a restart");
+            restartToLauncher();
+            return;
+        }
         if (new File(new File(filesDir(), "logs"), "exit_request.txt").isFile()) {
             Log.i(TAG, "the game asked for the launcher");
             if (precompileFile != null) writePrecompileReturn("cancelled");
@@ -652,8 +689,7 @@ public class GameActivity extends SDLActivity {
     }
 
     private File filesDir() {
-        File files = getExternalFilesDir(null);
-        return files != null ? files : getFilesDir();
+        return UserFolder.homeDir(this);
     }
 
     // SDL lives inside librexruntime.so (no libSDL3.so); libmain.so (last) holds SDL_main.
@@ -737,6 +773,17 @@ public class GameActivity extends SDLActivity {
 
     // Session 80: the battery's temperature in tenths of a degree C (src/perf_overlay.h).
     private static native void nativeBatteryTemperature(int tenths);
+
+    // v0.6.0: true once when the settings panel's RESTART button was pressed (src/launcher_mobile/ingame_panel.h).
+    private static native boolean nativePanelRestartRequested();
+
+    private static boolean panelRestartRequested() {
+        try {
+            return nativePanelRestartRequested();
+        } catch (UnsatisfiedLinkError e) {
+            return false;  // the game library is not loaded yet (or has no panel): no restart asked for
+        }
+    }
 
     // Session 95: src/android_lifecycle.h.
     private static native void nativeAppInFront(boolean front);

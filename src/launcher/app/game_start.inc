@@ -24,6 +24,34 @@
     return c;
   }
 
+  // Before a start of the game exe: the game folder's string.pac for the language this run takes (Indonesian
+  // installs from the shipped translations beside the launcher, anything else puts the stock file back; a failed
+  // install plays this run in English). "" or a line for Status. A command without the game exe or the language
+  // flag stays as it is; a disc image is never written.
+  std::string IndonesianForRun(Command& c) {
+    if (c.exe != paths_.game_exe.wstring()) return "";
+    const std::string args = Narrow(c.args);
+    const int lang = indonesian::LanguageInArgs(args);
+    if (lang < 0) return "";
+    const bool want = lang == indonesian::kLanguageId;
+    std::error_code ec;
+    if (!fs::is_directory(paths_.game_data, ec)) {
+      if (!want) return "";
+      c.args = Widen(indonesian::SetLanguageInArgs(args, indonesian::kFallbackLanguageId)),
+      c.display = indonesian::SetLanguageInArgs(c.display, indonesian::kFallbackLanguageId);
+      return "Bahasa Indonesia needs the extracted game folder: your game files are a disc image";
+    }
+    std::vector<uint8_t> payload;
+    if (want) payload = indonesian::ReadFileBytes(paths_.launcher_dir / indonesian::kPayloadFile);
+    const auto o = indonesian::Ensure(paths_.game_data, payload, want);
+    if (!o.ready && want) {
+      c.args = Widen(indonesian::SetLanguageInArgs(args, indonesian::kFallbackLanguageId)),
+      c.display = indonesian::SetLanguageInArgs(c.display, indonesian::kFallbackLanguageId);
+    }
+    if (!o.note.empty()) Log("indonesian: " + o.note);
+    return o.note;
+  }
+
   void StartGame(const Command& cmd_in, const std::string& ok_msg) {
     Command cmd = WithSettingsFile(cmd_in);  // (LogoSlotsForRun sets its logo slot count just before the start)
     if (game_proc_ || precompile_proc_ || (cmd.exe == paths_.game_exe.wstring() && GameRunning())) {
@@ -48,6 +76,7 @@
     }
     precompile_skip_once_ = false;
     const std::string logo_note = LogoSlotsForRun(cmd);  // S113 LOGOSLOTS-F: the run's logo slot count (the one-time backup first)
+    const std::string lang_note = IndonesianForRun(cmd);  // (the game folder's string.pac for the language this run takes)
     HANDLE h = nullptr;
     const std::string err = StartProcess(cmd, &h);
     if (!err.empty()) {
@@ -60,7 +89,10 @@
       stars_in_start_ = cmd.display.find("--wwe2k14_mods_superstars=true") != std::string::npos;  // (review N4)
     }
     else CloseHandle(h);
-    Status(logo_note.empty() ? ok_msg : ok_msg + ". " + logo_note);
+    std::string status = ok_msg;
+    if (!logo_note.empty()) status += ". " + logo_note;
+    if (!lang_note.empty()) status += ". " + lang_note;
+    Status(status);
     if (save_settings) SaveSettingsSynced();
     if (cmd.exe == paths_.game_exe.wstring()) {  // what the in-game GRAPHICS screen may change (ReloadGraphicsSettings)
       launch_graphics_.upscale = s.upscale, launch_graphics_.resolution = s.resolution;

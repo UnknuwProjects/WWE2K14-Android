@@ -370,7 +370,10 @@
         const std::string pe = logo_originals::SavePrint(LogoPrintsPath(), p.slot + 1, logo_originals::Print(sl.rgba, sl.w, sl.h));
         if (!pe.empty()) Log("logos: logo %d's picture print is not recorded: %s", p.slot + 1, pe.c_str());
         const fs::path orig = LogoOrigOf(p.from);
-        if (!orig.empty()) k << (p.slot + 1) << '\t' << U8(orig) << '\n';
+        if (!orig.empty()) {
+          k << (p.slot + 1) << '\t' << U8(orig) << '\n';
+          platform::SourceInstalled(U8(orig));  // the logo is in the save and its bytes are staged: the picked original may go
+        }
         fs::remove(p.from, ec);
       }
     }

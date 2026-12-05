@@ -22,7 +22,7 @@
     std::string note = "The game's menus and text. Automatic follows Windows (now: ";
     for (int i = 1; i < int(std::size(kLanguageIds)); ++i)
       if (kLanguageIds[i] == auto_id) note += kLanguageNames[i];
-    note += "). The game has these five.";
+    note += "). The game has these six.";
     if (OptionRow("LANGUAGE", li, kLanguageNames, int(std::size(kLanguageNames)), true, note.c_str()))
       s.language = kLanguageIds[li];
     ImGui::Dummy(ImVec2(0, 8 * Dpi()));

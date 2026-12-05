@@ -4,7 +4,8 @@
 // title / artist / duration, loudness and the gain the importer applied, and a play button over the thumbnail.
 //
 // The same folder and file as the in-game picker and USER PLAYLIST (docs\systems\music.md, Library design / picker):
-//   <mods>/music/library/            the songs (the player's own copies; the original stays where it was)
+//   <mods>/music/library/            the songs (the player's own copies, moved in: the picked original is removed once a song
+//                                    is installed in the library, so no duplicate takes space)
 //   <mods>/music/library/choices.txt "KEY<TAB>file name"; the key "*" is the song for every entrance until the game's own
 //                                    wrestler key is confirmed (user_playlist_core.h; this file only ever writes that one key)
 //   <mods>/music/.incoming/          where the system file picker drops what the player chose (a staging folder: a file is
@@ -208,6 +209,13 @@ class Library {
   }
   bool themes_scanned_ = false;
 
+  // The move system: the launcher's answer when a staged file is installed (its picked original may be removed now). Set once,
+  // before any import runs; the worker reads it under the lock, so the answer never races the setting.
+  void SetOnInstalled(std::function<void(const std::string&)> f) {
+    std::lock_guard lock(sh_->m);
+    sh_->on_installed = std::move(f);
+  }
+
   // A snapshot for drawing (a copy: the worker may be changing the original).
   std::vector<Entry> Entries() const {
     std::lock_guard lock(sh_->m);
@@ -216,7 +224,9 @@ class Library {
 
   // Songs the player chose: `files` (full paths; the system picker's staging folder). Each is imported in turn on the worker thread;
   // a file that cannot be turned into audio is refused with the importer's sentence and NOTHING is added; `remove_source` deletes the
-  // staged file afterwards (added or refused). Returns at once.
+  // staged file afterwards (added or refused). Returns at once. When a file is installed (or found already in the library), the
+  // launcher's on_installed answer runs with the staged path, so the picked original can be removed: a refusal or a cancel never
+  // calls it, and the original stays.
   // dest = the folder the copy goes to (empty = the library; the NEW SONGS list passes <mods>/music/new).
   void Import(std::vector<fs::path> files, bool remove_source, fs::path dest = {}) {
     {
@@ -226,7 +236,8 @@ class Library {
     Kick();
   }
   // Files the picker already put where they belong (a wrestler's own theme <mods>/music/<id>.ext): decode + measure them now, so a
-  // file that is not audio is refused with the importer's sentence and DELETED (it is the app's copy; the original is untouched).
+  // file that is not audio is refused with the importer's sentence and DELETED (it is the app's copy; a picked original was already
+  // moved in when the theme was installed, so there is no other copy to fall back on).
   // keep (lane 297b): a refusal only REPORTS ("cannot be played: why"; index.txt's refusal row already stops the game using the file) and the
   // file stays: used by the start-up scan, where a hand-copied file or a decoder stall on a version-bump re-check must never cost a theme.
   void Check(std::vector<fs::path> files, bool keep = false) {
@@ -290,6 +301,7 @@ class Library {
             fs::remove(staged, ec);
             return {false, "Not given: " + shown + ": " + ec.message()};
           }
+          NotifyInstalled(*sh, staged);  // the theme is in place: the picked original may go
           return {true, "Theme set: " + (imp.title.empty() ? shown : imp.title)};
         },
         final_path);  // converted again afterwards under its final path (a cache hit: same bytes)
@@ -378,7 +390,8 @@ class Library {
     }
     return err;
   }
-  // Deletes the player's copy (the original stays where it was) and every choices.txt line that named it; "" = done.
+  // Deletes the player's copy (since installs move the file in, this is the only copy: there is no picked original left to fall back on)
+  // and every choices.txt line that named it; "" = done.
   std::string Remove(const std::string& file) {
     if (!SafeName(file)) return "bad file name";
     std::error_code ec;
@@ -437,6 +450,9 @@ class Library {
     std::string cur_name, stage;
     float frac = -1;
     std::atomic<int> pending{0}, importing{0};
+    // The move system: called with a staged file's path once it is installed in its final place (or found already there), so the
+    // picked original may be removed. Null = nobody listens (the host test). Never called on a refusal or a cancel.
+    std::function<void(const std::string&)> on_installed;
   };
 
   static std::string KeyOf(const fs::path& f) {
@@ -571,6 +587,16 @@ class Library {
     if (!quiet) Push(sh, true, "Added: " + (imp.title.empty() ? shown : imp.title));
   }
 
+  // Runs the launcher's installed answer for a staged file, if one was set.
+  static void NotifyInstalled(Shared& sh, const fs::path& staged) {
+    std::function<void(const std::string&)> f;
+    {
+      std::lock_guard lock(sh.m);
+      f = sh.on_installed;
+    }
+    if (f) f(U8(staged));
+  }
+
   static void ImportOne(Shared& sh, const Job& job) {
     std::error_code ec;
     const std::string shown = U8(job.path.filename());
@@ -594,6 +620,7 @@ class Library {
       if (fs::file_size(e.path(), ec) != fs::file_size(job.path, ec)) continue;
       if (audio_import::ContentKey(e.path(), audio_import::kTargetLufs) == imp.key) {
         drop_source();
+        NotifyInstalled(sh, job.path);  // the song is already in the library, byte for byte: the picked original may go
         return Push(sh, false, shown + " is already in your library as " + U8(e.path().filename()));
       }
     }
@@ -632,6 +659,7 @@ class Library {
       sh.meta[KeyOf(dst)] = s;
       sh.queued.erase(KeyOf(dst));
     }
+    NotifyInstalled(sh, job.path);  // the copy is whole in the library and indexed: the picked original may go
     Push(sh, true, "Added: " + (s.title.empty() ? name : s.title));
   }
 

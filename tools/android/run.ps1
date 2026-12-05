@@ -2,23 +2,23 @@
 #   pwsh -File tools\android\run.ps1 -Run 001 -Seconds 60
 #   pwsh -File tools\android\run.ps1 -Run 002 -GameArgs "--wwe2k14_preset_1440p60=false" -Seconds 120 -Shots 3
 #   pwsh -File tools\android\run.ps1 -Run 003 -Until "title screen marker" -Seconds 180
-#   pwsh -File tools\android\run.ps1 -PushGame      (once: the test ISO into the app's folder, 7.8 GB over USB)
-# Every run: a fresh copy of the frozen user data (out\bench\userdata_frozen -> <app>/test_userdata) and a test settings
-# file in the app folder (never the folders Jarrod plays with, CLAUDE.md "Safety"). The game's arguments go through
-# <app>/args.txt (GameActivity reads and deletes it). Output: out\android\runs\NNN (logcat.txt, the game's log, shots).
+#   pwsh -File tools\android\run.ps1 -PushGame      (once: the test ISO into the WWE 2K14 folder, 7.8 GB over USB)
+# Every run: a fresh copy of the frozen user data (out\bench\userdata_frozen -> WWE2K14/test_userdata) and a test settings
+# file in the WWE 2K14 folder (never the folders used for real play, CLAUDE.md "Safety"). The game's arguments go through
+# WWE2K14/args.txt (GameActivity reads and deletes it). Output: out\android\runs\NNN (logcat.txt, the game's log, shots).
 # One phone run at a time: refused while the app runs. Phone runs do not take the PC run lock.
 #   pwsh -File tools\android\run.ps1 -Run 029 -Route tools\input_scripts\android\bench_cena_taker.txt -Scenario lesnar_bryan
 #     (-Route: an input script, pushed and passed as --wwe2k14_input_script; -Scenario NAME: out\scenarios\NAME.* pushed
-#     to <app>/scenarios for --wwe2k14_launch; the route's own header gives the rest of its arguments)
+#     to WWE2K14/scenarios for --wwe2k14_launch; the route's own header gives the rest of its arguments)
 # Session 77 (XDET_PLAN.md stage A, the phone side of tools\xdet\run_stageA.ps1):
 #   pwsh -File tools\android\run.ps1 -Run 120 -Replay xdet_cena_taker_a -StageA -Route tools\xdet\cena_taker_a.txt -Seconds 900 -Shots 0
-#     -Replay NAME: out\replays\NAME.rec pushed to <app>/replays and played (--wwe2k14_replay_play), the det_serial
-#     scheduler trace and the det hash files in <app>/logs/det (emptied first; pulled with the logs). -StageA: the flags
+#     -Replay NAME: out\replays\NAME.rec pushed to WWE2K14/replays and played (--wwe2k14_replay_play), the det_serial
+#     scheduler trace and the det hash files in WWE2K14/logs/det (emptied first; pulled with the logs). -StageA: the flags
 #     of tools\xdet\stageA.flags (the PC's), raw dumps every 60 frames (Jarrod's phone only: game memory stays local).
 #     Then: py tools\determinism\det_compare.py --cross <PC run> out\android\runs\NNN
 # Session 98 (Arena Viewer phone port, stage C): -Viewer = the Arena Viewer instead of the game (ViewerActivity, process ":viewer") on
 # the pushed test ISO; -GameArgs then adds viewer arguments ("--no-dlc", "--size 1280x720", ...). Its arguments go through
-# <app>/viewer_args.txt (ViewerActivity reads and deletes it); output: logcat, logs/viewer.log (the viewer's stderr), shots.
+# WWE2K14/viewer_args.txt (ViewerActivity reads and deletes it); output: logcat, logs/viewer.log (the viewer's stderr), shots.
 #   pwsh -File tools\android\run.ps1 -Run 300 -Viewer -Seconds 90 -Shots 3
 param([string]$Run, [string]$GameArgs = '', [int]$Seconds = 60, [int]$Shots = 1, [string]$Until = '', [switch]$PushGame,
       [switch]$KeepRunning, [switch]$FreshShaders, [string]$Route = '', [string]$Scenario = '', [string]$Replay = '',
@@ -110,11 +110,11 @@ if (Get-ChildItem $dataSrc -Force | Select-Object -First 1) {
     Adb shell mkdir -p "$PhoneFiles/test_userdata" | Out-Null
 }
 # adb writes as the shell user (2000); the app (its own uid) may not read or write that (run 002: Permission denied on the
-# ISO). Open what adb made to everyone: the folder is the app's own (no other app can reach Android/data/<package>).
+# ISO). Open what adb made to everyone: the folder is shared storage now (any app with storage access can reach it).
 Adb shell chmod -R a+rwX "$PhoneFiles/test_userdata" | Out-Null
 # The shader storage outside the fresh test user data, so it survives between runs (run 010: every run rebuilt every
 # shader: very low fps in the first match seconds). -FreshShaders starts it empty. The shipped shader list goes next to
-# the "exe" (the app folder, src/platform/compat.h) like on the PC.
+# the "exe" (the WWE 2K14 folder, src/platform/compat.h) like on the PC.
 if ($FreshShaders) { Adb shell rm -rf "$PhoneFiles/cache" | Out-Null }
 $list = "$ProjectRoot\db\shaders\shader_list.txt"  # the committed list (CLAUDE.md rule 1 exception)
 if (Test-Path $list) { Adb push $list "$PhoneFiles/shader_list.txt" | Out-Null }

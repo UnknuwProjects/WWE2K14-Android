@@ -14,7 +14,7 @@
 
   fs::path TronModsDir() const { return uf_.root / "mods" / "titantron"; }  // (the folder the game reads: src\mods.h FindTron)
   // A picked video's copy, moved into TronModsDir from here. S114 TRONSPHONE review: beside the titantron folder (the player's files
-  // folder), so that move is a rename: from the app's own folder (getExternalFilesDir) to a player's folder elsewhere on the phone a rename
+  // folder), so that move is a rename: from a staging folder on another mount to a player's folder elsewhere on the phone a rename
   // can fail across the mounts, and Assign's copy fallback would then copy the whole video on the draw thread.
   fs::path TronPickDir() const { return uf_.root / "mods" / ".tron_pick"; }
 

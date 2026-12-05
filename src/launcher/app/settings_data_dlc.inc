@@ -53,9 +53,11 @@
   }
 
   // Session 31: the game's own languages (runtime user_language ids, launcher_core.h AutoLanguage).
-  static constexpr int kLanguageIds[] = {0, 1, 3, 4, 5, 6};
+  // Indonesian (16) is the host-served sixth language (src\indonesian_strings.h): the game itself shows
+  // English for 16.
+  static constexpr int kLanguageIds[] = {0, 1, 3, 4, 5, 6, 16};
   static constexpr const char* kLanguageNames[] = {"AUTOMATIC", "ENGLISH",  "DEUTSCH", "FRAN\xC3\x87" "AIS",
-                                                   "ESPA\xC3\x91" "OL", "ITALIANO"};
+                                                   "ESPA\xC3\x91" "OL", "ITALIANO", "BAHASA INDONESIA"};
 
   // ---------------- DLC (Session 32; Jarrod: in Settings -> GAME, beside the game files)
   // The packs in the DLC folder (dlc_catalog.h Scan), read once and again when the folder changes, on Look again / a new folder (`force`)

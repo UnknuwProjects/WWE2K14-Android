@@ -348,7 +348,7 @@ std::unique_ptr<Platform> MakeSdlPlatform() { return std::make_unique<SdlPlatfor
 
 #ifndef _WIN32
 std::string LocalDataDir() {
-  if (const char* f = std::getenv("WWE2K14_FILES_DIR"); f && *f) return f;  // Android: the app's files folder (ViewerActivity)
+  if (const char* f = std::getenv("WWE2K14_FILES_DIR"); f && *f) return f;  // Android: the WWE 2K14 folder (ViewerActivity)
   if (const char* x = std::getenv("XDG_DATA_HOME")) return x;
   if (const char* hm = std::getenv("HOME")) return std::string(hm) + "/.local/share";
   return ".";

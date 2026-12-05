@@ -9,7 +9,8 @@
 //   finger's down; otherwise the finger is left where it goes today (the pad's overlay takes it while shown).
 // - One tap is never two inputs: while the menu touch is live, SDL's synthetic mouse copy of a finger (which = SDL_TOUCH_MOUSEID) is
 //   dropped by an SDL event filter, so the listener sees the finger once (from here). It still passes while the song picker (lane
-//   292, an ImGui view that reads the synthetic mouse) is open, and whenever the menu touch is not live.
+//   292, an ImGui view that reads the synthetic mouse) is open, while the settings panel (v0.6.0, which reads the synthetic mouse
+//   itself) is open, and whenever the menu touch is not live.
 // - The Android back gesture is not touched (Jarrod 22:3x: it stays the quick way to close the game): back by touch is a tap on the
 //   legend's B, the mouse's LegendClick.
 // Android only; on other platforms Install is empty (the PC mouse is untouched).
@@ -29,6 +30,7 @@
 
 #include "mouse_menu.h"
 #include "music_picker_ui.h"  // PickerIsOpen
+#include "launcher_mobile/ingame_panel.h"  // v0.6.0: PanelIsOpen
 #include "touch_menu_core.h"
 #include "touch_state.h"
 #include "touch_tap.h"
@@ -204,7 +206,7 @@ inline bool SDLCALL Filter(void*, SDL_Event* e) {
       default: mouse = false; break;
     }
     if (mouse && which == SDL_TOUCH_MOUSEID && touch_state::MenuTouchLive() && REXCVAR_GET(wwe2k14_mouse_menus) &&
-        !music_picker::PickerIsOpen())
+        !music_picker::PickerIsOpen() && !ingame_panel::PanelIsOpen())
       return false;
   }
   const Chain& p = Prev();

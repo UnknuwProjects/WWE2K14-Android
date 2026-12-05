@@ -13,6 +13,7 @@
     SyncSuperstarsKey();  // the Superstar Importer's USE MY SUPERSTARS switch (it edits this launcher's settings file)
     ReadTouchLayout();    // (SCROLLFEEL review) the touch editor may have written its file
     ModsReadAgain();
+    RefreshIndonesianNote();  // the LANGUAGE group's line (another process may have changed the game folder)
   }
 
  private:

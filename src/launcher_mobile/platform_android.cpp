@@ -89,7 +89,12 @@ void Init(int, char**) {
       if (s) j.env->DeleteLocalRef(s);
     }
   }
-  if (g_files.empty()) g_files = fs::u8path(SDL_GetAndroidExternalStoragePath() ? SDL_GetAndroidExternalStoragePath() : ".");
+  // No answer from Java (the source of truth for the files folder): the environment's override when set, else the
+  // WWE 2K14 folder on shared storage as a last resort.
+  if (g_files.empty()) {
+    if (const char* d = std::getenv("WWE2K14_FILES_DIR"); d && *d) g_files = fs::u8path(d);
+    else g_files = fs::u8path("/storage/emulated/0/WWE2K14");
+  }
 #ifdef WWE2K14_VERSION
   g_version = WWE2K14_VERSION;
 #endif
@@ -100,7 +105,7 @@ fs::path FilesDir() { return g_files; }
 // S113 ANDSTORE: LauncherActivity.jUserFolder (state, root, saves, offered: UserFolder.java decides) and jChangeUserFolder.
 UserFolder GetUserFolder() {
   UserFolder u;
-  u.root = g_files, u.saves = g_files / ".local" / "share" / "wwe2k14";  // (no answer: the app's own folder, as before)
+  u.root = g_files, u.saves = g_files / "saves";  // (no answer: the WWE 2K14 folder itself, as before)
   Java j;
   if (!j) return u;
   jmethodID m = j.Method("jUserFolder", "()[Ljava/lang/String;");
@@ -221,6 +226,9 @@ void PickAudio(const fs::path& dir, const std::string& stem) {
 }
 // S113 ANDLOGO: LauncherActivity.jPickLogos (answers EV_LOGOS_PICKED = kLogosPicked).
 void PickLogos(const fs::path& dir) { Java().CallStr("jPickLogos", U8(dir)); }
+// The move system: a staged file is installed in its final place, so the picked original may go now
+// (LauncherActivity.jModSourceInstalled removes it on a worker thread, or says so when it cannot).
+void SourceInstalled(const std::string& staged_path) { Java().CallStr("jModSourceInstalled", staged_path); }
 // S114 TRONSPHONE: LauncherActivity.jPickVideo (answers EV_VIDEO_PICKED = kVideoPicked).
 void PickVideo(const fs::path& dir, const std::string& purpose) {
   Java j;
@@ -254,6 +262,8 @@ void CheckForUpdate(const std::string& version) {
 void OpenUrl(const std::string& url) { Java().CallStr("jOpenUrl", url); }
 
 void DownloadUpdate(const std::string& url, const std::string& sha256) { Java().CallStr("jDownloadUpdate", url + " " + sha256); }
+void FetchDriverFeed(const std::string& url) { Java().CallStr("jFetchDriverFeed", url); }
+void DownloadDriver(const std::string& url, const std::string& sha256) { Java().CallStr("jDownloadDriver", url + " " + sha256); }
 void InstallUpdate() { Java().CallVoid("jInstallUpdate"); }
 void ClearUpdate() { Java().CallVoid("jClearUpdate"); }
 

@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.libsdl.app.SDLActivity;
 
@@ -48,7 +49,9 @@ public class ViewerActivity extends SDLActivity {
 
     // Session 98 (phone test: "the character importing appears greyed out"): IMPORT CHARACTER's file picker (mods_android.cpp). The
     // native side calls jPickCharacter on SDL's thread and waits; Android's picker (the Storage Access Framework) runs over this
-    // activity, the picked file (a .pac or a .zip) is copied into the given folder on a worker thread, and nativeCharPicked answers.
+    // activity, the picked file (a .pac or a .zip) is moved into the given folder on a worker thread, and nativeCharPicked answers.
+    // Moved, not copied: the picked original is removed once the native side installs the staged file (jModSourceInstalled); a file
+    // that is refused or never installed leaves it alone.
     private static final int REQ_CHAR = 7201;
     private static final long CHAR_MAX_BYTES = 1L << 30;  // a zip of a few characters; char_mods.h caps one pac at 400 MB
     private static final int NAME_MAX_UTF8 = 200;         // bytes: the native side and the file system get this name as UTF-8
@@ -58,8 +61,8 @@ public class ViewerActivity extends SDLActivity {
     // id = the native side's request number (mods_android.cpp): an answer to an older request is ignored there.
     static native void nativeCharPicked(int id, String path, String error);
 
-    // Session 98 (Superstar Importer): kind 0 = one character file, 1 = several (EXTRA_ALLOW_MULTIPLE; the answer is the copied paths
-    // joined by '\n'), 2 = a PNG / JPG picture. Same copy rules for all (size cap, first bytes checked, a safe name).
+    // Session 98 (Superstar Importer): kind 0 = one character file, 1 = several (EXTRA_ALLOW_MULTIPLE; the answer is the moved paths
+    // joined by '\n'), 2 = a PNG / JPG picture. Same move rules for all (size cap, first bytes checked, a safe name).
     private int pendingKind;
     public void jPickCharacter(String destDir, int id) { jPickFiles(destDir, id, 0); }
     public void jPickFiles(String destDir, int id, int kind) {
@@ -125,6 +128,26 @@ public class ViewerActivity extends SDLActivity {
 
     private static boolean isPng(byte[] h) { return (h[0] & 0xFF) == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G'; }
     private static boolean isJpg(byte[] h) { return (h[0] & 0xFF) == 0xFF && (h[1] & 0xFF) == 0xD8 && (h[2] & 0xFF) == 0xFF; }
+    // The move system: a staged file's absolute path -> the picked original it came from (same rule as LauncherActivity's map:
+    // recorded once the staged copy is verified whole, removed by jModSourceInstalled once the file is installed).
+    private final ConcurrentHashMap<String, Uri> pendingSourceDelete = new ConcurrentHashMap<>();
+
+    /** Called by the native side when a staged character file is installed: its picked original may go now. */
+    public void jModSourceInstalled(String stagedPath) {
+        Uri uri = stagedPath == null ? null : pendingSourceDelete.remove(stagedPath);
+        if (uri == null && stagedPath != null) {  // the native side may hand back the same file under a rebuilt path: match by name
+            String name = new File(stagedPath).getName();
+            for (String key : pendingSourceDelete.keySet())
+                if (new File(key).getName().equals(name)) { uri = pendingSourceDelete.remove(key); break; }
+        }
+        if (uri == null) return;
+        final Uri src = uri;
+        new Thread(() -> {
+            if (!ModSourceDelete.deleteSource(ViewerActivity.this, src))
+                Log.w(TAG, "viewer: installed, but the picked original could not be removed, so it stays as a copy");
+        }, "wwe2k14-modmove").start();
+    }
+
     private void copyPicked(Uri uri, String dir, int id, int kind) {
         String[] r = copyOne(uri, dir, id, kind);
         nativeCharPicked(id, r[0], r[1]);
@@ -162,7 +185,7 @@ public class ViewerActivity extends SDLActivity {
                 name = safeName(name.replace(".pac", "_pac").replace(".zip", "_zip"), "");
             } else name = safeName(name, isZip(head) ? ".zip" : ".pac");
             final String shown = name;
-            runOnUiThread(() -> android.widget.Toast.makeText(this, "Copying " + shown + (size > 0 ? " (" + Math.max(1, size >> 20) + " MB)" : "") + "...",
+            runOnUiThread(() -> android.widget.Toast.makeText(this, "Moving " + shown + (size > 0 ? " (" + Math.max(1, size >> 20) + " MB)" : "") + "...",
                     android.widget.Toast.LENGTH_SHORT).show());
             new File(dir).mkdirs();
             long total = 0;
@@ -176,6 +199,7 @@ public class ViewerActivity extends SDLActivity {
                     if (total > CHAR_MAX_BYTES) throw new java.io.IOException("the file is too big (over 1 GB)");
                     out.write(buf, 0, n);
                 }
+                if (size > 0 && total != size) throw new java.io.IOException("the file came out short");
             }
             File fin = new File(dir, name);
             if (kind == 1)  // (several picked: two files with one name both stay)
@@ -186,6 +210,7 @@ public class ViewerActivity extends SDLActivity {
             fin.delete();
             if (!tmp.renameTo(fin)) throw new java.io.IOException("could not finish the copy");
             Log.i(TAG, "viewer: picked file " + fin + " (" + total + " bytes)");
+            pendingSourceDelete.put(fin.getAbsolutePath(), uri);  // removed by jModSourceInstalled once the file is installed
             return new String[] {fin.getAbsolutePath(), ""};
         } catch (Exception e) {
             Log.w(TAG, "viewer: pick copy failed", e);
@@ -242,7 +267,8 @@ public class ViewerActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // The app's files folder for the native side (platform.h LocalDataDir: logs/viewer.log, the tron stills, saved camera paths).
+        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into 0/WWE2K14 once, before anything reads it
+        // The WWE 2K14 folder for the native side (platform.h LocalDataDir: logs/viewer.log, the tron stills, saved camera paths).
         try {
             Os.setenv("WWE2K14_FILES_DIR", filesDir().getAbsolutePath(), true);
         } catch (ErrnoException e) {
@@ -297,6 +323,19 @@ public class ViewerActivity extends SDLActivity {
                 .setNegativeButton("Stay", null)
                 .create();
         quitDialog.show();
+        styleGameDialog(quitDialog);
+    }
+
+    // The game's own chrome (work/ui-design-language.md): a near-black plate, white text, the primary action in red.
+    private static void styleGameDialog(AlertDialog dialog) {
+        if (dialog.getWindow() != null)
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF0D0D0D));
+        android.widget.TextView title = dialog.findViewById(android.R.id.title);
+        if (title != null) title.setTextColor(android.graphics.Color.WHITE);
+        android.widget.Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (positive != null) positive.setTextColor(0xFFE70000);  // header red #E70000
+        android.widget.Button negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        if (negative != null) negative.setTextColor(android.graphics.Color.WHITE);
     }
 
     // The launcher (below in the same task) comes back; this process ends at once (no native shutdown to wait for).
@@ -308,8 +347,7 @@ public class ViewerActivity extends SDLActivity {
     }
 
     private File filesDir() {
-        File files = getExternalFilesDir(null);
-        return files != null ? files : getFilesDir();
+        return UserFolder.homeDir(this);
     }
 
     // SDL is linked into libviewer.so (no libSDL3.so); the last library holds SDL_main.
@@ -319,8 +357,8 @@ public class ViewerActivity extends SDLActivity {
     }
 
     // Session 98 stage C review: this activity is exported (adb starts it), so another app could start it with its own extras. The
-    // launcher's extras count only with the one-time token the launcher wrote into the app's files folder (no other app can read or
-    // write it); the token file is deleted here, so it works once.
+    // launcher's extras count only with the one-time token the launcher wrote into the WWE 2K14 folder; the token file is deleted
+    // here, so it works once.
     private boolean fromOurLauncher() {
         String given = getIntent().getStringExtra(EXTRA_LAUNCH_TOKEN);
         File f = new File(filesDir(), LAUNCH_TOKEN_FILE);

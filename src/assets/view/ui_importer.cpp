@@ -222,6 +222,7 @@ struct ImporterPanel::Impl {
   bool cropping = false;
   std::vector<uint8_t> img;
   int img_w = 0, img_h = 0, crop_kind = 0;
+  std::string img_source_;  // the staged path of the uploaded picture: its picked original may go once the draft is saved
   Tex img_tex;
   float crop[3][3] = {};  // cx, cy, side (image pixels)
   bool img_alpha = false;
@@ -417,6 +418,7 @@ struct ImporterPanel::Impl {
     name_buf[0] = short_buf[0] = 0;
     src_note.clear(), src_err.clear(), src_warn.clear();
     have_model = false;
+    img_source_.clear();  // (a fresh draft: no uploaded picture to carry over)
     attires = importer::AttireList(1), att_row = 0, att_entr = false, attires_open = false;  // S112 ATTUI: a new superstar has his one ring attire
     att_edit = AttireEdit();
     rdirty = true;
@@ -430,6 +432,7 @@ struct ImporterPanel::Impl {
     src_err.clear(), src_warn.clear(), src_note = FileName(draft.source_pac);
     rdirty = true;
     have_model = false;
+    img_source_.clear();  // (an opened superstar's picture comes from his saved renders, not an upload)
     attires = draft.attires;  // S112 ATTCORE: his rows as his card holds them (an empty list = his one ring attire)
     if (attires.empty()) attires.resize(1);
     att_row = 0, att_entr = false, attires_open = false;
@@ -524,6 +527,12 @@ struct ImporterPanel::Impl {
     }
   }
   // Every source, a zip member or a plain pac, is copied into <mods>\superstars\sources (review: the pack never points outside it).
+  // The move system: the staged file at `staged` is installed in the mods folder; its picked original may go now. Nothing on the
+  // PC build, where the pick reads the original in place.
+  void Installed(const std::string& staged) {
+    if (staged.empty()) return;
+    if (auto f = assets::mods_lookup::Plat().source_installed) f(staged);
+  }
   std::string StableSource(const std::string& file, const std::string& entry, std::string& err) {
     err.clear();
     const std::string p = importer::ExtractSource(file, entry, host->mods_dir, &err);
@@ -541,6 +550,7 @@ struct ImporterPanel::Impl {
       return Say(FileName(pac) + ": " + si.err, true);
     }
     draft.source_pac = pac;
+    Installed(file);  // the source is in <mods>/superstars/sources: the picked original may go
     src_err.clear(), src_warn = warns;
     for (const std::string& w : si.warnings) src_warn.push_back(w);
     char b[200];
@@ -557,6 +567,7 @@ struct ImporterPanel::Impl {
   }
   bool Retake() {
     if (!have_model || !host || !host->portrait) return Say("Load a character first", true), false;
+    img_source_.clear();  // the model render replaces the uploaded picture: its original stays
     for (int k = 0; k < 3; ++k) {
       std::string err;
       int w = 0, h = 0;
@@ -584,6 +595,7 @@ struct ImporterPanel::Impl {
     img.assign(px, px + size_t(w) * h * 4);
     stbi_image_free(px);
     img_w = w, img_h = h, img_alpha = n == 4 || n == 2;
+    img_source_ = path;  // (the move system: removed once this draft is saved)
     DropTex(img_tex);
     // the starting frames: A the top of the picture, the figure filling the width; B a little more of him; C the whole width with room
     const float m = float(std::min(w, h));
@@ -621,6 +633,10 @@ struct ImporterPanel::Impl {
     pack.needs_build = true;
     std::string err;
     if (!SavePackNow(err)) return Say("Saved here, but the pack list could not be written: " + err, true), false;
+    if (!img_source_.empty()) {  // an uploaded picture is in this draft now: its picked original may go
+      Installed(img_source_);
+      img_source_.clear();
+    }
     if (draft.slot < 0) Say(draft.name + " is in your library. " + importer::screen::NotSeatedWhy(SeatedNow(), seats, Used()));
     else Say(draft.name + " is in the pack (slot " + std::to_string(draft.slot) + "). BUILD INTO GAME puts the pack in the game.");
     if (draft.slot >= 0 && std::find(pack.retired.begin(), pack.retired.end(), draft.slot) != pack.retired.end())  // S105 IMP review L1: a warning, never a stop
@@ -715,6 +731,11 @@ struct ImporterPanel::Impl {
     std::string xerr;
     const std::string pac = StableSource(b.file, b.entry, xerr);
     if (pac.empty()) { b.err = xerr; return; }
+    {
+      std::error_code sec;
+      if (fs::is_regular_file(fs::u8path(pac), sec))  // the source is in <mods>/superstars/sources: the picked original may go
+        Installed(b.file);
+    }
     importer::Superstar s;
     s.source_pac = pac, s.name = b.name, s.short_name = b.name, s.base_id = kBaseDefault, s.entrance_from = -1, s.copy_ratings = true;
     s.slot = b.slot;

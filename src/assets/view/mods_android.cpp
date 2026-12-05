@@ -3,10 +3,11 @@
 // (mods_lookup.h answers "no video decoder on this platform"). The frame cache is the app's own files folder (never the mods folder
 // or the game files).
 // Session 98 (phone test: "the character importing appears greyed out"): the mods folder is <files>/mods (viewer_main.cpp), and
-// IMPORT CHARACTER uses Android's own file picker (ViewerActivity.jPickCharacter, the Storage Access Framework): Java copies the
+// IMPORT CHARACTER uses Android's own file picker (ViewerActivity.jPickCharacter, the Storage Access Framework): Java moves the
 // picked file (a content:// stream) to <files>/viewer/import/<its name>, and this side hands that path to the same import as the PC
 // (char_mods.h Import: a .pac, or the .pac members of a .zip, copied into <mods>/characters). The copy in viewer/import is a
-// stand-in for the file the PC reads in place; it is removed at the next pick and at the next start.
+// stand-in for the file the PC reads in place; it is removed at the next pick and at the next start. The picked original itself is
+// removed once the import succeeds (source_installed, below); a refused import leaves it alone.
 // REMOVE on the phone: there is no Recycle Bin, so the file moves to <files>/viewer/removed/ (the last removed copy of each name).
 #include <cstdlib>
 #include <filesystem>
@@ -135,7 +136,7 @@ std::string Utf8(JNIEnv* env, jstring s) {
 }
 
 bool MoveToRemoved(const fs::path& file, std::string& err) {
-  if (RemovedDir().empty()) return err = "no app folder", false;
+  if (RemovedDir().empty()) return err = "no WWE 2K14 folder", false;
   std::error_code ec;
   fs::create_directories(RemovedDir(), ec);
   const fs::path to = RemovedDir() / file.filename();
@@ -144,6 +145,25 @@ bool MoveToRemoved(const fs::path& file, std::string& err) {
   fs::rename(file, to, ec);
   if (ec) return err = "could not move it: " + ec.message(), false;
   return true;
+}
+
+// The move system: ViewerActivity.jModSourceInstalled(staged path) - the picked original may go now that the file is installed
+// in the mods folder. Called only on a verified install; never on a refusal (the staged path is handed back unchanged: Java
+// matches it to the picked original it recorded when the copy landed).
+void SourceInstalled(const std::string& staged) {
+  JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  jobject act = static_cast<jobject>(SDL_GetAndroidActivity());
+  if (!env || !act) return;
+  jclass cls = env->GetObjectClass(act);
+  jmethodID m = cls ? env->GetMethodID(cls, "jModSourceInstalled", "(Ljava/lang/String;)V") : nullptr;
+  if (m) {
+    jstring s = env->NewStringUTF(staged.c_str());
+    env->CallVoidMethod(act, m, s);
+    env->DeleteLocalRef(s);
+  }
+  if (env->ExceptionCheck()) env->ExceptionDescribe(), env->ExceptionClear();
+  if (cls) env->DeleteLocalRef(cls);
+  env->DeleteLocalRef(act);
 }
 }  // namespace
 
@@ -155,6 +175,7 @@ void RegisterModsPlatform() {
   p.pick_character = PickCharacter;
   p.pick_characters = PickCharacters;  // Session 98 (Superstar Importer)
   p.pick_image = PickImage;
+  p.source_installed = SourceInstalled;
   p.recycle = MoveToRemoved;
   p.recycle_name = "the app's removed folder";
 }

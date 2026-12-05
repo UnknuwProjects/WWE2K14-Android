@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../launcher/update_check.h"
+#include "driver_feed.h"  // v0.6.0 (driver packs): Event::offers
 
 namespace mlauncher {
 // A path as UTF-8 in a std::string (C++20's u8string() is a std::u8string).
@@ -42,10 +43,12 @@ struct Event {
     kUserFolder,       // S113 ANDSTORE: a change of the player's files folder ended: ok = it changed; a = what happened ("" = cancelled)
     kLogosPicked,      // S113 ANDLOGO: pictures copied by PickLogos (ok = at least one); a = what happened (shown). = LauncherActivity.EV_LOGOS_PICKED
     kVideoPicked,      // S114 TRONSPHONE: PickVideo's copy (ok = copied); a = its file name in PickVideo's folder, or why not; b = the purpose. = EV_VIDEO_PICKED
+    kDriverFeed,       // v0.6.0 (driver packs): a = a driver feed's GitHub answer (releases list), b = its address; ok = false: not fetched. = EV_DRIVER_FEED
   } kind = kMessage;
   bool ok = true;
   std::string a, b;
   launcher::UpdateInfo update;
+  std::vector<driver_feed::Offer> offers;  // v0.6.0: kDriverFeed, the packs the answer offers
 };
 
 // What the game's activity needs besides the command line (ANDROID_PLAN F1: the touch controls).
@@ -55,19 +58,20 @@ struct TouchChoice {
 };
 
 void Init(int argc, char** argv);
-// The app's own folder (Android/data/<package>/files on the phone).
+// The WWE 2K14 folder on the phone's storage (0/WWE2K14, or a folder the player picked): the working folder and the
+// player-data folder, one path.
 fs::path FilesDir();
 // S113 ANDSTORE (Jarrod 2026-12-02): where the player's own files are. UserFolder.java decides it (the one place); the game gets the same
-// folders from GameActivity. state: "unasked" (never chosen: the app's own folder), "app", "shared" (a folder the player can reach:
-// Download/WWE 2K14 or one they picked), "moving" (a move has not finished), "lost" (the shared folder or All files access is gone).
-// root holds mods/, dlc/ and game/; saves is the game's save folder (its --user_data_root); offered = the shared folder offered first.
+// folders from GameActivity. state: "unasked" (never chosen yet), "default" (the WWE 2K14 folder on the phone's storage), "shared" (a
+// folder the player picked), "moving" (a move has not finished), "lost" (the shared folder or All files access is gone).
+// root holds mods/, dlc/ and game/; saves is the game's save folder (its --user_data_root); offered = the default folder offered first.
 struct UserFolder {
-  std::string state = "app";
+  std::string state = "default";
   fs::path root, saves;
   std::string offered;
 };
 UserFolder GetUserFolder();
-// how: "download" (the offered folder), "pick" (the system's folder picker), "app" (back into the app's own folder). Asks for All files
+// how: "default" (the offered folder), "pick" (the system's folder picker). Asks for All files
 // access when a shared folder needs it, moves the files, answers kUserFolder.
 void ChangeUserFolder(const std::string& how);
 // A name for the platform's log lines ("android" / "desktop").
@@ -101,15 +105,23 @@ void PickTronZip();
 std::string OpenPickedZip(const std::string& address);
 void ClosePickedZip();
 // Lane 286 (custom music on the phone, MODS > MUSIC): the system file picker for songs (answers kSongsAdded). stem "" = several files
-// copied into `dir` under their own names (NEW SONGS); a stem such as "343" = one file copied as 343.<its extension> (a wrestler's
+// moved into `dir` under their own names (NEW SONGS); a stem such as "343" = one file moved as 343.<its extension> (a wrestler's
 // theme). PromptText: a one-line text box (renaming a song), answers kTextEntered with the same tag.
+// The move: a picked file is staged in `dir` first and its original is removed only when the native side has installed it in its
+// final place (SourceInstalled, below); a refused or cancelled install leaves the original alone.
 void PickAudio(const fs::path& dir, const std::string& stem);
 void PromptText(const std::string& title, const std::string& initial, const std::string& tag);
-// S113 ANDLOGO (MODS > LOGOS): the system picker for pictures (several). Each is copied into `dir` as pick<ms>_<kk>.orig.<ext> (its own bytes)
-// and pick<ms>_<kk>.png (the picture the game reads; the phone decodes it with Android's BitmapFactory); answers kLogosPicked.
+// The staged file at `staged_path` is installed in its final place: the platform may remove the picked original now (the phone:
+// LauncherActivity.jModSourceInstalled; the PC test build: nothing - it must never delete the user's files). Called only on a
+// verified install (the file is whole where the game reads it); never on a refusal, a cancel, or a failed copy.
+void SourceInstalled(const std::string& staged_path);
+// S113 ANDLOGO (MODS > LOGOS): the system picker for pictures (several). Each is moved into `dir` as pick<ms>_<kk>.orig.<ext> (its own bytes)
+// and pick<ms>_<kk>.png (the picture the game reads; the phone decodes it with Android's BitmapFactory); answers kLogosPicked. The picked
+// original is removed once the logo is written into the save (SourceInstalled, above).
 void PickLogos(const fs::path& dir);
-// S114 TRONSPHONE (MODS > TRONS): the system picker for one video (MP4 / MOV / MKV / BIK2), copied into `dir` under its own name; answers
-// kVideoPicked with `purpose` carried back unchanged (the TRONS page's tag, src\launcher\trons_page_core.h Purpose).
+// S114 TRONSPHONE (MODS > TRONS): the system picker for one video (MP4 / MOV / MKV / BIK2), moved into `dir` under its own name; answers
+// kVideoPicked with `purpose` carried back unchanged (the TRONS page's tag, src\launcher\trons_page_core.h Purpose). The picked original
+// is removed once the installed copy is verified whole.
 void PickVideo(const fs::path& dir, const std::string& purpose);
 void CheckForUpdate(const std::string& version);
 // Session 81: the launcher installs its own updates. DownloadUpdate fetches the release's APK (GitHub release downloads only)
@@ -118,6 +130,11 @@ void CheckForUpdate(const std::string& version);
 void DownloadUpdate(const std::string& url, const std::string& sha256);
 void InstallUpdate();
 void ClearUpdate();
+// v0.6.0 (driver packs): fetch a driver feed (one driver repo's GitHub releases; answers kDriverFeed) and download
+// one offered pack (GitHub release downloads of the driver repos only; the pack is imported through DriverImport and
+// answers kDriverImported, like a picked file). The phone's own driver stays the default: a pack is opt-in.
+void FetchDriverFeed(const std::string& url);
+void DownloadDriver(const std::string& url, const std::string& sha256);
 void OpenUrl(const std::string& url);
 // Starts the game with these arguments (game_address: the picked file, opened by the game's own process) and closes
 // the launcher.

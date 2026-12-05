@@ -1334,8 +1334,10 @@ struct Viewer : InputSink {
     if (c == "char_import") {
       if (!cmd.has("path")) return Err("missing path");
       std::vector<std::string> names, warns;
-      const std::string why = cm::Import(cmd.str("path", ""), names, [](const std::string& p, std::string& w) { return ViewerCheckCharacterFile(p, w); }, &warns);
+      const std::string path = cmd.str("path", "");
+      const std::string why = cm::Import(path, names, [](const std::string& p, std::string& w) { return ViewerCheckCharacterFile(p, w); }, &warns);
       if (!why.empty()) return Err(why);
+      if (auto f = ml::Plat().source_installed) f(path);  // the character is in <mods>/characters: the picked original may go
       std::string a, wa;
       for (const std::string& n : names) a += (a.empty() ? "" : ",") + std::string("\"") + jl::Esc(n) + "\"";
       for (const std::string& n : warns) wa += (wa.empty() ? "" : ",") + std::string("\"") + jl::Esc(n) + "\"";
@@ -4300,7 +4302,7 @@ int main(int argc_in, char** argv_in) {
   assets::mods_lookup::Cfg().async = !v.hidden;  // the windowed viewer never blocks on a video decode (a worker does it)
 #ifdef __ANDROID__
   // Session 98 (phone test: IMPORT CHARACTER greyed out - the phone had no mods folder): the phone's mods folder is <files>/mods
-  // (the app's own folder, reachable over USB: Android/data/<app>/files/mods), made here when the launcher passes none.
+  // (the WWE 2K14 folder's mods/, reachable over USB), made here when the launcher passes none.
   if (mods_arg.empty() && !LocalDataDir().empty()) {
     const std::filesystem::path md = std::filesystem::u8path(LocalDataDir()) / "mods";
     std::error_code ec;

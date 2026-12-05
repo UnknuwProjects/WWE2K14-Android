@@ -67,6 +67,7 @@
 #include "mouse_ingame.h"  // S111 MOUSEPAUSE / MOUSECONFIRM: the in-match pause menu and its questions (rows, clicks, wheel, back)
 #include "mouse_ingame_legend.h"  // S114 TOUCHBACK: the bottom legend's A / B inside a match's menus (their own press word)
 #include "music_picker_ui.h"  // lane 292: PickerIsOpen
+#include "launcher_mobile/ingame_panel.h"  // v0.6.0: PanelIsOpen
 #include "ui_list_rules.h"   // S111 MOUSEBOX review: a UI list's items the cursor cannot rest on
 #include "mouse_script_core.h"  // S111 MOUSEVERBS: the script's mouse verbs (parse, pointer, pixel <-> screen, the event-source gate)
 #include "touch_tap.h"          // S114 TOUCHMENU: the touch tap policy (the slots' press; a non-touch press disarms it)
@@ -227,8 +228,9 @@ struct SmartEnv {
 inline uint32_t SmartStep(uint32_t mixin, bool& done) {
   State& s = S();
   const uint32_t sm = SmartMenu();
-  // the gate: a screen / message box over the list, the song picker (lane 292) drop the asks
-  const bool open = sm && mixin == sm + kSmMixinOffset && ListActive(sm) && !InMatch() && !music_picker::PickerIsOpen();
+  // the gate: a screen / message box over the list, the song picker (lane 292), the settings panel (v0.6.0) drop the asks
+  const bool open = sm && mixin == sm + kSmMixinOffset && ListActive(sm) && !InMatch() && !music_picker::PickerIsOpen() &&
+                    !wwe2k14::ingame_panel::PanelIsOpen();
   // S111 MOUSEVERBS review: while a script runs, what the OS mouse armed (a leftover from before it) is dropped, the ask with
   // its budget; what the script's own mouse verbs armed walks on (StepHolds). One load gives each word and its source, and the
   // drop takes only the word read: a script's arm written since is kept (S111 ARMATOMIC, mouse_ask::Unheld)
@@ -257,7 +259,7 @@ inline void ArenaPadFilter(rex::input::X_INPUT_STATE* state, uint64_t frame);
 inline void LegendPadFilter(rex::input::X_INPUT_STATE* state, uint64_t frame);
 inline void DumpTextElements();
 inline void PadFilter(rex::input::X_INPUT_STATE* state) {
-  if (music_picker::PickerIsOpen()) return;  // lane 292: the song picker owns the pad (a mouse click is the picker's, not a press for the menu under it)
+  if (music_picker::PickerIsOpen() || ingame_panel::PanelIsOpen()) return;  // lane 292: the song picker owns the pad (a mouse click is the picker's, not a press for the menu under it); v0.6.0: the settings panel owns it the same way
   State& s = S();
   const uint64_t frame = g_guest_frame.load(std::memory_order_relaxed);
   if (REXCVAR_GET(wwe2k14_mouse_menus_dump)) {
@@ -289,7 +291,8 @@ inline bool MnkHoldsMouse() {
 inline bool MouseHeld() {
   // S111 MOUSEVERBS: a running script holds back the OS mouse; an event the script delivered itself (mouse_script::Scope) passes.
   return mouse_script::Held(MnkHoldsMouse(), g_input_script.Busy(), mouse_script::Scripted()) ||
-         music_picker::PickerIsOpen();  // lane 292: the USER PLAYLIST picker takes the mouse (its own overlay reads it)
+         music_picker::PickerIsOpen() ||
+         ingame_panel::PanelIsOpen();  // lane 292: the USER PLAYLIST picker takes the mouse (its own overlay reads it); v0.6.0: the settings panel does too
 }
 // S111 FIXSTORY: a match (sequence 9) holds the mouse except while the Create-A-Story editor, which runs in sequence 9, runs
 // (src\mouse_story_gate.h: its story program and story object); PauseHasMouse below keeps the plain sequence test.

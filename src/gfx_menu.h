@@ -43,6 +43,7 @@
 #include "jukebox_custom.h"  // S112 JUKEBOX: the CUSTOM MUSIC tab of OPTIONS > MUSIC JUKEBOX (its hooks; its tab text in the GetString hook below)
 #include "jukebox_header.h"  // S112 JUKEHEAD: that page's two-tab header (titles, arrows, slanted marks, the custom-music tick), drawn by the game
 #include "jukebox_legend.h"  // S112 JUKELEGEND: PREVIOUS TAB / NEXT TAB on the jukebox's bottom legend (its hooks; their labels in the GetString hook below)
+#include "indonesian_strings.h"  // Phase 1: the host-served Indonesian table (slot 09 of pac\string.pac)
 
 namespace wwe2k14::gfx_menu {
 // A "+dev" version string marks a development build (CMakeLists.txt); a release applies the launcher's settings to
@@ -621,6 +622,18 @@ inline uint32_t TextFor(uint32_t id) {
   return 0;
 }
 
+// Phase 1 (Indonesian): the guest strings for the Indonesian table. Like g_texts, each string is allocated
+// once and kept for the whole run — the game keeps the pointer.
+inline std::map<uint32_t, uint32_t> g_indonesian_guests;
+inline uint32_t IndonesianTextFor(uint32_t id, const std::string& text) {
+  std::lock_guard<std::mutex> lock(g_str_mutex);
+  auto it = g_indonesian_guests.find(id);
+  if (it != g_indonesian_guests.end()) return it->second;
+  const uint32_t guest = AllocGuestString(text);
+  if (guest) g_indonesian_guests.emplace(id, guest);
+  return guest;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Items 1 and 3: GRAPHICS after GAMEPLAY in the OPTIONS list (flow menu 4), QUIT TO DESKTOP after SHOP in the main
 // menu's list (flow menu 1).
@@ -995,6 +1008,8 @@ inline void QuitPoll(uint8_t* base) {
 
 // Text lookup (the text manager's GetString): our ids are answered here; while the GRAPHICS screen is open the ids
 // of the stock screen's header and row labels are swapped; everything else is the game's own.
+// Phase 1 (Indonesian): with user_language 16, ids found in the slot-09 table of pac\string.pac are answered here
+// too; a missing id runs the original (English).
 // SKIP-ORIGINAL: our text ids (new songs, custom trons, the user playlist hint, the graphics screen labels, the jukebox's CUSTOM MUSIC tab title, its legend's PREVIOUS TAB / NEXT TAB) are answered here with our string; every other id runs the original
 REX_HOOK_RAW(sub_822563F8) {
   using namespace wwe2k14::gfx_menu;
@@ -1036,6 +1051,15 @@ REX_HOOK_RAW(sub_822563F8) {
       if (const uint32_t s = TextFor(want)) {
         ctx.r3.u64 = s;
         if (wwe2k14::screen_text::Enabled()) wwe2k14::screen_text::Note(want, GuestStr(base, s, 120));
+        return;
+      }
+    }
+  }
+  if (wwe2k14::indonesian_strings::Enabled()) {  // Phase 1: Indonesian (user_language 16) from the slot-09 table
+    if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
+      if (const uint32_t guest = IndonesianTextFor(id, *s)) {
+        ctx.r3.u64 = guest;
+        if (wwe2k14::screen_text::Enabled()) wwe2k14::screen_text::Note(id, GuestStr(base, guest, 120));
         return;
       }
     }

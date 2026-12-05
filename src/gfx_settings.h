@@ -208,10 +208,16 @@ inline constexpr ResolutionEntry kResolutions[] = {{"360P", 0, 360, true},      
                                                    {"1440P", 1, 0, false},         {"4K", 2, 0, false}};
 inline constexpr int kResolutionCount = int(std::size(kResolutions));
 // The draw height that goes with a resolution, or 0.
+// v0.6.0 (RENDER SCALE): the slider's values are every even height in 360..2880, not just the table's rows, so this
+// is a range check now (0 = the whole size, kept). A height outside the range, or an odd one, still reads as 0:
+// the host ignores draw heights below 360 and above 2880, and the half- / quarter-resolution passes never see an
+// odd size. The old table pairing (1080 only with resolution 1) is gone with it: the slider's height is not tied
+// to the resolution row.
 inline int ValidDrawHeight(int resolution, int draw_height) {
-  for (const ResolutionEntry& e : kResolutions)
-    if (e.draw_height && e.draw_height == draw_height && e.resolution == resolution) return draw_height;
-  return 0;
+  (void)resolution;
+  if (draw_height == 0) return 0;
+  if (draw_height < 360 || draw_height > 2880 || (draw_height & 1) != 0) return 0;
+  return draw_height;
 }
 // The menu entry of a (resolution, draw height) pair; one NATIVE alone can draw shows as its whole size otherwise.
 inline int ResolutionIndex(int resolution, int draw_height, bool native = true) {

@@ -1,6 +1,6 @@
 // wwe2k14 phone launcher - its settings and the game's command line (Session 71, ANDROID_PLAN F4).
 //
-// The settings live in <app files>/launcher_settings.json (the app's own folder; the PC launcher's file is
+// The settings live in <app files>/launcher_settings.json (the WWE 2K14 folder; the PC launcher's file is
 // %APPDATA%\wwe2k14-launcher\settings.json). Keys that mean the same as the PC's keep the PC's names (resolution,
 // draw_height, frame_rate, texture_filter, aspect, language, dlc, dlc_off, check_updates).
 //
@@ -23,6 +23,7 @@
 
 #include "../stream_free_target.h"  // S105 A1b: kStreamFreeTarget
 #include "../launcher/logo_slots_setting.h"  // S113 LOGOSLOTS-F: the Create-a-Logo slot setting and its flag (std only)
+#include "presets.h"  // v0.6.0 (PRESETS / FPS LOCK): the preset table, the lock choices, the step mapping (pure, host-tested)
 
 namespace mlauncher {
 
@@ -58,12 +59,39 @@ inline constexpr FrameRateChoice kFrameRates[] = {
     {"30FPS (EXPERIMENTAL)", "For weaker phones: 30 fps everywhere, matches included", 3}};
 
 // The game's languages (launcher_core.h AutoLanguage: the runtime's user_language ids that change its text).
+// INDONESIAN (16) is the host-served sixth language: the game itself shows English for 16, and the GetString
+// hook answers the Indonesian table (src\indonesian_strings.h).
 struct Language {
   const char* name;
   int id;
 };
 inline constexpr Language kLanguages[] = {{"AUTOMATIC", 0}, {"ENGLISH", 1}, {"GERMAN", 3},
-                                          {"FRENCH", 4},    {"SPANISH", 5}, {"ITALIAN", 6}};
+                                          {"FRENCH", 4},    {"SPANISH", 5}, {"ITALIAN", 6},
+                                          {"INDONESIAN", 16}};
+
+// The render-scale slider (v0.6.0, work/graphics-slider-spec.md): 100% = 720 lines of draw height (the game's native
+// 1280x720 render), 50% = 360 lines (the host's floor), 400% = 2880 lines (the host's ceiling), steps of 5%.
+// render_percent 0 = follow the resolution row (today's behaviour, the default); anything else is the slider's override.
+// The percent is the stored value; the draw height is derived (even, 360..2880), never stored twice.
+inline int RenderDrawHeight(int percent) {
+  const int p = std::clamp(percent, 50, 400);
+  int h = (720 * p + 50) / 100;  // round(720 * pct / 100)
+  if (h & 1) ++h;                // even: the half- / quarter-resolution passes never see an odd size
+  return std::clamp(h, 360, 2880);
+}
+// The smallest resolution scale that covers the percent (1..4): the game's own copies are made at the resolution's
+// whole size, so a constant 4 would allocate 4K copies even at 50%.
+inline int RenderScaleForPercent(int percent) { return std::clamp((std::clamp(percent, 50, 400) + 99) / 100, 1, 4); }
+// The percent a draw height shows as (LOW 480 -> 67%, 600 -> 83%): rounded to the nearest whole percent.
+inline int RenderPercentFromDrawHeight(int draw_height) { return (100 * draw_height + 360) / 720; }
+// A hand-edited value that is not a slider stop reads as the nearest one; 0 (follow the row) and out-of-range
+// small values read as 0 / the floor.
+inline int ClampRenderPercent(int v) {
+  if (v <= 0) return 0;
+  if (v < 50) return 50;
+  if (v > 400) return 400;
+  return ((v + 2) / 5) * 5;
+}
 
 struct Settings {
   // The game files: Android - the content:// address the file picker gave (the app keeps read access to it); the PC
@@ -71,7 +99,10 @@ struct Settings {
   std::string game_uri;
   std::string game_name;  // what the picker called it (shown)
   int resolution = kDefaultResolution;  // index into kResolutions
+  int render_percent = 0;  // v0.6.0 (RENDER SCALE): 0 = follow the resolution row; else 50..400 in steps of 5 (see above)
   int frame_rate = 1;
+  int fps_lock = 0;  // v0.6.0 (FPS LOCK): the frame-rate cap, 0 = off (FRAME RATE decides), else 30 / 60 / 120. The cap is the
+                     // game's step rate (presets.h ResolveStep), not a pump cap: the live game has no FramePump (rplay only).
   int texture_filter = 0;  // 0 standard, 1 8x, 2 16x
   int aspect = 0;          // 0 16:9 with bars (the game's own), 1 fill the screen (Hor+, src\ultrawide.h)
   int language = 0;        // kLanguages id; 0 = automatic
@@ -187,7 +218,9 @@ inline Settings LoadSettings(const fs::path& p) {
     Get(j, "game_uri", s.game_uri), Get(j, "game_name", s.game_name);
     Get(j, "resolution", resolution), Get(j, "draw_height", draw_height);
     s.resolution = ResolutionIndex(resolution, draw_height);
+    Get(j, "render_percent", s.render_percent);  // v0.6.0 (RENDER SCALE; a missing key = follow the row)
     Get(j, "frame_rate", s.frame_rate), Get(j, "texture_filter", s.texture_filter), Get(j, "aspect", s.aspect);
+    Get(j, "fps_lock", s.fps_lock);  // v0.6.0 (FPS LOCK; a missing key = off)
     Get(j, "language", s.language), Get(j, "dlc", s.dlc), Get(j, "dlc_off", s.dlc_off);
     Get(j, "superstars", s.superstars);  // Session 98
     Get(j, "music", s.music);  // Lane 286
@@ -214,6 +247,8 @@ inline Settings LoadSettings(const fs::path& p) {
   }
   s.crowd_density = (std::clamp(s.crowd_density, 0, 100) + 5) / 10 * 10;  // Session 85
   if (s.frame_rate < 0 || s.frame_rate > 3) s.frame_rate = 1;
+  s.render_percent = ClampRenderPercent(s.render_percent);  // v0.6.0 (RENDER SCALE)
+  s.fps_lock = ClampFpsLock(s.fps_lock);  // v0.6.0 (FPS LOCK): a hand-edited value that is not a choice reads as off
   s.texture_filter = std::clamp(s.texture_filter, 0, 2);
   s.quality_tier = std::clamp(s.quality_tier, 0, 2);
   s.aspect = std::clamp(s.aspect, 0, 1);
@@ -235,11 +270,42 @@ inline bool ApplyLowStart(Settings& s) {
   return true;
 }
 
+// v0.6.0 (PRESETS): a preset writes the full graphics config at once (the sliders then show it; the player can still tweak
+// after, and the row shows CUSTOM when the settings no longer match a preset).
+inline void ApplyPreset(Settings& s, int preset) {
+  const Preset& p = kPresets[std::clamp(preset, 0, kPresetCount - 1)];
+  s.resolution = ResolutionIndex(p.resolution, p.draw_height);
+  s.render_percent = 0;  // v0.6.0 (RENDER SCALE): a preset is the resolution row's value again, not a slider override
+  s.texture_filter = p.texture_filter;
+  s.shadows = p.shadows;
+  s.depth_of_field = p.depth_of_field;
+  s.film_grain = p.film_grain;
+  s.crowd_density = p.crowd_density;
+  s.frame_rate = p.frame_rate;
+  s.fps_lock = p.fps_lock;
+  s.sgsr = p.sgsr;
+}
+
+// The preset the current settings match, or -1 (tweaked). The row shows the match; AUTO is the tier, not a value bundle.
+inline int PresetMatch(const Settings& s) {
+  for (int i = 0; i < kPresetCount; ++i) {
+    const Preset& p = kPresets[i];
+    if (s.resolution == ResolutionIndex(p.resolution, p.draw_height) && s.render_percent == 0 &&  // v0.6.0: a slider override never matches a preset
+        s.texture_filter == p.texture_filter &&
+        s.shadows == p.shadows && s.depth_of_field == p.depth_of_field && s.film_grain == p.film_grain &&
+        s.crowd_density == p.crowd_density && s.frame_rate == p.frame_rate && s.fps_lock == p.fps_lock && s.sgsr == p.sgsr)
+      return i;
+  }
+  return -1;
+}
+
 inline bool SaveSettings(const fs::path& p, const Settings& s) {
   const Resolution& r = kResolutions[std::clamp(s.resolution, 0, kResolutionCount - 1)];
   const nlohmann::json j = {{"game_uri", s.game_uri},           {"game_name", s.game_name},
                             {"resolution", r.resolution},       {"draw_height", r.draw_height},
-                            {"frame_rate", s.frame_rate},       {"texture_filter", s.texture_filter},
+                            {"render_percent", s.render_percent},  // v0.6.0 (RENDER SCALE)
+                            {"frame_rate", s.frame_rate},       {"fps_lock", s.fps_lock},
+                            {"texture_filter", s.texture_filter},
                             {"aspect", s.aspect},               {"language", s.language},
                             {"dlc", s.dlc},                     {"dlc_off", s.dlc_off},
                             {"superstars", s.superstars},
@@ -305,7 +371,10 @@ struct LaunchContext {
 inline constexpr const char* kGameFdToken = "@GAME_FD@";
 
 // What the scene is drawn at (0 = the copies' whole size). GameArgs and the precompile key both use it.
+// v0.6.0 (RENDER SCALE): a slider override wins over the resolution row, so a slider change is in the precompile
+// key too (it flows through here) and the next PLAY prepares shaders once.
 inline int EffectiveDrawHeight(const Settings& s) {
+  if (s.render_percent != 0) return RenderDrawHeight(s.render_percent);
   const Resolution& r = kResolutions[std::clamp(s.resolution, 0, kResolutionCount - 1)];
   return r.draw_height;
 }
@@ -317,6 +386,7 @@ inline Settings ApplyRung(Settings s, int rung) {
     s.shadows = false;
     s.crowd_density = std::min(s.crowd_density, 30);
     s.frame_rate = 3;
+    s.fps_lock = 30;  // v0.6.0 (FPS LOCK): SAFE MODE forces 30, as it already forced frame_rate 3 (ResolveStep does the same)
   }
   return s;
 }
@@ -337,9 +407,16 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
   const bool low = s.quality_tier != 2;
   f.push_back(std::string("--wwe2k14_quality_note=") +
               (low ? (s.quality_tier == 1 ? "LOW_chosen" : "LOW_auto_phone") : "STANDARD_chosen"));
-  if (r.resolution == 1) f.push_back("--resolution_scale=2");  // the Android build defaults to 1 (720p)
-  const int draw_height = EffectiveDrawHeight(s);
-  if (draw_height) f.push_back("--gpu_native_truth_draw_height=" + std::to_string(draw_height));
+  if (s.render_percent != 0) {
+    // v0.6.0 (RENDER SCALE): the slider's override. The scale is the smallest that covers the percent (1..4; 3 and 4
+    // are new here: the launcher used to pass 1 or 2 only), and the draw height is the slider's even height.
+    f.push_back("--resolution_scale=" + std::to_string(RenderScaleForPercent(s.render_percent)));
+    f.push_back("--gpu_native_truth_draw_height=" + std::to_string(EffectiveDrawHeight(s)));
+  } else {
+    if (r.resolution == 1) f.push_back("--resolution_scale=2");  // the Android build defaults to 1 (720p)
+    const int draw_height = EffectiveDrawHeight(s);
+    if (draw_height) f.push_back("--gpu_native_truth_draw_height=" + std::to_string(draw_height));
+  }
   if (s.sgsr) f.push_back("--present_effect=sgsr");
   // Session 85: the PC launcher's SHADOWS / CROWD DENSITY / DEPTH OF FIELD (flags only when not the default).
   if (!s.shadows) f.push_back("--gpu_dynamic_shadows=false");
@@ -378,18 +455,24 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
   f.push_back("--wwe2k14_gpu_keep_warm=true");
   // Session 95 (Lane E): the character read-back window follows the load, with the 300 frames as a floor (it can only get longer; src/create_readback.h). Also widens load_pipeline_wait.h InCharacterWindow. Savage on a phone.
   f.push_back("--wwe2k14_readback_char_window_by_load=true");
-  if (s.frame_rate == 0 || s.frame_rate == 3) f.push_back("--wwe2k14_entrance_60fps=false");
-  if (s.frame_rate == 3) {  // gfx_settings.h GraphicsFlags frame_rate 3: the game's own 30 fps mode, entrances keep their stock 30
+  // v0.6.0 (FPS LOCK): the step rate comes from the lock when set, else from FRAME RATE (ResolveStep, presets.h). The lock is the
+  // game's step rate, not a pump cap: the live game has no FramePump (rplay only) — the host paces the pictures from this flag
+  // (host_start.cpp BuildOptions: at 30 the game keeps its 60 updates and the host draws one picture per two vblanks; at 120
+  // it draws halfway pictures when the panel can show them). A 30 lock also keeps the 30 fps entrances and the direct texture
+  // loads of the 30 mode, as frame_rate 3 did.
+  const StepFlags step = ResolveStep(s.frame_rate, s.fps_lock, c.rung);
+  if (!step.entrance_60fps) f.push_back("--wwe2k14_entrance_60fps=false");
+  if (step.step_hz == 30) {  // gfx_settings.h GraphicsFlags frame_rate 3: the game's own 30 fps mode, entrances keep their stock 30
     f.push_back("--wwe2k14_step_hz=30");
-    f.push_back("--wwe2k14_step_hz_entrance=60");
-    f.push_back("--vulkan_texture_load_direct_unscaled=true");
+    f.push_back("--wwe2k14_step_hz_entrance=" + std::to_string(step.step_hz_entrance));
+    if (step.texture_direct_unscaled) f.push_back("--vulkan_texture_load_direct_unscaled=true");
   }
   // Session 95 (F6): the decoupled 120 (gpu_d3d_decouple=9, word 0) is NOT mapped here: on phones it needs F3 (one frame boundary a tick, the pace gate) and the Adreno 830 multiview
   // check, neither built yet. FRAME RATE 2 stays 120 game steps a second.
-  if (s.frame_rate == 2) {  // Session 94 (gfx_settings.h GraphicsFlags frame_rate 2 with 120 steps a second)
+  if (step.step_hz == 120) {  // Session 94 (gfx_settings.h GraphicsFlags frame_rate 2 with 120 steps a second)
     f.push_back("--wwe2k14_step_hz=120");
-    f.push_back("--wwe2k14_step_hz_entrance=120");
-    f.push_back("--wwe2k14_step_vblank=true");
+    f.push_back("--wwe2k14_step_hz_entrance=" + std::to_string(step.step_hz_entrance));
+    if (step.step_vblank) f.push_back("--wwe2k14_step_vblank=true");
     f.push_back("--vulkan_allow_present_mode_immediate=false");  // mailbox: every frame shown, no tearing
   }
   if (s.texture_filter == 1 || s.texture_filter == 2)

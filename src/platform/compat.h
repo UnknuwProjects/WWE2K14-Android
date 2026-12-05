@@ -300,8 +300,8 @@ using HRESULT = int32_t;
 #define SUCCEEDED(hr) (HRESULT(hr) >= 0)
 #define FAILED(hr) (HRESULT(hr) < 0)
 
-// -- the app's own folder: "next to the exe" and the known folders ----------------------------------------------------
-// The Java activity names the app's files folder in WWE2K14_FILES_DIR (the SDK's SDL_main makes it the working
+// -- the WWE 2K14 folder: "next to the exe" and the known folders ---------------------------------------------------
+// The Java activity names the WWE 2K14 folder in WWE2K14_FILES_DIR (the SDK's SDL_main makes it the working
 // folder). Files the PC build looks for next to wwe2k14.exe (shader_list.txt, settings) and the PC's Documents /
 // Pictures / AppData folders all map to it, so GetModuleFileNameW reports a virtual "wwe2k14" file in it.
 namespace wwe2k14::compat {

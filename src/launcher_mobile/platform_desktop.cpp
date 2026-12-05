@@ -40,10 +40,10 @@ void Init(int argc, char** argv) {
 
 fs::path FilesDir() { return g_files; }
 
-// S113 ANDSTORE: the PC test build keeps the phone's app-folder layout in its files folder; changing it is the phone's only.
+// S113 ANDSTORE: the PC test build keeps its own folder layout in its files folder; changing it is the phone's only.
 UserFolder GetUserFolder() {
   UserFolder u;
-  u.root = g_files, u.saves = g_files / ".local" / "share" / "wwe2k14", u.offered = "Download/WWE 2K14 (on the phone)";
+  u.root = g_files, u.saves = g_files / ".local" / "share" / "wwe2k14", u.offered = "WWE 2K14 (on the phone's storage)";
   return u;
 }
 void ChangeUserFolder(const std::string&) {
@@ -182,6 +182,9 @@ void PromptText(const std::string&, const std::string& initial, const std::strin
   e.kind = Event::kTextEntered, e.a = initial + " 2", e.b = tag;
   Post(std::move(e));
 }
+// The move system: deliberately nothing. This is a test build on a PC: the staged file came from the user's own disk, and
+// deleting it here would destroy the file the test just picked. The phone's SourceInstalled is the only one that removes.
+void SourceInstalled(const std::string&) {}
 
 void AddDlc(const fs::path& dlc_dir) {
   static fs::path dir;
@@ -259,6 +262,29 @@ void DownloadUpdate(const std::string&, const std::string&) {
 }
 void InstallUpdate() { Message("PC test build: the update installs on the phone only"); }
 void ClearUpdate() {}
+
+// v0.6.0 (driver packs): the PC test build has no GitHub fetch and no DriverImport — the feed and the download
+// are phone-only (the GRAPHICS page says so there). The feed has the update check's test hook:
+// WWE2K14_DRIVER_FEED_FILE=releases.json offers that answer, so the offered list can be looked at.
+void FetchDriverFeed(const std::string& url) {
+  std::thread([url] { wwe2k14::NameThread(L"mob_plat_f");
+    Event e;
+    e.kind = Event::kDriverFeed, e.b = url;
+    if (const char* f = std::getenv("WWE2K14_DRIVER_FEED_FILE")) {
+      std::ifstream in(f, std::ios::binary);
+      e.a.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+      e.ok = !e.a.empty();
+    } else {
+      e.ok = false;
+    }
+    Post(std::move(e));
+  }).detach();
+}
+void DownloadDriver(const std::string&, const std::string&) {
+  Event e;
+  e.kind = Event::kDriverImported, e.ok = false, e.a = "PC test build: driver packs download on the phone only";
+  Post(std::move(e));
+}
 
 void StartGame(const std::vector<std::string>& args, const std::string& game_address, const TouchChoice& touch) {
   std::ofstream f(g_files / "last_launch.txt", std::ios::trunc);

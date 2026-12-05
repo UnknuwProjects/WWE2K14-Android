@@ -2,9 +2,10 @@
 // orientations as "enterable menus with a top left hamburger menu to get back").
 //
 // Dear ImGui on SDL3's renderer, in its own Android process (LauncherActivity); PLAY hands the game its command line
-// and closes the launcher (the game runs in a fresh process, GameActivity). The look is the PC launcher's (Session 31,
-// launcher_theme.h): the dotted dark background, the red band, slanted buttons, the game's menu font read from the
-// player's own files (game_font.h) and the logo traced by Jarrod. The same file builds as a Windows test program
+// and closes the launcher (the game runs in a fresh process, GameActivity). The look is the game's own menu chrome
+// (work/ui-design-language.md, from the decoded menu art): near-black plates with red rules, white all-caps text in
+// the game's menu font read from the player's own files (game_font.h), the red parallelogram for a selection, the
+// gold fill on sliders, and the logo traced by Jarrod. The same file builds as a Windows test program
 // (platform_desktop.cpp) so the pages can be checked in a phone-shaped window without a phone:
 //   wwe2k14_launcher_mobile.exe [--window WxH] [--scale S] [--files DIR] [--screen WxH]
 //                               [--page N] [--shot FILE.png] [--frames N] [--scroll PX] [--select N]
@@ -55,6 +56,7 @@
 #include "../launcher/mods_home.h"  // S112 MODSHOME: the MODS home's tiles (shared with the PC launcher; needs stb_image above)
 #include "../launcher/markdown_imgui.h"
 #include "../launcher/update_check.h"
+#include "../launcher/indonesian_install.h"  // the Indonesian pack's install (Phase 2, distribution)
 #include "../launcher/wm30_list.h"
 #include "mobile_platform.h"
 #include "mobile_settings.h"
@@ -95,6 +97,7 @@ namespace mods_home = launcher::mods_home;  // S112 MODSHOME
 namespace tpage = wwe2k14::trons_page;      // S114 TRONSPHONE (trons_page.inc)
 namespace tfiles = wwe2k14::tron_files;     // S114 TRONSPHONE
 namespace tslots = wwe2k14::tron_slots_ui;  // S114 TRONSPHONE
+namespace indonesian = launcher::indonesian;  // the Indonesian pack's install (Phase 2, distribution)
 
 #ifdef WWE2K14_VERSION
 constexpr const char* kVersion = WWE2K14_VERSION;  // android\VERSION
@@ -114,8 +117,33 @@ inline bool IsIso(const fs::path& p) {
   return e == ".iso";
 }
 
-constexpr ImU32 kMenuRed = IM_COL32(214, 22, 30, 255);
-constexpr ImVec4 kGood{0.45f, 0.85f, 0.45f, 1}, kBad{1, 0.55f, 0.4f, 1}, kDim{0.62f, 0.63f, 0.68f, 1};
+// Headers are set in ALL CAPS (the game's own voice); ASCII only, so a name with an accent keeps it.
+inline std::string UpperAscii(const char* s) {
+  std::string o(s);
+  for (char& c : o) c = char(std::toupper(static_cast<unsigned char>(c)));
+  return o;
+}
+
+// The render size along one side: ceil(play * scale) in float32, as the host computes it (host_start.cpp) —
+// a few stops land one line above nominal (60% -> 433, 120% -> 865); one line is invisible, do not special-case it.
+// (RenderDrawHeight / RenderPercentFromDrawHeight / RenderScaleForPercent / ClampRenderPercent live in
+// mobile_settings.h, shared with the in-game panel; this file uses those, it does not twin them.)
+inline int RenderSizeFromHeight(int play_size, int draw_height) {
+  const float scale = float(draw_height) / 720.0f;
+  return int(std::ceil(float(play_size) * scale));
+}
+
+// The game's own menu chrome (work/ui-design-language.md, PROVEN from the decoded menu art): near-black panels,
+// WWE red, white text, one gold. No rounded corners, no bevels, no gradients, no second red.
+constexpr ImU32 kMenuRed = IM_COL32(203, 1, 0, 255);       // #CB0100, the red the game paints its menu blocks with
+constexpr ImU32 kLineRed = IM_COL32(214, 0, 0, 255);       // #D60000, thin divider lines
+constexpr ImU32 kHeaderRed = IM_COL32(231, 0, 0, 255);     // #E70000, header red (the held / brighter red)
+constexpr ImU32 kCheckRed = IM_COL32(198, 0, 24, 255);     // #C60018, checkmarks
+constexpr ImU32 kGold = IM_COL32(240, 161, 0, 255);        // #F0A100, progress / slider fill
+constexpr ImU32 kTrackGray = IM_COL32(59, 59, 59, 255);    // #3B3B3B, slider track
+constexpr ImU32 kGameBlack = IM_COL32(13, 13, 13, 255);    // #0D0D0D, panel black
+constexpr ImU32 kMenuBlack = IM_COL32(18, 18, 19, 255);    // #121213, menu black
+constexpr ImVec4 kGood{1, 1, 1, 1}, kBad{1, 0.35f, 0.3f, 1}, kDim{1, 1, 1, 0.62f};  // good = white, bad = red, dim = white at low alpha (the game dims by alpha, not by gray)
 
 struct Texture {
   SDL_Texture* tex = nullptr;
@@ -205,6 +233,7 @@ class App {
     else if (uf_.state == "unasked" || uf_.state == "lost") page_ = kSaves;  // S113 ANDSTORE: where the player's files live (SAVES' first group)
     RefreshGame();
     ResumeAfterPrecompile();  // Session 93
+    ResumeAfterRestart();     // v0.6.0: the settings panel's restart asked to play again
     ResumeAfterDiag();        // Session 95
     ResumeAfterTrons();       // Session 98 (BUILD TRON PREVIEWS)
     // Session 73: how the last game run ended (src\blackbox.h; LauncherActivity wrote Android's reason first).
@@ -231,6 +260,8 @@ class App {
       if (!fs::exists(TronsPendingPath(), ec)) tron_zip::Recover(TronsDir());
     }
     if (!test_.import_trons.empty()) StartTronZipImport(test_.import_trons, U8(fs::u8path(test_.import_trons).filename()));
+    launch_settings_ = s_;  // the settings this launch started with: APPLY & PLAY shows while a restart-required
+                            // setting differs from them (a texture-filter change alone never shows it: it applies live)
 #if !defined(_WIN32)
     // S105 A10: which thread holds a core, one "threads:" line every 10 s (the report's Threads section reads it). Its own thread: the
     // frame loop sleeps when idle, so a log from there would never fire exactly when a spin is hiding in SDL's wait. Sleeps on a condition
@@ -262,10 +293,11 @@ class App {
     PollMusic();  // Lane 297: the song library's worker, the preview player
     TronsPageTick();  // S114 TRONSPHONE: the TRONS card's picture and PLAY (trons_page.inc)
     // Session 93 (M6 step 2): the shader precompile has just ended and brought us back: the PLAY it was for goes on (after a
-    // few frames, so the launcher is up and the platform is ready for the activity switch).
+    // few frames, so the launcher is up and the platform is ready for the activity switch). v0.6.0: the same slot serves the
+    // settings panel's restart (ResumeAfterRestart below): its PLAY goes on the same way, but without the precompile skip.
     if (resume_play_ && ++resume_frames_ > 3) {
       resume_play_ = false;
-      precompile_skip_once_ = true;
+      precompile_skip_once_ = resume_skip_precompile_;
       Play(resume_wm30_);
       precompile_skip_once_ = false;  // (a card that stopped the Play must not leave the skip behind: PLAY ANYWAY would start the precompile again)
       if (disk_card_) skip_precompile_after_card_ = true;
@@ -365,12 +397,11 @@ class App {
   float D(float v) const { return v * ui_; }  // density-independent pixels -> ImGui's
 
   fs::path SettingsPath() const { return files_ / "launcher_settings.json"; }
-  // S113 ANDSTORE: the player's own files live in uf_ (UserFolder.java decides: the app's own folder or a shared one such as
-  // Download/WWE 2K14); the app's working files (settings, logs, caches, markers) stay in files_.
+  // S113 ANDSTORE: the player's own files live in uf_ (UserFolder.java decides: the WWE 2K14 folder on the phone's storage, or a
+  // folder the player picked); the app's working files (settings, logs, caches, markers) stay in files_.
   fs::path DlcDir() const { return uf_.root / "dlc"; }
   fs::path UsbGameDir() const { return uf_.root / "game"; }
-  // The game's save folder (GameActivity passes the same one as --user_data_root). In the app's own folder it is the SDK's default user
-  // folder, HOME/.local/share/wwe2k14 (the activity sets HOME to the app folder: SDK filesystem_posix.cpp GetUserFolder), as before.
+  // The game's save folder (GameActivity passes the same one as --user_data_root): <root>/saves.
   fs::path SaveDir() const { return uf_.saves; }
   // Session 98 (importer review): the Superstar Importer edits this file's "superstars" key; every save reads it first (sync = false
   // only right after this launcher's own USE MY SUPERSTARS toggle, whose new value must win).
@@ -438,6 +469,7 @@ class App {
         game_from_usb_ ? "USB folder" : "picked", game_ok_ ? "ok" : game_error_.c_str());
     font_tried_ = false, gfont_tex_.Reset();
     wm30_ = {}, wm30_pick_ = -1;
+    RefreshIndonesianNote();  // (the LANGUAGE group's line follows the game folder)
   }
 
   // ---------------------------------------------------------------- menu font (game_font.h) and pictures
@@ -542,7 +574,7 @@ class App {
     return ImVec2(float(w), float(h));
   }
 
-  // The dots: one opaque picture for the whole screen, made once per screen size. The red band: a picture of just its
+  // The dots: one opaque picture for the whole screen, made once per screen size. The black band: a picture of just its
   // box, blended over the dots (theme::PanelPicture), one kept for the main page and one for the sections, so a page
   // change remakes at most a header-sized picture. Session 72: before, every page change remade the whole screen's
   // picture (1440 x 3168 on Jarrod's phone, 18 MB) and a new texture for it.
@@ -553,7 +585,7 @@ class App {
     const float dpi = ui_ * 0.9f;
     if (!bg_.tex || bg_.w != w || bg_.h != h) {
       const uint64_t t0 = SDL_GetTicksNS();
-      SetPixels(renderer_, bg_, theme::Background(w, h, dpi, theme::Panel{}), w, h, SDL_BLENDMODE_NONE);
+      SetPixels(renderer_, bg_, theme::Background(w, h, dpi, theme::Panel{}, theme::kGamePalette), w, h, SDL_BLENDMODE_NONE);
       Log("background: %d x %d made in %.1f ms", w, h, double(SDL_GetTicksNS() - t0) / 1e6);
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -562,7 +594,7 @@ class App {
     const std::array<float, 8> key{size.x, size.y, p.x0, p.y0, p.w, p.h, p.slant, p.straight_left ? 1.f : 0.f};
     if (!b.made || key != b.key) {
       int bw = 0, bh = 0;
-      const std::vector<uint8_t> px = theme::PanelPicture(w, h, dpi, p, b.x, b.y, bw, bh);
+      const std::vector<uint8_t> px = theme::PanelPicture(w, h, dpi, p, b.x, b.y, bw, bh, theme::kGameBandPalette);
       if (bw > 0 && bh > 0) SetPixels(renderer_, b.tex, px, bw, bh, SDL_BLENDMODE_BLEND);
       else b.tex.Reset();
       b.key = key, b.made = true;
@@ -571,7 +603,8 @@ class App {
       dl->AddImage(b.tex.Ref(), ImVec2(float(b.x), float(b.y)), ImVec2(float(b.x + b.tex.w), float(b.y + b.tex.h)));
   }
 
-  // A slanted button (the PC's PLAY GAME tile): red, white rim, the label in the menu font, shrunk to fit.
+  // A slanted button (the PC's PLAY GAME tile): flat WWE red #CB0100, white rim, the label in the menu font,
+  // shrunk to fit. Flat, like the game's own menu pieces: no gradient, no rounding.
   bool SlantButton(const char* label, ImVec2 pos, ImVec2 size, bool enabled, float font_px) {
     const float sk = size.y * 0.22f;
     ImGui::SetCursorScreenPos(pos);
@@ -579,19 +612,13 @@ class App {
     const bool pressed = ImGui::InvisibleButton(label, size);
     ImGui::EndDisabled();
     const bool held = enabled && ImGui::IsItemActive();
-    ImU32 top = IM_COL32(160, 20, 28, 255), bottom = IM_COL32(82, 8, 12, 255);
-    if (!enabled) top = IM_COL32(66, 66, 72, 255), bottom = IM_COL32(40, 40, 45, 255);
-    else if (held) top = IM_COL32(205, 30, 38, 255), bottom = IM_COL32(118, 12, 18, 255);
+    ImU32 fill = kMenuRed;
+    if (!enabled) fill = IM_COL32(59, 59, 59, 255);
+    else if (held) fill = kHeaderRed;
     const ImVec2 q[4] = {{pos.x + sk, pos.y}, {pos.x + size.x, pos.y}, {pos.x + size.x - sk, pos.y + size.y},
                          {pos.x, pos.y + size.y}};
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 uv = dl->_Data->TexUvWhitePixel;
-    const auto i0 = ImDrawIdx(dl->_VtxCurrentIdx);
-    dl->PrimReserve(6, 4);  // a top-to-bottom gradient quad
-    dl->PrimWriteIdx(i0), dl->PrimWriteIdx(ImDrawIdx(i0 + 1)), dl->PrimWriteIdx(ImDrawIdx(i0 + 2));
-    dl->PrimWriteIdx(i0), dl->PrimWriteIdx(ImDrawIdx(i0 + 2)), dl->PrimWriteIdx(ImDrawIdx(i0 + 3));
-    dl->PrimWriteVtx(q[0], uv, top), dl->PrimWriteVtx(q[1], uv, top);
-    dl->PrimWriteVtx(q[2], uv, bottom), dl->PrimWriteVtx(q[3], uv, bottom);
+    dl->AddConvexPolyFilled(q, 4, fill);
     dl->AddPolyline(q, 4, enabled ? IM_COL32_WHITE : IM_COL32(150, 150, 156, 255), ImDrawFlags_Closed, D(2.5f));
     const std::string text(label, ImGui::FindRenderedTextEnd(label));
     ImVec2 ts = MenuTextSize(font_px, text.c_str());
@@ -603,7 +630,7 @@ class App {
   }
 
   // ---------------------------------------------------------------- the main page
-  // Portrait: the logo, PLAY and the sections on the red band below. Landscape: the band on the left (the PC
+  // Portrait: the logo, PLAY and the sections on the black band below. Landscape: the band on the left (the PC
   // launcher's sidebar) with the sections, the logo and PLAY on the right.
   void HomePage(ImVec2 size) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -626,23 +653,29 @@ class App {
       hero_min = safe_min_, hero_max = ImVec2(safe_max_.x, band.y0);
     }
     DrawBackground(size, band, kBandHome);
-    // The red band's top edge leans in portrait (the game's panels): a dark wedge over its right end.
+    // The band is the game's black plate, so its edges are red rules, not white lines: the top edge leans in
+    // portrait (a dark wedge over its right end), the leaning edge in landscape.
     if (!landscape_) {
       const ImVec2 wedge[3] = {{size.x * 0.35f, band.y0 - 1}, {size.x + 1, band.y0 - 1}, {size.x + 1, band.y0 + D(40)}};
       dl->AddTriangleFilled(wedge[0], wedge[1], wedge[2], IM_COL32(17, 18, 21, 255));
-      dl->AddLine(ImVec2(0, band.y0 + D(1)), ImVec2(size.x * 0.35f, band.y0 + D(1)), IM_COL32(255, 255, 255, 150), D(1.5f));
-      dl->AddLine(ImVec2(size.x * 0.35f, band.y0 + D(1)), ImVec2(size.x, band.y0 + D(41)), IM_COL32(255, 255, 255, 150), D(1.5f));
+      dl->AddLine(ImVec2(0, band.y0 + D(1)), ImVec2(size.x * 0.35f, band.y0 + D(1)), kLineRed, D(2));
+      dl->AddLine(ImVec2(size.x * 0.35f, band.y0 + D(1)), ImVec2(size.x, band.y0 + D(41)), kLineRed, D(2));
     } else {
-      dl->AddLine(ImVec2(band.x0 + band.w, band.y0), ImVec2(band.x0 + band.w - band.slant, band.y0 + band.h),
-                  IM_COL32(255, 255, 255, 170), D(1.6f));
+      dl->AddLine(ImVec2(band.x0 + band.w, band.y0), ImVec2(band.x0 + band.w - band.slant, band.y0 + band.h), kLineRed,
+                  D(2));
     }
 
-    // The hero: logo, PLAY, the game files' state.
+    // The hero: logo, PLAY, the game files' state. APPLY & PLAY sits under PLAY while a restart-required setting
+    // differs from the launch's (it saves and starts the game with the new settings).
     const float hw = hero_max.x - hero_min.x, hh = hero_max.y - hero_min.y;
     const float play_h = D(76), play_w = std::min(hw - D(48), D(420));
-    const float logo_w = std::min({hw - D(56), D(560), (hh - play_h - D(110)) * 1280.f / 617.f});
+    const bool apply = RestartSettingsChanged();
+    const float apply_h = apply ? D(64) : 0;
+    const float apply_extra = apply ? apply_h + D(10) + ImGui::GetTextLineHeight() : 0;
+    const float logo_w =
+        std::min({hw - D(56), D(560), (hh - play_h - D(110) - apply_extra) * 1280.f / 617.f});
     const float logo_h = logo_px_.empty() ? D(64) : logo_w * float(logo_h_ > 0 ? logo_h_ : 617) / float(logo_w_ > 0 ? logo_w_ : 1280);
-    const float block = logo_h + D(28) + play_h + D(14) + ImGui::GetTextLineHeight();
+    const float block = logo_h + D(28) + play_h + D(14) + apply_extra + ImGui::GetTextLineHeight();
     float y = hero_min.y + std::max(D(16), (hh - block) / 2);
     DrawLogo(dl, ImVec2(hero_min.x + hw / 2, y), logo_w);
     if (!logo_px_.empty()) {  // Session 81 (Jarrod): the byline where the PC launcher has it, under "2K14"
@@ -653,6 +686,19 @@ class App {
     y += logo_h + D(28);
     if (SlantButton("PLAY", ImVec2(hero_min.x + (hw - play_w) / 2, y), ImVec2(play_w, play_h), !TronZipRunning(), D(44))) Play();
     y += play_h + D(14);
+    if (apply) {
+      if (SlantButton("APPLY & PLAY", ImVec2(hero_min.x + (hw - play_w) / 2, y), ImVec2(play_w, apply_h),
+                      game_ok_ && !TronZipRunning(), D(32)))
+        Play();
+      y += apply_h + D(4);
+      const char* ap = "New settings apply when the game starts";
+      const ImVec2 ts = ImGui::CalcTextSize(ap);
+      ImGui::SetCursorScreenPos(ImVec2(hero_min.x + (hw - std::min(ts.x, hw)) / 2, y));
+      ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+      ImGui::TextUnformatted(ap);
+      ImGui::PopStyleColor();
+      y += ImGui::GetTextLineHeight() + D(6);
+    }
     {
       const std::string st = game_ok_ ? "Game files: " + GameName() : "Choose your game files to play";
       const ImVec2 ts = ImGui::CalcTextSize(st.c_str());
@@ -673,15 +719,14 @@ class App {
       const bool pressed = ImGui::InvisibleButton("##nav", ImVec2(x_right - x_left, row));
       ImGui::PopID();
       const bool held = ImGui::IsItemActive();  // (S112 LAUNCHOPT review: HOME does not scroll; the page's drag state is not read here)
-      if (held || ImGui::IsItemFocused()) {
+      if (held || ImGui::IsItemFocused()) {  // the game's selection: the red parallelogram on the black band
         const float r0 = landscape_ ? band.Right(y0) : size.x, r1 = landscape_ ? band.Right(y1) : size.x;
         const ImVec2 bar[4] = {{x_left, y0}, {r0, y0}, {r1, y1}, {x_left, y1}};
-        dl->AddConvexPolyFilled(bar, 4, IM_COL32(0, 0, 0, held ? 255 : 120));
+        dl->AddConvexPolyFilled(bar, 4, IM_COL32(203, 1, 0, held ? 255 : 120));
       }
       const float step = landscape_ ? band.Right(top) - band.Right(yc) : 0;
       const ImVec2 at(left + D(8) - step * 0.0f, yc - menu_px / 2);
-      if (held) MenuTextRaw(dl, at, menu_px, kMenuRed, kPageNames[kItems[i]]);
-      else MenuText(dl, at, menu_px, IM_COL32_WHITE, kPageNames[kItems[i]]);
+      MenuText(dl, at, menu_px, IM_COL32_WHITE, kPageNames[kItems[i]]);
       // A chevron at the row's right end: it opens.
       const float cx = (landscape_ ? band.Right(yc) - band.slant * 0.15f : safe_max_.x) - D(30);
       dl->AddTriangleFilled(ImVec2(cx, yc - D(8)), ImVec2(cx + D(9), yc), ImVec2(cx, yc + D(8)), IM_COL32(255, 255, 255, 200));
@@ -704,7 +749,7 @@ class App {
   void SectionPage(ImVec2 size) {
     const float head = D(64);
     const ImVec2 hb(safe_min_.x + D(6), safe_min_.y + D(6));
-    // The red band reaches past the title (Jarrod: "TOUCH CONTROLS" / "LOGS AND UPDATES" ran past it); the title
+    // The black band reaches past the title (Jarrod: "TOUCH CONTROLS" / "LOGS AND UPDATES" ran past it); the title
     // shrinks when the screen is too narrow for it.
     theme::Panel band;
     band.x0 = 0, band.y0 = 0, band.h = safe_min_.y + head, band.straight_left = true;
@@ -716,14 +761,17 @@ class App {
     band.w = std::clamp(title_x + title_w + D(28) + band.slant, std::min(size.x, D(300)), size.x);
     DrawBackground(size, band, kBandSection);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddLine(ImVec2(band.w, 0), ImVec2(band.w - band.slant, band.h), IM_COL32(255, 255, 255, 170), D(1.6f));
+    // The header is the game's black plate with red rules top and bottom, and a red rule on its leaning edge.
+    dl->AddLine(ImVec2(0, D(1)), ImVec2(band.w, D(1)), kLineRed, D(2));
+    dl->AddLine(ImVec2(0, band.h), ImVec2(band.w - band.slant, band.h), kLineRed, D(2));
+    dl->AddLine(ImVec2(band.w, 0), ImVec2(band.w - band.slant, band.h), kLineRed, D(2));
 
     // The hamburger: the sidebar with HOME and every section (Jarrod, 2026-10-28).
     ImGui::SetCursorScreenPos(hb);
     if (ImGui::InvisibleButton("##menu", ImVec2(D(52), D(52)))) drawer_open_ = true;
     {
       const bool held = ImGui::IsItemActive();
-      if (held) dl->AddRectFilled(hb, ImVec2(hb.x + D(52), hb.y + D(52)), IM_COL32(0, 0, 0, 120), D(4));
+      if (held) dl->AddRectFilled(hb, ImVec2(hb.x + D(52), hb.y + D(52)), IM_COL32(0, 0, 0, 120));
       HamburgerIcon(dl, hb);
     }
     MenuText(dl, ImVec2(title_x, safe_min_.y + (head - title_px) / 2), title_px, IM_COL32_WHITE, kPageNames[page_]);
@@ -734,6 +782,8 @@ class App {
     const float w = std::min(avail, max_w);
     const float x0 = safe_min_.x + pad + (avail - w) / 2;
     float bottom_bar = (page_ == kWm30) ? D(92) : 0;
+    const bool apply = page_ != kWm30 && RestartSettingsChanged();  // APPLY & PLAY at the foot (30 YEARS has its own PLAY bar)
+    if (apply) bottom_bar += D(84);
     ImGui::SetCursorScreenPos(ImVec2(x0, band.h + D(8)));
     ImGui::BeginChild("##page", ImVec2(w, safe_max_.y - band.h - D(8) - bottom_bar), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoScrollbar);
@@ -753,17 +803,18 @@ class App {
     ImGui::Dummy(ImVec2(1, D(24)));
     ImGui::EndChild();
     if (page_ == kWm30) Wm30Bar(ImVec2(x0, safe_max_.y - bottom_bar), w);
+    if (apply) ApplyPlayBar(ImVec2(x0, safe_max_.y - D(84)), w);
   }
 
   void HamburgerIcon(ImDrawList* dl, ImVec2 at) {
     for (int i = 0; i < 3; ++i) {
       const float ly = at.y + D(17) + D(9) * i;
-      dl->AddRectFilled(ImVec2(at.x + D(13), ly), ImVec2(at.x + D(39), ly + D(3)), IM_COL32_WHITE, D(1.5f));
+      dl->AddRectFilled(ImVec2(at.x + D(13), ly), ImVec2(at.x + D(39), ly + D(3)), IM_COL32_WHITE);
     }
   }
 
   // The sidebar the hamburger opens (Jarrod, 2026-10-28: "the burger menu actually opening a sidebar that would get you
-  // back to the other menus, home button at top"): a red band from the left like the PC launcher's page list, HOME on
+  // back to the other menus, home button at top"): a black band from the left like the PC launcher's page list, HOME on
   // top, then every section; the open one a black bar with red text. A tap beside it, the hamburger again or Back
   // closes it.
   void Drawer(ImVec2 size) {
@@ -788,19 +839,10 @@ class App {
     theme::Panel p;
     p.x0 = off, p.y0 = 0, p.w = w, p.h = size.y, p.straight_left = true;
     p.slant = std::min(size.y * 0.12f, w * 0.22f);
-    {  // the band: the game's red, top to bottom, with the light rim on its leaning edge
+    {  // the band: the game's near-black plate, flat, with a red rule on its leaning edge
       const ImVec2 q[4] = {{p.x0, 0}, {p.x0 + p.w, 0}, {p.x0 + p.w - p.slant, size.y}, {p.x0, size.y}};
-      const ImU32 top = IM_COL32(int(theme::kRedTop.r * 255), int(theme::kRedTop.g * 255), int(theme::kRedTop.b * 255), 255);
-      const ImU32 bottom =
-          IM_COL32(int(theme::kRedBottom.r * 255), int(theme::kRedBottom.g * 255), int(theme::kRedBottom.b * 255), 255);
-      const ImVec2 uv = dl->_Data->TexUvWhitePixel;
-      const auto i0 = ImDrawIdx(dl->_VtxCurrentIdx);
-      dl->PrimReserve(6, 4);
-      dl->PrimWriteIdx(i0), dl->PrimWriteIdx(ImDrawIdx(i0 + 1)), dl->PrimWriteIdx(ImDrawIdx(i0 + 2));
-      dl->PrimWriteIdx(i0), dl->PrimWriteIdx(ImDrawIdx(i0 + 2)), dl->PrimWriteIdx(ImDrawIdx(i0 + 3));
-      dl->PrimWriteVtx(q[0], uv, top), dl->PrimWriteVtx(q[1], uv, top);
-      dl->PrimWriteVtx(q[2], uv, bottom), dl->PrimWriteVtx(q[3], uv, bottom);
-      dl->AddLine(q[1], q[2], IM_COL32(255, 255, 255, 170), D(1.6f));
+      dl->AddConvexPolyFilled(q, 4, kGameBlack);
+      dl->AddLine(q[1], q[2], kLineRed, D(2));
     }
     // The hamburger again, in the same place: it closes the sidebar.
     const ImVec2 hb(off + safe_min_.x + D(6), safe_min_.y + D(6));
@@ -817,13 +859,12 @@ class App {
       const bool pressed = ImGui::InvisibleButton("##item", ImVec2(p.Right(y1) - p.x0, row));
       ImGui::PopID();
       const bool on = page_ == kItems[i], held = ImGui::IsItemActive();
-      if (on || held) {
+      if (on || held) {  // the game's selection: the red parallelogram, white text on it
         const ImVec2 bar[4] = {{p.x0, y0}, {p.Right(y0), y0}, {p.Right(y1), y1}, {p.x0, y1}};
-        dl->AddConvexPolyFilled(bar, 4, IM_COL32(0, 0, 0, on ? 255 : 120));
+        dl->AddConvexPolyFilled(bar, 4, IM_COL32(203, 1, 0, on ? 255 : 120));
       }
       const ImVec2 at(p.x0 + safe_min_.x + D(24), yc - px / 2);
-      if (on) MenuTextRaw(dl, at, px, kMenuRed, kPageNames[kItems[i]]);
-      else MenuText(dl, at, px, IM_COL32_WHITE, kPageNames[kItems[i]]);
+      MenuText(dl, at, px, IM_COL32_WHITE, kPageNames[kItems[i]]);
       if (pressed && drawer_t_ >= 1) GoPage(kItems[i]);
     }
     // A tap beside the band closes it.
@@ -843,38 +884,115 @@ class App {
     slider_active_ = false;
   }
 
-  // ---------------------------------------------------------------- widgets (finger-sized)
+  // A restart-required setting changed since this launch started (work/ui-inventory.md §9: everything the launcher
+  // passes as a start flag and nothing re-reads). The texture filter is not in the list: it applies live, so
+  // changing it alone never asks for a restart.
+  bool RestartSettingsChanged() const {
+    const Settings& a = launch_settings_;
+    const Settings& b = s_;
+    return a.resolution != b.resolution || a.render_percent != b.render_percent || a.frame_rate != b.frame_rate ||
+           a.fps_lock != b.fps_lock || a.aspect != b.aspect || a.language != b.language || a.driver != b.driver ||
+           a.shadows != b.shadows || a.depth_of_field != b.depth_of_field || a.film_grain != b.film_grain ||
+           a.crowd_density != b.crowd_density || a.sgsr != b.sgsr || a.quality_tier != b.quality_tier ||
+           a.dlc != b.dlc || a.dlc_off != b.dlc_off || a.superstars != b.superstars || a.music != b.music ||
+           a.permanent_blood != b.permanent_blood || a.menu_touch != b.menu_touch || a.perf_overlay != b.perf_overlay ||
+           a.touch_mode != b.touch_mode || a.touch_size != b.touch_size || a.touch_opacity != b.touch_opacity ||
+           a.touch_vibrate != b.touch_vibrate || a.check_updates != b.check_updates;
+  }
+
+  // The play scene's width: 1280 at 16:9, wider in fill mode (Shape keeps it even, wide_frame.h).
+  int RenderPlayWidth() const {
+    int sw = 0, sh = 0;
+    platform::ScreenSize(sw, sh);
+    if (s_.aspect != 1 || sw <= 0 || sh <= 0) return 1280;
+    const int w = int(std::lround(1280.0 * (double(std::max(sw, sh)) / double(std::min(sw, sh))) / (16.0 / 9.0)));
+    return (w + 1) & ~1;
+  }
+
+  // The render-scale slider, next to the RESOLUTION row (work/graphics-slider-spec.md): the fine tune the row's
+  // one-tap sizes do not give. 100% = 720 lines; the display is "150% (1920x1080)" — the fill size in fill mode.
+  // render_percent 0 follows the resolution row (LOW 67%, MEDIUM 100%, HIGH 150%); dragging it sets the override
+  // and the preset row shows CUSTOM (PresetMatch). Restart-required, and the draw scale is in the precompile key,
+  // so the next PLAY prepares the shaders once: the note says so.
+  void RenderScaleSlider() {
+    const int shown =
+        s_.render_percent != 0 ? s_.render_percent : RenderPercentFromDrawHeight(EffectiveDrawHeight(s_));
+    const int eff_h = EffectiveDrawHeight(s_);  // the slider's override wins over the row (mobile_settings.h)
+    const int h = eff_h > 0 ? eff_h : 720;
+    const int rw = RenderSizeFromHeight(RenderPlayWidth(), h);
+    const int rh = RenderSizeFromHeight(720, h);
+    char fmt[64];
+    std::snprintf(fmt, sizeof(fmt), "%%d%%%% (%dx%d)", rw, rh);
+    int pct = shown;
+    if (Slider("Render scale", pct, 50, 400, fmt)) {
+      pct = std::clamp((pct + 2) / 5 * 5, 50, 400);  // 5% steps
+      if (pct != s_.render_percent) {
+        s_.render_percent = pct;
+        Save();
+        Log("settings: render scale %d%% (%dx%d)", pct, RenderSizeFromHeight(RenderPlayWidth(), RenderDrawHeight(pct)),
+            RenderDrawHeight(pct));
+      }
+    }
+    if (s_.render_percent == 0)
+      Note("Follows the resolution above. Drag to fine-tune it; picking a preset or a resolution follows it again.");
+    else
+      Note("Applies when the game starts; changing it prepares the shaders once at the next PLAY.");
+  }
+
+  // The APPLY & PLAY bar at a section page's foot: a black plate with a red rule, the note and the red slant
+  // button. The 30 YEARS page keeps its own PLAY THIS MATCH bar instead (it launches with the new settings too).
+  void ApplyPlayBar(ImVec2 pos, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float h = D(84);
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), IM_COL32(0, 0, 0, 245));
+    dl->AddLine(pos, ImVec2(pos.x + w, pos.y), kLineRed, D(2));
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + D(12), pos.y + D(6)));
+    ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+    ImGui::TextUnformatted("Settings changed: they apply when the game starts.");
+    ImGui::PopStyleColor();
+    if (SlantButton("APPLY & PLAY", ImVec2(pos.x + D(12), pos.y + D(32)), ImVec2(w - D(24), D(46)),
+                    game_ok_ && !TronZipRunning(), D(28)))
+      Play();
+  }
+
+  // ---------------------------------------------------------------- widgets (finger-sized, in the game's own voice)
+  // A group heading: the game's header treatment — a black plate with red rules top and bottom, white all-caps text
+  // in the menu font with the 1 px black drop shadow (MenuText). No rounded corners, no underline accent.
   void GroupTitle(const char* text) {
     ImGui::Dummy(ImVec2(1, D(10)));
     const float px = D(21);
+    const std::string upper = UpperAscii(text);
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    MenuText(ImGui::GetWindowDrawList(), p, px, IM_COL32(235, 70, 70, 255), text);
-    if (title_underline_) {  // Session 94 (Jarrod): a short red accent under each GRAPHICS section title
-      const float uw = std::min(MenuTextSize(px, text).x, ImGui::GetContentRegionAvail().x);
-      const ImU32 red = IM_COL32(int(theme::kRedTop.r * 255), int(theme::kRedTop.g * 255), int(theme::kRedTop.b * 255), 255);
-      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x, p.y + px + D(5)), ImVec2(p.x + uw, p.y + px + D(7.5f)), red);
-      ImGui::Dummy(ImVec2(1, px + D(12)));
-    } else {
-      ImGui::Dummy(ImVec2(1, px + D(6)));
-    }
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float h = px + D(12);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(0, 0, 0, 245));
+    dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + w, p.y), kLineRed, D(2));
+    dl->AddLine(ImVec2(p.x, p.y + h), ImVec2(p.x + w, p.y + h), kLineRed, D(2));
+    MenuText(dl, ImVec2(p.x + D(12), p.y + D(6)), px, IM_COL32_WHITE, upper.c_str());
+    ImGui::Dummy(ImVec2(1, h + D(8)));
   }
-  bool title_underline_ = false;
   void Note(const char* text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+    ImGui::PushStyleColor(ImGuiCol_Text, kDim);  // secondary text: white dimmed by alpha, as the game dims
     ImGui::TextWrapped("%s", text);
     ImGui::PopStyleColor();
   }
-  // A full-width row; returns true when tapped (not when a drag scrolled over it).
+  // A full-width row: a square-cornered black bar; the selected one gets the game's red parallelogram at its left
+  // end. Returns true when tapped (not when a drag scrolled over it).
   bool Row(const char* id, float h, bool selected, ImVec2* out_min = nullptr) {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
     const bool pressed = ImGui::InvisibleButton(id, ImVec2(w, h)) && !drag_cancelled_;
     const bool held = ImGui::IsItemActive() && !drag_cancelled_;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImU32 bg = held ? IM_COL32(120, 16, 22, 255) : selected ? IM_COL32(32, 8, 10, 235) : IM_COL32(30, 31, 37, 215);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, D(3));
-    if (selected) dl->AddRectFilled(p, ImVec2(p.x + D(5), p.y + h), kMenuRed, D(3), ImDrawFlags_RoundCornersLeft);
-    if (ImGui::IsItemFocused()) dl->AddRect(p, ImVec2(p.x + w, p.y + h), IM_COL32(255, 255, 255, 160), D(3), 0, D(1.5f));
+    const ImU32 bg = held ? IM_COL32(60, 8, 11, 255) : kMenuBlack;
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg);
+    if (selected) {  // the red parallelogram (smt_menu_red): a slanted red bar at the row's left end
+      const float sk = D(6), bw = D(8);
+      const ImVec2 q[4] = {{p.x, p.y}, {p.x + bw + sk, p.y}, {p.x + bw, p.y + h}, {p.x, p.y + h}};
+      dl->AddConvexPolyFilled(q, 4, kMenuRed);
+    }
+    if (ImGui::IsItemFocused()) dl->AddRect(p, ImVec2(p.x + w, p.y + h), IM_COL32(255, 255, 255, 160), 0, 0, D(1.5f));
     if (out_min) *out_min = p;
     ImGui::Dummy(ImVec2(0, D(4)) );
     return pressed;
@@ -900,7 +1018,8 @@ class App {
     wrap = std::max(wrap, WordMin(text, scale));
     dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * scale, at, col, text, nullptr, wrap);
   }
-  // One choice of a list; returns true when picked. `note` is a dim line under the label (wrapped).
+  // One choice of a list; returns true when picked. `note` is a dim line under the label (wrapped). The selected
+  // one carries the game's red right-pointing triangle (next_corsor) at the row's right end — no radio circle.
   bool Choice(const char* label, bool selected, const char* note = nullptr) {
     ImVec2 p;
     const float aw = ImGui::GetContentRegionAvail().x, tw = std::max(D(40), aw - D(14) - D(38));
@@ -913,11 +1032,15 @@ class App {
     const float ty = p.y + (h - lh - (note ? nh + D(3) : 0)) / 2;
     WrapText(dl, ImVec2(p.x + D(14), ty), label, 1.f, tw, IM_COL32_WHITE);
     if (note) WrapText(dl, ImVec2(p.x + D(14), ty + lh + D(3)), note, 0.82f, tw, ImGui::GetColorU32(kDim));
-    const float cx = p.x + aw - D(22), cy = p.y + h / 2;
-    dl->AddCircle(ImVec2(cx, cy), D(10), IM_COL32(200, 200, 206, 255), 0, D(2));
-    if (selected) dl->AddCircleFilled(ImVec2(cx, cy), D(6), kMenuRed);
+    if (selected) {
+      const float cx = p.x + aw - D(22), cy = p.y + h / 2, s = D(9);
+      dl->AddTriangleFilled(ImVec2(cx - s * 0.6f, cy - s), ImVec2(cx + s * 0.6f, cy), ImVec2(cx - s * 0.6f, cy + s),
+                            kMenuRed);
+    }
     return r;
   }
+  // A switch: a white-outlined square box at the right, with the game's bold angular red checkmark inside when on.
+  // No rounded pill, no sliding knob.
   bool Toggle(const char* label, bool& v, const char* note = nullptr) {
     ImVec2 p;
     const float aw = ImGui::GetContentRegionAvail().x, tw = std::max(D(40), aw - D(14) - D(50) - D(6));
@@ -929,38 +1052,74 @@ class App {
     if (r) v = !v;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float ty = p.y + (h - lh - (note ? nh + D(3) : 0)) / 2;
-    const float sx = p.x + aw - D(50), sy = p.y + h / 2 - D(11);
     WrapText(dl, ImVec2(p.x + D(14), ty), label, 1.f, tw, IM_COL32_WHITE);
     if (note) WrapText(dl, ImVec2(p.x + D(14), ty + lh + D(3)), note, 0.82f, tw, ImGui::GetColorU32(kDim));
-    dl->AddRectFilled(ImVec2(sx, sy), ImVec2(sx + D(40), sy + D(22)), v ? kMenuRed : IM_COL32(70, 72, 80, 255), D(11));
-    dl->AddCircleFilled(ImVec2(v ? sx + D(29) : sx + D(11), sy + D(11)), D(8.5f), IM_COL32_WHITE);
+    const float bx = p.x + aw - D(44), by = p.y + h / 2 - D(13), s = D(26);
+    dl->AddRect(ImVec2(bx, by), ImVec2(bx + s, by + s), IM_COL32_WHITE, 0, 0, D(1.5f));
+    if (v) {  // the game's check_tex: a bold angular red check, two thick strokes
+      const ImVec2 a(bx + D(5), by + s * 0.55f), b(bx + s * 0.42f, by + s - D(6)), c(bx + s - D(4), by + D(5));
+      dl->AddLine(a, b, kCheckRed, D(4));
+      dl->AddLine(b, c, kCheckRed, D(4));
+    }
     return r;
   }
+  // A drag slider in the game's option_gauge voice: a black track with a white 1 px outline and a gold #F0A100
+  // fill up to the gold grab. Square corners throughout.
   bool Slider(const char* label, int& v, int lo, int hi, const char* fmt) {
     ImGui::TextUnformatted(label);
     ImGui::SetNextItemWidth(-1);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(D(10), D(14)));
     ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, D(30));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 0);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 255));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 255));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 255));
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, kGold);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, IM_COL32(255, 190, 40, 255));
     // (ImGui writes a slider on its press frame: a touch that stops a fling (drag_cancelled_) must not move it, S112 SCROLLFEEL review)
     int nv = v;
     const bool r = ImGui::SliderInt((std::string("##") + label).c_str(), &nv, lo, hi, fmt) && !drag_cancelled_;
     if (r) v = nv;
     if (ImGui::IsItemActive()) slider_active_ = true;
-    ImGui::PopStyleVar(2);
+    const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float frac = hi > lo ? float(std::clamp(v, lo, hi) - lo) / float(hi - lo) : 0.f;
+    const float grab = std::max(D(30), (mx.y - mn.y) * 0.5f);
+    const float gx = mn.x + grab / 2 + frac * (mx.x - mn.x - grab);  // the grab's centre
+    const float fy0 = (mn.y + mx.y) / 2 - D(2.5f), fy1 = (mn.y + mx.y) / 2 + D(2.5f);
+    if (gx - grab / 2 > mn.x + D(2)) dl->AddRectFilled(ImVec2(mn.x + D(2), fy0), ImVec2(gx - grab / 2, fy1), kGold);
+    dl->AddRect(mn, mx, IM_COL32_WHITE, 0, 0, D(1.5f));
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(4);
     ImGui::Dummy(ImVec2(0, D(4)));
     return r;
   }
+  // A full-width button: the slanted red button, flat #CB0100 with a white rim, the label in the menu font.
   bool Button(const char* label, bool enabled = true) {
+    const float h = D(54);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
     ImGui::BeginDisabled(!enabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.11f, 0.13f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.55f, 0.11f, 0.13f, 1));
     // (a touch that caught the page's fling makes the button active for its first frame: no pressed look then, S112 LAUNCHOPT review)
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, drag_cancelled_ ? ImVec4(0.55f, 0.11f, 0.13f, 1) : ImVec4(0.75f, 0.15f, 0.18f, 1));
-    const bool r = ImGui::Button(label, ImVec2(-1, D(54))) && !drag_cancelled_;
-    ImGui::PopStyleColor(3);
+    const bool pressed = ImGui::InvisibleButton(label, ImVec2(w, h)) && !drag_cancelled_;
     ImGui::EndDisabled();
+    const bool held = enabled && ImGui::IsItemActive() && !drag_cancelled_;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float sk = h * 0.22f;
+    const ImU32 fill = !enabled ? IM_COL32(59, 59, 59, 255) : held ? kHeaderRed : kMenuRed;
+    const ImVec2 q[4] = {{p.x + sk, p.y}, {p.x + w, p.y}, {p.x + w - sk, p.y + h}, {p.x, p.y + h}};
+    dl->AddConvexPolyFilled(q, 4, fill);
+    dl->AddPolyline(q, 4, enabled ? IM_COL32_WHITE : IM_COL32(150, 150, 156, 255), ImDrawFlags_Closed, D(1.5f));
+    const std::string text(label, ImGui::FindRenderedTextEnd(label));
+    float font_px = D(22);
+    ImVec2 ts = MenuTextSize(font_px, text.c_str());
+    const float room = w - 2 * sk - D(12);
+    if (ts.x > room) font_px *= room / ts.x, ts = MenuTextSize(font_px, text.c_str());
+    MenuText(dl, ImVec2(p.x + (w - ts.x) / 2, p.y + (h - ts.y) / 2), font_px,
+             enabled ? IM_COL32_WHITE : IM_COL32(170, 170, 176, 255), text.c_str());
     ImGui::Dummy(ImVec2(0, D(2)));
-    return r;
+    return pressed;
   }
 
   // ---------------------------------------------------------------- the pages
@@ -1088,6 +1247,39 @@ class App {
     }
   }
 
+  // v0.6.0 (driver packs): this phone's GPU, from CHECK THIS PHONE's "GPU: <name>, Vulkan ..." line (RunCheck
+  // runs it first when the launcher has not checked yet).
+  std::string GpuName() {
+    if (gpu_name_.empty()) {
+      if (check_.empty()) RunCheck();
+      for (const auto& line : check_) {
+        if (line.text.rfind("GPU: ", 0) == 0) {
+          const size_t end = line.text.find(", Vulkan ", 5);
+          gpu_name_ = line.text.substr(5, end == std::string::npos ? std::string::npos : end - 5);
+          break;
+        }
+      }
+    }
+    return gpu_name_;
+  }
+
+  // v0.6.0: ask GitHub for the driver packs of this phone's GPU, one fetch per repo.
+  void FetchDriverFeed() {
+    const std::string gpu = GpuName();
+    const driver_feed::GpuFamily family = driver_feed::DetectFamily(gpu);
+    feed_sources_ = driver_feed::SourcesFor(family, driver_feed::AdrenoModel(gpu), driver_feed::MaliModel(gpu));
+    feed_offers_.clear();
+    feed_pending_ = 0;
+    feed_checked_ = true;
+    std::vector<std::string> repos;
+    for (const auto& s : feed_sources_)
+      if (std::find(repos.begin(), repos.end(), std::string(s.repo)) == repos.end()) repos.push_back(s.repo);
+    feed_pending_ = int(repos.size());
+    for (const auto& repo : repos) platform::FetchDriverFeed(driver_feed::FeedUrl(repo));
+    Log("driver feed: checking %d %s for %s (%s)", feed_pending_, feed_pending_ == 1 ? "repo" : "repos",
+        gpu.empty() ? "an unknown GPU" : gpu.c_str(), driver_feed::FamilyName(family));
+  }
+
   void GraphicsPage() {
     if (!driver_ask_.empty()) {  // Session 73 (idea 10)
       GroupTitle("YOUR LAST GAME");
@@ -1113,7 +1305,6 @@ class App {
     // come in ROWS of pairs that start at the same height (a table row each, as tall as the taller block); every block
     // sits on its own lighter panel with a clear gutter of page background between the two columns.
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(D(8), 0));
-    title_underline_ = true;
     int pair_id = 0;
     // One pair: draw(left) then draw(right); `first` / `second` are lambdas filling their cell.
     auto Pair = [&](auto&& left, auto&& right) {
@@ -1138,7 +1329,7 @@ class App {
       {  // a 2 px divider centred in the gutter, fading out over the top and bottom 15% of the pair's height
         const float y0 = top.y, y1 = ImGui::GetCursorScreenPos().y, fade = (y1 - y0) * 0.15f;
         const float cx = top.x + full_w / 2, hw = D(1);
-        const ImU32 solid = IM_COL32(70, 72, 80, 255), clear = IM_COL32(70, 72, 80, 0);
+        const ImU32 solid = IM_COL32(123, 12, 16, 255), clear = IM_COL32(123, 12, 16, 0);  // #7B0C10, the game's dark-red divider
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilledMultiColor(ImVec2(cx - hw, y0), ImVec2(cx + hw, y0 + fade), clear, clear, solid, solid);
         dl->AddRectFilled(ImVec2(cx - hw, y0 + fade), ImVec2(cx + hw, y1 - fade), solid);
@@ -1148,32 +1339,53 @@ class App {
     };
     Pair(
         [&] {
-          GroupTitle("QUALITY");  // Session 93: AUTO / LOW / STANDARD
+          GroupTitle("PRESET");  // v0.6.0: LOW / MEDIUM / HIGH write the full graphics config at once
+          const int preset_match = PresetMatch(s_);
           if (Choice("AUTO  (default)", s_.quality_tier == 0)) LeaveLow(0);
-          if (Choice("LOW", s_.quality_tier == 1, "Sets the crowd density to 70% once if it was at 100%; your sliders win after that.")) {
-            if (s_.quality_tier != 1) {  // Session 95: only on the way into LOW; the crowd it moved is given back on the way out if untouched
-              low_prev_crowd_ = s_.crowd_density;
-              if (ApplyLowStart(s_)) Log("settings: LOW chosen: crowd 100->70");
-              else low_prev_crowd_ = -1;
+          for (int i = 0; i < kPresetCount; ++i) {
+            const Preset& p = kPresets[i];
+            if (Choice(p.name, s_.quality_tier != 0 && preset_match == i, p.note)) {
+              if (i == 0) {  // LOW: the crowd it moves is given back on the way out if untouched (as before)
+                if (s_.quality_tier != 1) low_prev_crowd_ = s_.crowd_density;
+                ApplyPreset(s_, 0);  // (also clears the render-scale override: the slider follows the preset again)
+                s_.quality_tier = 1;
+              } else {
+                low_prev_crowd_ = -1;  // the preset's crowd wins; nothing to give back
+                ApplyPreset(s_, i);  // (also clears the render-scale override: the slider follows the preset again)
+                s_.quality_tier = 2;
+              }
+              Save();
+              Log("settings: preset %s applied", p.name);
             }
-            s_.quality_tier = 1;
-            Save();
           }
-          if (Choice("STANDARD", s_.quality_tier == 2)) LeaveLow(2);
+          if (preset_match < 0 && s_.quality_tier != 0) Note("CUSTOM: your settings don't match a preset. Pick one to apply it.");
         },
         [&] {
           GroupTitle("RESOLUTION");
           for (int i = 0; i < kResolutionCount; ++i) {
             const std::string label = std::string(kResolutions[i].name) + (i == kDefaultResolution ? "  (default)" : "") +
                                       (kResolutions[i].resolution == 1 ? "  (heavy)" : "");
-            if (Choice(label.c_str(), s_.resolution == i)) s_.resolution = i, Save();
+            if (Choice(label.c_str(), s_.resolution == i)) s_.resolution = i, s_.render_percent = 0, Save();
           }
+          RenderScaleSlider();  // v0.6.0: the fine tune next to the row (the row is the one-tap size)
         });
     Pair(
         [&] {
           GroupTitle("FRAME RATE");
           for (const auto& f : kFrameRates)
             if (Choice(f.name, s_.frame_rate == f.value, f.note)) s_.frame_rate = f.value, Save();
+          GroupTitle("FPS LOCK");  // v0.6.0: the cap that holds the rate steady
+          // v0.6.0: LOW offers 30 and 60 only (30 is the lowest); the other
+          // presets and tweaked settings offer all four. LOW's own lock is
+          // 30, so the current choice is never one of the hidden ones.
+          const int lock_preset = PresetMatch(s_);
+          for (const auto& l : kFpsLocks)
+            if (FpsLockShown(lock_preset, l.value) &&
+                Choice(l.name, s_.fps_lock == l.value, l.note))
+              s_.fps_lock = l.value, Save();
+          if (lock_preset == 0)
+            Note("LOW offers 30 and 60 only: 30 is the steadiest on a weak phone.");
+          Note("Caps the frame rate so it holds steady instead of swinging. While set, it wins over FRAME RATE's step rate; the entrance look still follows FRAME RATE. Takes effect when the game starts.");
         },
         [&] {
           GroupTitle("UPSCALING");
@@ -1203,6 +1415,7 @@ class App {
           GroupTitle("LANGUAGE");
           for (const auto& l : kLanguages)
             if (Choice(l.name, s_.language == l.id)) s_.language = l.id, Save();
+          if (s_.language == indonesian::kLanguageId && !indonesian_note_.empty()) Note(indonesian_note_.c_str());
         },
         [&] {
           // Session 90 (Jarrod): the PC launcher's Advanced TRUE NATIVE, on the phone too. S101 (Jarrod, 2026-11-13: "yes hide true
@@ -1213,6 +1426,7 @@ class App {
           for (int i = 0; i < 3; ++i)
             if (Choice(kFilters[i], s_.texture_filter == i)) s_.texture_filter = i, Save();
           ImGui::PopID();
+          Note("The one setting that applies at once, even while playing. Everything else on this page applies when the game starts.");
         });
     ImGui::PopStyleVar();
     GroupTitle("GRAPHICS DRIVER");
@@ -1238,13 +1452,54 @@ class App {
       ImGui::PopID();
     }
     if (remove) RemoveUserDriver(*remove);
+    // v0.6.0 (driver packs): offered packs for this phone's GPU, fetched from the driver projects' GitHub
+    // releases (ARMSX2's list and the other public packs — Turnip, MaliSX2/PanVK, MdiEx/RADV Xclipse, Qualcomm).
+    // A pack downloads and imports through DriverImport, like a picked file, into getFilesDir()/drivers/; the
+    // phone's own driver stays the default and a pack is opt-in, with the trial and the fallback watching it.
+    GroupTitle("MORE DRIVERS");
+    {
+      const std::string gpu = GpuName();
+      const driver_feed::GpuFamily family = driver_feed::DetectFamily(gpu);
+      const int adreno_model = driver_feed::AdrenoModel(gpu);
+      const int mali_model = driver_feed::MaliModel(gpu);
+      Note(("Your GPU: " + (gpu.empty() ? std::string("not read yet") : gpu) + ".").c_str());
+      Note(driver_feed::FamilyNote(family, adreno_model, mali_model).c_str());
+      const std::vector<driver_feed::FeedSource> sources =
+          driver_feed::SourcesFor(family, adreno_model, mali_model);
+      if (!sources.empty()) {
+        if (!feed_checked_) {
+          if (Button("CHECK FOR DRIVERS")) FetchDriverFeed();
+        } else if (feed_pending_ > 0) {
+          Note("Checking GitHub for the newest packs...");
+        } else if (feed_offers_.empty()) {
+          Note("GitHub had no pack for this GPU just now.");
+          if (Button("CHECK AGAIN")) FetchDriverFeed();
+        } else {
+          if (!feed_downloading_.empty()) Note(("Downloading " + feed_downloading_ + "...").c_str());
+          for (const auto& o : feed_offers_) {
+            ImGui::PushID(o.url.c_str());
+            Note((o.name + " " + o.version + " (" + o.repo + ")" + (o.recommended ? " - recommended" : "") + ". " +
+                  o.note)
+                     .c_str());
+            if (feed_downloading_.empty() && Button(("GET " + o.name + " " + o.version).c_str())) {
+              feed_downloading_ = o.asset;
+              platform::DownloadDriver(o.url, o.sha256);
+            }
+            ImGui::PopID();
+          }
+          if (feed_downloading_.empty() && Button("CHECK AGAIN")) FetchDriverFeed();
+        }
+        Note("After it downloads, the pack is added above and chosen. Try another driver if the picture is wrong "
+             "or slow — one that does not suit your phone is skipped, and a game that does not start with it "
+             "goes back to your phone's own driver next time.");
+      }
+    }
     if (Button("ADD YOUR OWN DRIVER (.ZIP OR .SO)")) platform::ImportDriver(platform::DriversDir());
     Note("A driver package as Android emulators' driver managers use them (a .zip with the driver and its meta.json), "
          "or the driver's .so on its own, for 64-bit ARM. It is copied into the app.");
     Note("Try another driver if the picture is wrong or slow. One that does not suit your phone is skipped "
          "(the game uses your phone's own driver), and if the game does not start with it, the launcher goes back "
          "to your phone's own driver next time.");
-    title_underline_ = false;
   }
 
   // S112 SCROLLFEEL review: the page draws at the panel's rate while it scrolls, so the moved-controls file is looked at when its answer
@@ -1945,7 +2200,10 @@ class App {
   std::chrono::steady_clock::time_point lib_checked_{};
 
   musiclib::Library& Lib() {
-    if (!mlib_) mlib_ = std::make_unique<musiclib::Library>(MusicMods());
+    if (!mlib_) {
+      mlib_ = std::make_unique<musiclib::Library>(MusicMods());
+      mlib_->SetOnInstalled([](const std::string& p) { platform::SourceInstalled(p); });
+    }
     return *mlib_;
   }
   bool MusicHasContent() const {
@@ -2051,10 +2309,10 @@ class App {
     const float w = std::min(size.x - D(32), D(540));
     ImGui::SetNextWindowPos(ImVec2(size.x / 2, safe_max_.y - D(16)), ImGuiCond_Always, ImVec2(0.5f, 1.f));
     ImGui::SetNextWindowSize(ImVec2(w, 0));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.04f, 0.04f, 0.05f, 0.97f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.84f, 0.09f, 0.12f, 1));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.051f, 0.051f, 0.051f, 0.97f));  // #0D0D0D
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.839f, 0.0f, 0.0f, 1.0f));        // #D60000
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, D(1.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, D(6));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
     ImGui::Begin("##musicprog", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
     char head[96];
@@ -2066,13 +2324,14 @@ class App {
     const ImVec2 b0 = ImGui::GetCursorScreenPos();
     const float bw = ImGui::GetContentRegionAvail().x, bh = D(10);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(b0, ImVec2(b0.x + bw, b0.y + bh), IM_COL32(48, 49, 56, 255), D(5));
+    dl->AddRectFilled(b0, ImVec2(b0.x + bw, b0.y + bh), kTrackGray);
     const float seg = pr.total > 0 ? bw / float(pr.total) : bw;
-    dl->AddRectFilled(b0, ImVec2(b0.x + seg * float(pr.done), b0.y + bh), kMenuRed, D(5));
+    dl->AddRectFilled(b0, ImVec2(b0.x + seg * float(pr.done), b0.y + bh), kGold);
     // the song in progress: its fraction when the importer reports one, else a pulse (it has not said how far it is)
     const float cur = pr.frac >= 0 ? pr.frac : 1.f;
     const int pulse = pr.frac >= 0 ? 255 : int(150 + 90 * std::sin(double(SDL_GetTicks()) / 220.0));
-    dl->AddRectFilled(ImVec2(b0.x + seg * float(pr.done), b0.y), ImVec2(b0.x + seg * (float(pr.done) + cur), b0.y + bh), IM_COL32(235, 70, 70, pulse), D(5));
+    dl->AddRectFilled(ImVec2(b0.x + seg * float(pr.done), b0.y), ImVec2(b0.x + seg * (float(pr.done) + cur), b0.y + bh),
+                      IM_COL32(240, 161, 0, pulse));
     ImGui::Dummy(ImVec2(0, bh + D(4)));
     if (!pr.stage.empty()) {
       ImGui::PushStyleColor(ImGuiCol_Text, kDim);
@@ -2126,10 +2385,10 @@ class App {
     const ImVec2 c(a.x + size / 2, a.y + size / 2);
     const float r = size / 2;
     const int al = dim ? 150 : 255;
-    dl->AddRectFilled(a, ImVec2(a.x + size, a.y + size), IM_COL32(36, 36, 44, 255), D(4));
+    dl->AddRectFilled(a, ImVec2(a.x + size, a.y + size), kMenuBlack);
     dl->AddCircleFilled(c, r * 0.9f, IM_COL32(14, 14, 18, 255), 40);
     for (float g = 0.45f; g < 0.88f; g += 0.12f) dl->AddCircle(c, r * g, IM_COL32(48, 48, 58, 255), 40, 1.0f);
-    dl->AddCircleFilled(c, r * 0.30f, IM_COL32(176, 52, 52, al), 24);
+    dl->AddCircleFilled(c, r * 0.30f, IM_COL32(203, 1, 0, al), 24);
     dl->AddCircleFilled(c, r * 0.06f, IM_COL32(20, 20, 24, 255), 12);
   }
   // The play button over a thumbnail: a dark disc with a white triangle; red with a white square while it plays.
@@ -2138,7 +2397,7 @@ class App {
     dl->AddCircle(c, r, IM_COL32(255, 255, 255, 200), 28, D(1.5f));
     if (playing) {
       const float s = r * 0.42f;
-      dl->AddRectFilled(ImVec2(c.x - s, c.y - s), ImVec2(c.x + s, c.y + s), IM_COL32_WHITE, D(1.5f));
+      dl->AddRectFilled(ImVec2(c.x - s, c.y - s), ImVec2(c.x + s, c.y + s), IM_COL32_WHITE);
     } else {
       const float s = r * 0.46f;
       dl->AddTriangleFilled(ImVec2(c.x - s * 0.7f, c.y - s * 1.05f), ImVec2(c.x - s * 0.7f, c.y + s * 1.05f), ImVec2(c.x + s * 1.15f, c.y),
@@ -2177,10 +2436,14 @@ class App {
     if (body_tap) lib_sel_ = sel ? std::string() : e.file, lib_confirm_ = false;
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImU32 bg = body_held ? IM_COL32(120, 16, 22, 255) : sel ? IM_COL32(32, 8, 10, 235) : IM_COL32(30, 31, 37, 215);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, D(3));
-    if (e.current && ready) dl->AddRectFilled(p, ImVec2(p.x + D(5), p.y + h), kMenuRed, D(3), ImDrawFlags_RoundCornersLeft);
-    if (body_focus) dl->AddRect(p, ImVec2(p.x + w, p.y + h), IM_COL32(255, 255, 255, 160), D(3), 0, D(1.5f));
+    const ImU32 bg = body_held ? IM_COL32(60, 8, 11, 255) : kMenuBlack;
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg);
+    if (e.current && ready) {  // the red parallelogram, as on Row: the song the game plays
+      const float sk = D(6), bw = D(8);
+      const ImVec2 q[4] = {{p.x, p.y}, {p.x + bw + sk, p.y}, {p.x + bw, p.y + h}, {p.x, p.y + h}};
+      dl->AddConvexPolyFilled(q, 4, kMenuRed);
+    }
+    if (sel || body_focus) dl->AddRect(p, ImVec2(p.x + w, p.y + h), IM_COL32(255, 255, 255, 160), 0, 0, D(1.5f));
     // picture
     const ImVec2 ta(p.x + D(12), p.y + (h - thumb) / 2);
     const Texture* art = e.has_art() ? Thumb(e.meta.thumb) : nullptr;
@@ -2219,7 +2482,7 @@ class App {
       if (e.current && ready) {
         const char* tag = "CURRENT";
         const ImVec2 ts = font->CalcTextSizeA(fs1 * 0.66f, FLT_MAX, 0, tag);
-        dl->AddRectFilled(ImVec2(x, y - D(1)), ImVec2(x + ts.x + D(12), y + ts.y + D(3)), kMenuRed, D(8));
+        dl->AddRectFilled(ImVec2(x, y - D(1)), ImVec2(x + ts.x + D(12), y + ts.y + D(3)), kMenuRed);
         dl->AddText(font, fs1 * 0.66f, ImVec2(x + D(6), y + D(1)), IM_COL32_WHITE, tag);
         x += ts.x + D(20);
       }
@@ -2252,7 +2515,7 @@ class App {
     if (!lib_confirm_) {
       if (Button("REMOVE FROM THE LIBRARY")) lib_confirm_ = true;
     } else {
-      Note("Remove it? Your copy is deleted; the original file stays where it was.");
+      Note("Remove it? This is the only copy: the original file was moved in when the song was added.");
       if (Button("YES, REMOVE")) {
         ApplyPreview(preview_.OnRemoved(e.file), &e);
         const std::string err = Lib().Remove(e.file);
@@ -2331,7 +2594,7 @@ class App {
     if (Button("ADD A SONG", !TronZipRunning() && !MusicBlocked())) {
       platform::PickAudio(musiclib::StagingDir(mods, "library"), "@library");
     }
-    Note("MP3, M4A, OGG, OPUS, FLAC, WAV, AAC or WMA. Your copy goes into the app's folder; the original stays where it was. A file that "
+    Note("MP3, M4A, OGG, OPUS, FLAC, WAV, AAC or WMA. Your copy moves into the app's folder: the original file is removed once the song is added. A file that "
          "is not playable audio is turned away with the reason.");
     if (lib_entries_stale_) lib_entries_ = lib.Entries(), lib_entries_stale_ = false;  // S112 LAUNCHOPT: not copied every frame
     const std::vector<musiclib::Entry>& songs = lib_entries_;
@@ -2546,16 +2809,15 @@ class App {
     else if (st == "moving")
       Note("Your files are being moved. PLAY works again when that is done.");
     else
-      Note("Your saves, mods and DLC are in the app's own folder: on newer Android a file manager or a PC cannot reach it, and "
-           "uninstalling the app deletes it.");
+      Note("Your saves, mods, DLC, game folder and photos are in the WWE 2K14 folder on the phone's storage (0/WWE2K14). A file "
+           "manager or a PC can reach them there, and they stay when the app is uninstalled.");
     if (st == "unasked")
-      Note(("Recommended: a WWE 2K14 folder in Download (" + uf_.offered + "). The app asks once for All files access, then moves "
-            "your files there.").c_str());
+      Note("The WWE 2K14 folder on the phone's storage (0/WWE2K14) is recommended. The app asks once for All files access, then the "
+           "files live there.");
     const bool can = !folder_busy_ && st != "moving";
-    if (Button("USE DOWNLOAD / WWE 2K14", can && !(st == "shared" && where == uf_.offered))) ChangeFolder("download");
+    if (Button("USE WWE 2K14 FOLDER", can && st != "default")) ChangeFolder("default");
     if (Button("CHOOSE A FOLDER...", can)) ChangeFolder("pick");
     Note("A chosen folder gets a WWE 2K14 folder of its own inside it: nothing else in it is touched.");  // (S113 review: UserFolder.rootFor)
-    if (Button(st == "unasked" ? "KEEP THEM IN THE APP" : "MOVE THEM BACK INTO THE APP", can && st != "app")) ChangeFolder("app");
   }
   void ChangeFolder(const char* how) {
     if (TronsBlock("Moving your files")) return;
@@ -2570,13 +2832,15 @@ class App {
   // (review) A change asked for and not answered, or a move not finished: the buttons that copy into the player's folder (ADD DLC FILES,
   // IMPORT SAVE, the song picks) stay off, since their folder is named now and the copy would land in the old place.
   bool FolderChanging() const { return folder_busy_ || uf_.state == "moving"; }
-  // PLAY and the viewer wait while the folder is changing or out of reach (a game there would start a second save).
+  // PLAY and the viewer wait while the folder is changing or out of reach (a game there would start a second save), and while no
+  // folder has been chosen yet (there is no writable folder to play on).
   bool FolderBlock(const char* what) {
-    if (!folder_busy_ && uf_.state != "moving" && uf_.state != "lost") return false;
+    if (!folder_busy_ && uf_.state != "moving" && uf_.state != "lost" && uf_.state != "unasked") return false;
     Log("%s refused: the files folder is %s", what, folder_busy_ ? "changing" : uf_.state.c_str());
     GoPage(kSaves);
     ShowToast(std::string(what) + (uf_.state == "lost" ? " needs your files folder, which can't be reached now: see WHERE YOUR FILES ARE."
-                                                       : " waits until your files are moved."),
+                                     : uf_.state == "unasked" ? " needs your files folder chosen first: see WHERE YOUR FILES ARE."
+                                                             : " waits until your files are moved."),
               8000);
     return true;
   }
@@ -2600,7 +2864,6 @@ class App {
     GroupTitle("YOUR SAVE");
     if (save_exists_) ImGui::Text("%d files, %.1f MB", save_files_, double(save_bytes_) / (1024.0 * 1024.0));
     else Note("No save yet (the game makes one the first time it saves).");
-    if (uf_.state != "shared") Note("Saves in the app's own folder go when the app is uninstalled. Export a copy first.");
     ImGui::Dummy(ImVec2(0, D(6)));
     if (Button("EXPORT SAVE (.ZIP)", save_exists_)) platform::ExportSaves(SaveDir());
     if (Button("IMPORT SAVE (.ZIP)", !FolderChanging())) platform::ImportSaves(SaveDir());  // (S113 ANDSTORE review: as ADD DLC FILES)
@@ -2740,8 +3003,8 @@ class App {
     DiagHelpUi();  // Session 95: DIAGNOSTIC RUN, above CHECK THIS PHONE
     if (Button("CHECK THIS PHONE")) RunCheck();
     for (const auto& line : check_) {
-      static const ImVec4 kColors[3] = {ImVec4(0.55f, 0.9f, 0.55f, 1.0f), ImVec4(1.0f, 0.8f, 0.35f, 1.0f),
-                                        ImVec4(1.0f, 0.45f, 0.4f, 1.0f)};
+      static const ImVec4 kColors[3] = {ImVec4(1, 1, 1, 1), ImVec4(0.94f, 0.63f, 0.0f, 1.0f),
+                                        ImVec4(0.91f, 0.0f, 0.0f, 1.0f)};  // OK white, warn gold, fail red: the game's own colours
       static const char* const kMarks[3] = {"OK", "!", "X"};
       ImGui::PushStyleColor(ImGuiCol_Text, kColors[std::clamp(line.level, 0, 2)]);
       ImGui::TextWrapped("%s  %s", kMarks[std::clamp(line.level, 0, 2)], line.text.c_str());
@@ -2827,7 +3090,7 @@ class App {
       std::ifstream flag(files_ / rdr::present_probe::kFlagFile, std::ios::binary);
       std::string first;
       if (flag && std::getline(flag, first) && !first.empty())
-        check_.push_back({1, "Safe present is on: " + first + " (delete " + std::string(rdr::present_probe::kFlagFile) + " in the app's files folder to undo)"});
+        check_.push_back({1, "Safe present is on: " + first + " (delete " + std::string(rdr::present_probe::kFlagFile) + " in the WWE 2K14 folder to undo)"});
     }
     for (const auto& line : check_) Log("phone check %s: %s", line.level == 0 ? "ok" : line.level == 1 ? "warn" : "FAIL",
                                         line.text.c_str());
@@ -2922,6 +3185,17 @@ class App {
     if (!game_log.empty()) in.game_logs.push_back(game_log);
     in.frames_csv = frames;
     in.cpu_text = mlauncher::cpu::PhoneText();  // S108 MOB
+    // v0.6.0 (driver packs): the driver the launcher has chosen now, for report.txt's driver line.
+    in.driver_id = s_.driver;
+    if (const UserDriver* u = FindUserDriver(s_.driver)) {
+      in.driver_name = u->name;
+      in.driver_version = u->version;
+      in.driver_library = u->library;
+    } else if (!s_.driver.empty()) {
+      for (const auto& d : kDrivers)
+        if (s_.driver == d.file) in.driver_name = d.name;
+      in.driver_library = s_.driver;
+    }
     const report_redact::Rules rules = report_redact::PhoneRules();  // S108 MOB: everything below goes through it
     const std::string text = report_redact::Redact(report::Build(in), rules);
     std::string phone;
@@ -2981,6 +3255,7 @@ class App {
   fs::path PrecompileProgressPath() const { return files_ / "precompile_progress.json"; }
   fs::path PrecompileReturnPath() const { return files_ / "precompile_return.txt"; }
   fs::path PrecompilePendingPath() const { return files_ / "precompile_pending.txt"; }
+  fs::path RestartPlayPath() const { return files_ / "restart_play.txt"; }  // v0.6.0: the settings panel's restart marker (LauncherActivity writes it)
   static bool PrecompileSupported() {
     return std::string(platform::Name()) == "android" || std::getenv("WWE2K14_PRECOMPILE") != nullptr;  // (the PC test build: by hand)
   }
@@ -3066,7 +3341,7 @@ class App {
     if (state == "cancelled") {
       // (Session 93 review: the game it was for starts once without it; no stamp, so the next PLAY prepares again.)
       ShowToast("Shaders will be prepared at the next PLAY", 6000);
-      if (game_ok_) resume_play_ = true, resume_wm30_ = wm30;
+      if (game_ok_) resume_play_ = true, resume_wm30_ = wm30, resume_skip_precompile_ = true;
     } else if (state.empty()) {  // no marker: the game's process died (Android closed it, or it crashed)
       WriteStamp("failed");
       ShowToast("Shader preparation stopped unexpectedly (see the game log). PLAY starts the game without it.", 10000);
@@ -3074,8 +3349,21 @@ class App {
       WriteStamp(state == "done" ? "done" : "failed");
       if (state != "done")
         ShowToast("Shader preparation did not finish in time: playing without it. It is tried again after an update or a settings change.", 8000);
-      if (game_ok_) resume_play_ = true, resume_wm30_ = wm30;
+      if (game_ok_) resume_play_ = true, resume_wm30_ = wm30, resume_skip_precompile_ = true;
     }
+  }
+
+  // v0.6.0: the settings panel's RESTART asked the launcher to come back and play again (LauncherActivity writes
+  // restart_play.txt when it sees EXTRA_RESTART_GAME). The precompile resume's pattern: the marker is deleted before
+  // anything is armed, so a refused PLAY — or a crash before it — can never play again on its own. The PLAY itself goes
+  // through the resume slot a few frames later, with no precompile skip: the restart is for changed settings, and the
+  // render scale is in the precompile key, so the preparation still runs first when it is due.
+  void ResumeAfterRestart() {
+    std::error_code ec;
+    if (!fs::exists(RestartPlayPath(), ec)) return;
+    fs::remove(RestartPlayPath(), ec);
+    Log("restart: the settings panel asked to play again");
+    if (game_ok_) resume_play_ = true, resume_wm30_ = -1, resume_skip_precompile_ = false;
   }
 
   // ------------------------------------------------------------ Session 95: DIAGNOSTIC RUN (src\diag_plan.h, src\diag.h)
@@ -3085,7 +3373,8 @@ class App {
   // the player's Back does too); ResumeAfterDiag then copies that arm's logs into the run folder and starts the next arm
   // (after a short pause with a CANCEL), or builds the zip. The game's own watchdog (src/diag.h) ends a stuck arm. A run
   // folder without a zip is finished the next time the launcher starts (unfinished arms are named in the zip).
-  fs::path DiagRoot() const { return files_ / "diag"; }
+  fs::path DiagRoot() const { return files_ / "logs" / "diag"; }  // (a diagnostic run's folders are logs too: its arms' stages.log, hang.txt,
+  // timelines and shots live here; the zip goes to logs/share)
   fs::path DiagPendingPath() const { return files_ / "diag_pending.txt"; }
   fs::path DiagLastZipPath() const { return files_ / "diag_last_zip.txt"; }
   struct DiagRun {
@@ -3398,6 +3687,85 @@ class App {
   std::string diag_result_;  // "" = the route finished; else the failure line (arm_summary.txt says it too)
   uint32_t diag_next_at_ = 0;
 
+  // ---------------------------------------------------------------- Indonesian (Phase 2, distribution)
+  // The repacked string.pac is built on the phone from the player's own stock file and the shipped translations
+  // (src\launcher\indonesian_install.h): nothing game-derived ships or downloads, and a stock file that differs
+  // from ours still works. The install runs at PLAY, in the launch path every play takes, and its state lives in
+  // the game folder itself (string.pac.stock beside string.pac), so a game folder copied or moved carries it.
+  std::vector<uint8_t> indonesian_payload_;
+  bool indonesian_payload_tried_ = false;
+  std::string indonesian_note_;  // the LANGUAGE group's line (a file check; refreshed when the game files change)
+
+  // The APK's translation payload (assets\launcher\indonesian_strings.bin, copied by tools\android\build_apk.ps1),
+  // read once; empty = this build has none.
+  const std::vector<uint8_t>& IndonesianPayload() {
+    if (!indonesian_payload_tried_) {
+      indonesian_payload_tried_ = true;
+      size_t n = 0;
+      void* bytes = SDL_LoadFile(indonesian::kPayloadFile, &n);
+      if (!bytes)
+        if (const char* base = SDL_GetBasePath()) bytes = SDL_LoadFile((std::string(base) + indonesian::kPayloadFile).c_str(), &n);
+      if (bytes) indonesian_payload_.assign(static_cast<const uint8_t*>(bytes), static_cast<const uint8_t*>(bytes) + n);
+      SDL_free(bytes);
+      if (indonesian_payload_.empty()) Log("indonesian: %s not in this build", indonesian::kPayloadFile);
+    }
+    return indonesian_payload_;
+  }
+
+  // The extracted game folder the game is about to read (read_path_ when it is one; the folder of a picked
+  // default.xex, through its file descriptor; empty for a disc image or when there is none). The install target is
+  // <that>/pac/string.pac: in the standard layout that folder is the files root's game/ subfolder (0/WWE2K14/game
+  // after the storage move), so nothing here names it - read_path_ already follows the move, through the user folder.
+  fs::path IndonesianGameRoot() const {
+    if (!game_ok_ || game_is_image_ || read_path_.empty()) return {};
+    std::error_code ec;
+    const fs::path p = fs::u8path(read_path_);
+    if (fs::is_directory(p, ec)) return p;
+    // A picked file: its folder when it holds the game (a default.xex picked from an extracted folder reaches here
+    // as /proc/self/fd/N; read_symlink gives the real file).
+    fs::path target = p;
+    if (const fs::path link = fs::read_symlink(p, ec); !ec && !link.empty()) target = link;
+    if (!fs::is_regular_file(target, ec)) return {};
+    const fs::path dir = target.parent_path();
+    return fs::is_regular_file(dir / "default.xex", ec) ? dir : fs::path();
+  }
+
+  // The LANGUAGE group's line about Indonesian (a file check, not the payload: refreshed when the game files change).
+  void RefreshIndonesianNote() {
+    indonesian_note_.clear();
+    const fs::path root = IndonesianGameRoot();
+    if (root.empty()) {
+      if (game_ok_ && game_is_image_) indonesian_note_ = "Needs the extracted game folder: your game files are a disc image.";
+      return;
+    }
+    switch (indonesian::Check(root)) {
+      case indonesian::State::kInstalled: indonesian_note_ = "Bahasa Indonesia is installed in your game files."; break;
+      case indonesian::State::kNotInstalled: indonesian_note_ = "Installed into your game files when you press PLAY."; break;
+      case indonesian::State::kNoStringPac: indonesian_note_ = "Your game files have no pac\\string.pac."; break;
+      case indonesian::State::kNoGameFolder: break;
+    }
+  }
+
+  // Before a play: the game folder's string.pac matches the language picked (Indonesian installs when it is picked,
+  // the stock file goes back when it is not). `run` is the settings this launch takes: a failed install plays in
+  // English this time, the saved choice stays Indonesian and the next PLAY tries again.
+  void IndonesianBeforePlay(Settings& run) {
+    const fs::path root = IndonesianGameRoot();
+    if (root.empty()) {  // a disc image (or no game folder): nothing to install into
+      if (run.language == indonesian::kLanguageId) {
+        run.language = indonesian::kFallbackLanguageId;
+        ShowToast("Bahasa Indonesia needs the extracted game folder: your game files are a disc image", 8000);
+      }
+      return;
+    }
+    const bool want = run.language == indonesian::kLanguageId;
+    static const std::vector<uint8_t> kNoPayload;  // (the stock restore reads no payload)
+    const auto o = indonesian::Ensure(root, want ? IndonesianPayload() : kNoPayload, want);
+    if (!o.ready && want) run.language = indonesian::kFallbackLanguageId;
+    if (!o.note.empty()) Log("indonesian: %s", o.note.c_str()), ShowToast(o.note, 8000);
+    RefreshIndonesianNote();
+  }
+
   void Play(int wm30 = -1) {
     if (mlib_ && mlib_->Busy()) {  // lane 297: the game never converts; PLAY waits for the bar
       ShowToast("Your songs are still being converted: PLAY when the bar is done", 5000);
@@ -3461,12 +3829,15 @@ class App {
       std::ofstream(BootTrialPath(), std::ios::trunc) << "boot trial " << kVersion << "\n";
       c.boot_trial = U8(BootTrialPath());
     }
-    std::vector<std::string> args = GameArgs(s_, c);
+    Settings run = s_;
+    IndonesianBeforePlay(run);  // (the game folder's string.pac for the language picked; a failed install plays in English this time)
+    std::vector<std::string> args = GameArgs(run, c);
     LogoSlotsBeforeRun(args);  // S113 LOGOSLOTS-F
     Save();
     std::string line;
     for (const auto& a : args) line += " " + a;
     Log("PLAY:%s", line.c_str());
+    launch_settings_ = s_;  // the game starts with these settings: APPLY & PLAY goes quiet until one changes again
     platform::TouchChoice t;
     t.mode = s_.touch_mode, t.size = s_.touch_size, t.opacity = s_.touch_opacity, t.vibrate = s_.touch_vibrate;
     platform::StartGame(args, address_, t);
@@ -3487,11 +3858,41 @@ class App {
         ScanDlc();
         break;
       case E::kDriverImported:
+        feed_downloading_.clear();
         Log("driver import: %s %s", e.ok ? "ok" : "failed", e.a.c_str());
         ScanDrivers();
         if (e.ok && FindUserDriver(kUserDriverPrefix + e.b)) s_.driver = kUserDriverPrefix + e.b, Save();
         if (!e.a.empty()) ShowToast(e.a);
         break;
+      case E::kDriverFeed: {
+        // v0.6.0 (driver packs): one repo answered. The offers come from that repo's sources only, so the
+        // 710/720 pick (StevenMXZ) and the Qualcomm branch (891 for 8xx, 886 for 7xx) stay as asked.
+        std::string repo;
+        const std::string prefix = "https://api.github.com/repos/";
+        if (e.b.rfind(prefix, 0) == 0) {
+          const std::string rest = e.b.substr(prefix.size());
+          const size_t first = rest.find('/');
+          const size_t second = first == std::string::npos ? std::string::npos : rest.find('/', first + 1);
+          repo = rest.substr(0, second == std::string::npos ? rest.size() : second);
+        }
+        std::vector<driver_feed::FeedSource> sources;
+        for (const auto& s : feed_sources_)
+          if (repo == s.repo) sources.push_back(s);
+        if (e.ok) {
+          for (auto& o : driver_feed::OffersFromReleases(e.a, sources)) {
+            bool seen = false;
+            for (const auto& old : feed_offers_)
+              if (old.url == o.url) seen = true;
+            if (!seen) feed_offers_.push_back(std::move(o));
+          }
+          Log("driver feed: %s answered (%d packs offered)", repo.c_str(), int(feed_offers_.size()));
+        } else {
+          Log("driver feed: %s did not answer", repo.c_str());
+          ShowToast("GitHub did not answer the driver check; try again");
+        }
+        if (feed_pending_ > 0) --feed_pending_;
+        break;
+      }
       case E::kSavesImported:
         ScanSaves();
         ModsReadAgain();  // S112 LAUNCHOPT: the imported save's logos are read at the next MODS draw
@@ -3552,8 +3953,8 @@ class App {
     const ImVec2 ts = ImGui::CalcTextSize(toast_.c_str(), nullptr, false, wrap);
     const ImVec2 p((size.x - ts.x) / 2, safe_max_.y - ts.y - D(110));
     dl->AddRectFilled(ImVec2(p.x - D(16), p.y - D(12)), ImVec2(p.x + ts.x + D(16), p.y + ts.y + D(12)),
-                      IM_COL32(10, 10, 12, 235), D(6));
-    dl->AddRect(ImVec2(p.x - D(16), p.y - D(12)), ImVec2(p.x + ts.x + D(16), p.y + ts.y + D(12)), kMenuRed, D(6), 0, D(1.5f));
+                      IM_COL32(10, 10, 12, 235));
+    dl->AddRect(ImVec2(p.x - D(16), p.y - D(12)), ImVec2(p.x + ts.x + D(16), p.y + ts.y + D(12)), kMenuRed, 0, 0, D(1.5f));
     dl->AddText(nullptr, 0, p, IM_COL32_WHITE, toast_.c_str(), nullptr, wrap);
   }
 
@@ -3623,7 +4024,7 @@ class App {
     advice_ = ladder::Decide(ladder::ReadHistory(HistoryPath()), kVersion, s_.driver, settings_hash_, rung_.rung);
     // The advice from the last run's frame times (frames_NNN.csv, the newest log's number).
     fps_advice_ = 0;
-    if (run.kind == ladder::RunEnd::kGood && s_.frame_rate == 1 && rung_.rung == 0) {
+    if (run.kind == ladder::RunEnd::kGood && s_.frame_rate == 1 && s_.fps_lock == 0 && rung_.rung == 0) {
       const std::string num = ladder::NewestLogNumber(files_ / "logs");
       const double fps = ladder::MeanFps(files_ / "logs" / fs::u8path("frames_" + num + ".csv"));
       if (fps > 0 && fps < 52) fps_advice_ = fps;
@@ -3677,7 +4078,10 @@ class App {
     ImGui::SetNextWindowPos(ImVec2(size.x / 2, size.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(w, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(D(16), D(12)));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.06f, 0.07f, 0.98f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, D(1.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.051f, 0.051f, 0.051f, 0.98f));  // #0D0D0D
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.839f, 0.0f, 0.0f, 1.0f));        // #D60000 rule round the card
     ImGui::Begin("##card", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
     char text[512];
@@ -3756,12 +4160,12 @@ class App {
         break;
       case Card::kFps:
         GroupTitle("PERFORMANCE");
-        std::snprintf(text, sizeof(text), "The last game ran at about %.0f fps. The 30 FPS setting runs smoother on a phone that cannot hold 60.", fps_advice_);
+        std::snprintf(text, sizeof(text), "The last game ran at about %.0f fps. Locking to 30 FPS runs smoother on a phone that cannot hold 60.", fps_advice_);
         Note(text);
-        if (Button("USE 30 FPS")) {
-          s_.frame_rate = 3;
+        if (Button("LOCK TO 30 FPS")) {
+          s_.fps_lock = 30;
           Save();
-          Log("ladder: fps card applied: 30 FPS");
+          Log("ladder: fps card applied: FPS lock 30");
           fps_advice_ = 0;
           settings_hash_ = SettingsHash();
           advice_ = ladder::Decide(ladder::ReadHistory(HistoryPath()), kVersion, s_.driver, settings_hash_, rung_.rung);
@@ -3771,10 +4175,18 @@ class App {
       default: break;
     }
     ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
   }
   std::vector<check::Line> check_;     // Session 73: CHECK THIS PHONE's results
+  // v0.6.0 (driver packs, ARMSX2): the offered packs for this phone's GPU, fetched from the driver projects'
+  // GitHub releases on demand; the phone's own driver stays the default and a pack is opt-in.
+  std::vector<driver_feed::Offer> feed_offers_;
+  std::vector<driver_feed::FeedSource> feed_sources_;  // the sources the last check asked
+  int feed_pending_ = 0;             // answers still to come (0 = not checking)
+  bool feed_checked_ = false;        // a check has run this session
+  std::string feed_downloading_;     // the pack downloading now (its file name), "" = none
+  std::string gpu_name_;             // this phone's GPU, from CHECK THIS PHONE ("" = not read yet)
   std::ofstream log_;
   std::mutex log_mu_;                   // S105 A10
   std::thread thr_cpu_;                 // S105 A10: mob_thread_cpu (not on the Windows test build)
@@ -3783,11 +4195,13 @@ class App {
   bool thr_stop_ = false;
   std::atomic<bool> backgrounded_{false};  // S105 A10: no threads: lines while paused
   Settings s_;
+  Settings launch_settings_;  // the settings this launch started with (Start): APPLY & PLAY compares against them
   // Session 95: the crowd before the QUALITY row's LOW moved it (-1 = LOW moved nothing). Leaving LOW gives it back if the slider
   // still shows what LOW wrote, so clicking through LOW leaves no value behind.
   int low_prev_crowd_ = -1;
   void LeaveLow(int tier) {
-    if (s_.quality_tier == 1 && low_prev_crowd_ >= 0 && s_.crowd_density == kLowStartCrowd) {
+    if (s_.quality_tier == 1 && low_prev_crowd_ >= 0 &&
+        (s_.crowd_density == kLowStartCrowd || s_.crowd_density == kLowPresetCrowd)) {
       s_.crowd_density = low_prev_crowd_;
       Log("settings: LOW left: crowd back to %d%%", s_.crowd_density);
     }
@@ -3835,6 +4249,7 @@ class App {
   wwe2k14::wm30list::Catalogue wm30_;
   int wm30_pick_ = -1;
   bool resume_play_ = false, precompile_skip_once_ = false;  // Session 93: the PLAY a finished precompile goes on with
+  bool resume_skip_precompile_ = false;  // v0.6.0: that resumed PLAY skips the precompile it just finished; a restart's PLAY does not
   int resume_wm30_ = -1, resume_frames_ = 0;
   launcher::UpdateInfo update_;
   int up_stage_ = 0;  // Session 81: 0 offer, 1 downloading, 2 downloaded and checked (INSTALL)
@@ -3847,20 +4262,25 @@ class App {
 void ApplyStyle(float ui) {
   ImGuiStyle& st = ImGui::GetStyle();
   ImGui::StyleColorsDark();
-  st.WindowRounding = 0, st.FrameRounding = 3, st.GrabRounding = 3, st.ChildRounding = 0, st.PopupRounding = 3;
+  st.WindowRounding = 0, st.FrameRounding = 0, st.GrabRounding = 0, st.ChildRounding = 0, st.PopupRounding = 0;
   st.FramePadding = ImVec2(12, 10), st.ItemSpacing = ImVec2(10, 8), st.WindowPadding = ImVec2(16, 14);
   st.ScrollbarSize = 4;
   ImVec4* c = st.Colors;
-  c[ImGuiCol_WindowBg] = ImVec4(0.067f, 0.071f, 0.082f, 1);
+  c[ImGuiCol_WindowBg] = ImVec4(0.051f, 0.051f, 0.051f, 1);  // #0D0D0D, panel black
   c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
-  c[ImGuiCol_FrameBg] = ImVec4(0.13f, 0.135f, 0.16f, 0.95f);
-  c[ImGuiCol_FrameBgActive] = ImVec4(0.18f, 0.185f, 0.21f, 1);
-  c[ImGuiCol_SliderGrab] = ImVec4(0.84f, 0.09f, 0.12f, 1);
-  c[ImGuiCol_SliderGrabActive] = ImVec4(0.95f, 0.25f, 0.25f, 1);
-  c[ImGuiCol_Button] = ImVec4(0.20f, 0.205f, 0.24f, 1);
-  c[ImGuiCol_ButtonHovered] = ImVec4(0.20f, 0.205f, 0.24f, 1);  // touch: no hover colour
-  c[ImGuiCol_ButtonActive] = ImVec4(0.55f, 0.11f, 0.13f, 1);
-  c[ImGuiCol_CheckMark] = ImVec4(0.95f, 0.35f, 0.3f, 1);
+  c[ImGuiCol_FrameBg] = ImVec4(0.071f, 0.071f, 0.075f, 0.95f);  // #121213, menu black
+  c[ImGuiCol_FrameBgActive] = ImVec4(0.09f, 0.09f, 0.098f, 1);  // #171719
+  c[ImGuiCol_SliderGrab] = ImVec4(0.941f, 0.631f, 0.0f, 1);     // #F0A100, gold fill
+  c[ImGuiCol_SliderGrabActive] = ImVec4(1.0f, 0.75f, 0.16f, 1);
+  c[ImGuiCol_Button] = ImVec4(0.796f, 0.004f, 0.0f, 1);  // #CB0100, menu red
+  c[ImGuiCol_ButtonHovered] = ImVec4(0.796f, 0.004f, 0.0f, 1);  // touch: no hover colour
+  c[ImGuiCol_ButtonActive] = ImVec4(0.906f, 0.0f, 0.0f, 1);     // #E70000, header red
+  c[ImGuiCol_CheckMark] = ImVec4(0.776f, 0.0f, 0.094f, 1);      // #C60018, check red
+  c[ImGuiCol_PlotHistogram] = ImVec4(0.941f, 0.631f, 0.0f, 1);  // progress bars: gold, not blue
+  c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+  c[ImGuiCol_ScrollbarGrab] = ImVec4(0.322f, 0.157f, 0.549f, 1);  // #52288C, the game's purple scrollbar thumb
+  c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.40f, 0.20f, 0.65f, 1);
+  c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.40f, 0.20f, 0.65f, 1);
   c[ImGuiCol_NavCursor] = ImVec4(1, 1, 1, 0.8f);
   st.ScaleAllSizes(ui);
 }

@@ -3,7 +3,7 @@
 // (src/android_touch.h: an SDL virtual pad). Shown always, never, or (automatic) only while no controller is
 // connected - the launcher's choice; size, opacity and vibrate-on-press come from there too.
 //
-// Session 74: the controls' places come from touch_layout.txt in the app's files folder (TouchPad.layoutText), and
+// Session 74: the controls' places come from touch_layout.txt in the WWE 2K14 folder (TouchPad.layoutText), and
 // startEdit() lets the player drag them (in a game: Back -> MOVE TOUCH CONTROLS; from the launcher: TouchEditActivity,
 // where the view is standalone: always shown, no game to send the pad to). DONE writes the file, CANCEL leaves it.
 package com.unknuw.wwe2k14.unofficial;
@@ -43,6 +43,26 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     static native boolean nativePickerOpen();
     // Lane 297b: true only when the game was started with custom music on (the picker can exist at all); one flag lookup per pass.
     static native boolean nativePickerPossible();
+    // v0.6.0 (the in-game settings panel, src/launcher_mobile/ingame_panel.h): true while the panel is open (the
+    // pad hides then, the music-picker contract), and the gear button's toggle. A library without the panel (or the
+    // standalone editor) never hides and never toggles.
+    static native boolean nativePanelOpen();
+    static native void nativePanelToggle();
+
+    static boolean panelOpen() {
+        try {
+            return nativePanelOpen();
+        } catch (UnsatisfiedLinkError e) {
+            return false;  // a library without the panel (and the standalone editor): never hides
+        }
+    }
+
+    static void panelToggle() {
+        try {
+            nativePanelToggle();
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
 
     private static boolean pickerPossible() {
         try {
@@ -72,6 +92,8 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     private EditListener editListener;
     // S114 PADVIS: the corner icon (src/touch_padvis.h decides what shows); null in the standalone editor. GameActivity adds it above this view.
     private final PadToggle toggle;
+    // v0.6.0: the settings gear (top right, same layer as the corner icon); null in the standalone editor. GameActivity adds it above this view.
+    private final GearButton gear;
 
     public TouchOverlay(Context context, int mode, int size, int opacity, boolean vibrate) {
         this(context, mode, size, opacity, vibrate, false);
@@ -86,6 +108,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         this.vibrate = vibrate;
         this.standalone = standalone;
         toggle = standalone ? null : new PadToggle(context, this::onToggleTap);
+        gear = standalone ? null : new GearButton(context);
         pad.setLayoutText(readLayout(context));
         setFocusable(false);
         setVisibility(GONE);  // updateShown shows it when wanted
@@ -108,8 +131,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
 
     /** The saved places (the launcher checks the same file: mobile_main.cpp TouchLayoutPath). */
     static File layoutFile(Context c) {
-        File files = c.getExternalFilesDir(null);
-        return new File(files != null ? files : c.getFilesDir(), "touch_layout.txt");
+        return new File(UserFolder.homeDir(c), "touch_layout.txt");
     }
     private static String readLayout(Context c) {
         File f = layoutFile(c);
@@ -145,6 +167,9 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
 
     /** S114 PADVIS: the corner icon's view (GameActivity adds it over this one); null in the standalone editor. */
     public View toggle() { return toggle; }
+
+    /** v0.6.0: the settings gear's view (GameActivity adds it over this one); null in the standalone editor. */
+    public View gear() { return gear; }
 
     // The icon was tapped: the game library flips the pad for the menus / the pause, then the pass shows or holds it.
     private void onToggleTap() {
@@ -236,6 +261,15 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             want = false;
             pickerHide = true;
         }
+        // v0.6.0: the settings panel takes the touches, the same contract as the music picker above (the panel's
+        // own PadGate zeroes what the guest sees). The gear stays visible while the panel is open: it is the close
+        // control. Not while editing the layout: the edit mode keeps the controls.
+        final boolean panelUp = !standalone && !pad.editing() && panelOpen();
+        boolean panelHide = false;
+        if (want && panelUp) {
+            want = false;
+            panelHide = true;
+        }
         if (!standalone && mode != MODE_OFF) {
             // Automatic mode: the native pad count changes without any Android event. Lane 297b: the picker opens / closes without one.
             // S114 PADVIS: the game's menus / match / pause change without one too: look again every 200 ms.
@@ -249,7 +283,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             if (!shown) pad.cancel();
             updateExclusion();  // Session 100: Back from the edges whenever the controls are not on the screen
         }
-        final boolean holdNow = pickerHide || menuHide;
+        final boolean holdNow = pickerHide || menuHide || panelHide;
         if (holdNow != hold) {
             hold = holdNow;
             if (hold) pad.cancel();
@@ -259,7 +293,10 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         // S114 PADVIS: the corner icon (only where the controls could show at all: not with a real controller, not over the music picker, not
         // while editing), clear of the controls while they are drawn; and the game library told whether they are on the screen.
         if (toggle != null)
-            toggle.update(base && !pad.editing() && !pickerUp && (vis & PadToggle.ICON) != 0, shown && !portrait ? pad.boxes() : null);
+            toggle.update(base && !pad.editing() && !pickerUp && !panelUp && (vis & PadToggle.ICON) != 0, shown && !portrait ? pad.boxes() : null);
+        // v0.6.0: the settings gear (always there in a game, open or not: it is the close control too). Its place
+        // follows the controls' boxes, the corner icon's rule.
+        if (gear != null) gear.update(shown && !portrait ? pad.boxes() : null, panelUp);
         if (!standalone) PadToggle.padOnScreen(shown && !portrait);
     }
 
@@ -432,6 +469,141 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             paint.setTextSize(size);
             Paint.FontMetrics m = paint.getFontMetrics();
             canvas.drawText(s, cx, cy - (m.ascent + m.descent) / 2, paint);
+        }
+    }
+
+    /**
+     * v0.6.0: the settings gear, top right, in the Java overlay layer (above the game and above the touch
+     * controls, the PadToggle / CaseButton layer). The game has no gear glyph in its own art
+     * (work/ui-design-language.md §3.5), so this one is drawn in-style: a bold angular gear, white on a dark
+     * disc, red (#CB0100) while the panel is open — not a thin-line Android settings icon, not a circle with a
+     * cog outline. Placement copies PadToggle's rule (radius 0.042 of the height unit, margin 0.02, walk to the
+     * nearest free spot clear of the controls): the top strip is free in the default layout (RT / RB sit at
+     * 20% of the height down, VIEW / START at the top centre), the bottom right is PadToggle's spot, and the
+     * top left is CaseButton's. A tap on it never reaches the game or the controls; every other touch goes
+     * through. It stays visible while the panel is open: it is the close control.
+     */
+    public static final class GearButton extends View {
+        // Sizes in units of the screen's height (TouchPad's unit on a phone), PadToggle's values.
+        static final float R = 0.042f, MARGIN = 0.02f, CLEAR = 0.012f, STEP = 0.01f;
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private java.util.List<Object[]> boxes;  // the controls' boxes while they are drawn, else null
+        private float cx = -1, cy = -1, r;
+        private boolean down, open;
+
+        public GearButton(Context context) {
+            super(context);
+            setFocusable(false);
+            setVisibility(VISIBLE);  // always there in a game (GameActivity only adds it to a game run)
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        /** The overlay's pass: the drawn controls' boxes (null when they are not on the screen) and whether the panel is open. */
+        public void update(java.util.List<Object[]> controls, boolean panelOpen) {
+            boxes = controls;
+            boolean changed = panelOpen != open;
+            open = panelOpen;
+            if (place() || changed) invalidate();
+        }
+
+        // The top-right spot, or the nearest one left along the top edge / down the right edge clear of every control. True when it moved.
+        private boolean place() {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0 || h > w) return false;
+            float unit = Math.min(h, w / TouchPad.kMinAspect);
+            r = R * unit;
+            float x0 = w - (MARGIN * unit + r), y0 = MARGIN * unit + r, step = STEP * unit, nx = x0, ny = y0;
+            for (int k = 0; k * step < w / 2f; k++) {
+                if (free(x0 - k * step, y0, unit)) { nx = x0 - k * step; break; }
+                if (y0 + k * step < h / 2f && free(x0, y0 + k * step, unit)) { ny = y0 + k * step; break; }
+            }
+            boolean moved = nx != cx || ny != cy;
+            cx = nx;
+            cy = ny;
+            return moved;
+        }
+
+        private boolean free(float x, float y, float unit) {
+            if (boxes == null) return true;
+            float e = r + CLEAR * unit;
+            for (Object[] b : boxes) {
+                float[] p = (float[]) b[1];
+                if (x - e < p[2] && p[0] < x + e && y - e < p[3] && p[1] < y + e) return false;
+            }
+            return true;
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            place();
+        }
+
+        private boolean inside(float x, float y) {
+            float dx = x - cx, dy = y - cy, reach = r * 1.25f;
+            return cx >= 0 && dx * dx + dy * dy <= reach * reach;
+        }
+
+        // A finger that goes down on the gear is the gear's until it lifts (a tap when it lifts on it); any other touch goes through.
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    down = inside(e.getX(), e.getY());
+                    if (down) invalidate();
+                    return down;
+                case MotionEvent.ACTION_UP:
+                    if (down) {
+                        down = false;
+                        if (inside(e.getX(), e.getY())) {
+                            panelToggle();
+                            open = panelOpen();
+                            invalidate();
+                        }
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_CANCEL:
+                    if (down) invalidate();
+                    down = false;
+                    return true;
+                default:
+                    return down;
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (cx < 0 || getHeight() > getWidth()) return;  // portrait: nothing (the game is landscape-only)
+            // The disc: dark, low opacity, a light rim (brighter while pressed), PadToggle's colours.
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(down ? 0x70000000 : 0x48000000);
+            canvas.drawCircle(cx, cy, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(r * 0.07f);
+            paint.setColor(down ? 0xC0FFFFFF : 0x80FFFFFF);
+            canvas.drawCircle(cx, cy, r, paint);
+            // The gear: eight square teeth around a ring, bold and angular; white, red (#CB0100) while the
+            // panel is open. The centre is the disc showing through, so it reads as a hole.
+            int ink = open ? 0xFFCB0100 : (down ? 0xE0FFFFFF : 0xA0FFFFFF);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(ink);
+            float toothW = r * 0.30f, toothOut = r * 0.92f, toothIn = r * 0.58f, ring = r * 0.62f, hole = r * 0.28f;
+            canvas.save();
+            canvas.translate(cx, cy);
+            for (int k = 0; k < 8; k++) {
+                canvas.save();
+                canvas.rotate(k * 45f);
+                rect.set(-toothW / 2, -toothOut, toothW / 2, -toothIn);
+                canvas.drawRect(rect, paint);
+                canvas.restore();
+            }
+            canvas.restore();
+            canvas.drawCircle(cx, cy, ring, paint);
+            paint.setColor(down ? 0x70000000 : 0x48000000);
+            canvas.drawCircle(cx, cy, hole, paint);
         }
     }
 }

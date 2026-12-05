@@ -1,6 +1,7 @@
-# S113 ANDSTORE (review): the phone's move of the player's files (android\java\...\UserFolder.java: app folder <-> Download/WWE 2K14 or
-# a picked folder) run on the PC with tools\android\user_folder\UserFolderTest.java against host stubs of the few android.* members it
-# uses (tools\android\user_folder\stubs; never in the APK). No Android device, no game. The APK's own javac is build_apk.ps1's.
+# Storage move (review): the phone's one root for the player's files (android\java\...\UserFolder.java: 0/WWE2K14 by default, or a picked
+# folder), its moves between the default and a picked folder, and the one-time migration out of the old layout (the app's own folder,
+# Download/WWE 2K14), run on the PC with tools\android\user_folder\UserFolderTest.java against host stubs of the few android.* members
+# it uses (tools\android\user_folder\stubs; never in the APK). No Android device, no game. The APK's own javac is build_apk.ps1's.
 #   pwsh -NoProfile -File tools\android\user_folder.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)

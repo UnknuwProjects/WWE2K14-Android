@@ -22,6 +22,37 @@ constexpr Rgb kBg{0.067f, 0.071f, 0.082f}, kBgDot{0.135f, 0.142f, 0.16f};
 constexpr Rgb kRedTop{0.70f, 0.075f, 0.10f}, kRedBottom{0.47f, 0.045f, 0.065f};
 constexpr float kRedDot = 0.80f;  // a dot on the red panel = the red times this
 
+// The game's own menu chrome (work/ui-design-language.md: colours sampled from the decoded menu art in MnUIHD /
+// MnLayHD, PROVEN from pixels or layout values): near-black panels, WWE red, white text, one gold. The classic
+// palette above stays the PC launcher's default; the phone launcher passes kGamePalette / kGameBandPalette to the
+// overloads below, so the PC launcher's look does not change.
+constexpr Rgb kGameBlack{0.051f, 0.051f, 0.051f};    // #0D0D0D, panel black
+constexpr Rgb kDeepBlack{0.031f, 0.031f, 0.031f};    // #080808, deep black
+constexpr Rgb kMenuBlack{0.071f, 0.071f, 0.075f};    // #121213, menu black
+constexpr Rgb kPanelBlack2{0.090f, 0.090f, 0.098f};  // #171719, panel black 2
+constexpr Rgb kGameRed{0.796f, 0.004f, 0.0f};        // #CB0100, menu red: the filled menu pieces and cursors
+constexpr Rgb kLineRed{0.839f, 0.0f, 0.0f};          // #D60000, thin divider lines
+constexpr Rgb kLineRed2{0.871f, 0.0f, 0.0f};         // #DE0000, thin divider lines
+constexpr Rgb kLayoutRed{0.922f, 0.039f, 0.020f};    // #EB0A05, the red bars framing the header plate
+constexpr Rgb kHeaderRed{0.906f, 0.0f, 0.0f};        // #E70000, header red
+constexpr Rgb kCheckRed{0.776f, 0.0f, 0.094f};       // #C60018, checkmarks
+constexpr Rgb kGold{0.941f, 0.631f, 0.0f};           // #F0A100, progress / slider fill
+constexpr Rgb kTrackGray{0.231f, 0.231f, 0.231f};    // #3B3B3B, slider / timeline track
+constexpr Rgb kTabRed{0.482f, 0.047f, 0.063f};       // #7B0C10, tab divider lines
+constexpr Rgb kScrollPurple{0.322f, 0.157f, 0.549f}; // #52288C, scrollbar thumb
+
+// What Background / PanelPicture paint with: the dotted background and the panel. The classic palette is the PC
+// launcher's (Session 31); the game palette is the phone launcher's (the game's own chrome, flat fills, no
+// gradients: the band palette paints the panel the same near-black as the background, and the red rules are drawn
+// on top by the caller).
+struct Palette {
+  Rgb bg, bg_dot, red_top, red_bottom;
+  float red_dot;
+};
+constexpr Palette kClassicPalette{kBg, kBgDot, kRedTop, kRedBottom, kRedDot};
+constexpr Palette kGamePalette{kGameBlack, kPanelBlack2, kGameRed, kGameRed, 0.80f};
+constexpr Palette kGameBandPalette{kGameBlack, kPanelBlack2, kGameBlack, kGameBlack, 0.80f};
+
 // The page list's panel: the right edge runs from (x0 + w, y0) down to (x0 + w - slant, y0 + h). The left edge leans
 // the same way (a parallelogram), or with straight_left stands upright on the window's edge (Session 31: the
 // full-height band, Jarrod's pick over the floating panel).
@@ -39,7 +70,7 @@ inline Rgb Mix(Rgb a, Rgb b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.
 // Session 72 (the phone launcher redraws it on every page change, 1440 x 3168 = 4.5 M pixels): each row starts as a
 // copy of one of two ready-made background rows, and only the panel's span is worked out, its inside from two colours
 // made once per row. The bytes are the same as the per-pixel version's (checked on PC, Session 72).
-inline std::vector<uint8_t> Background(int W, int H, float dpi, const Panel& p) {
+inline std::vector<uint8_t> Background(int W, int H, float dpi, const Panel& p, const Palette& pal = kClassicPalette) {
   std::vector<uint8_t> px(size_t(W) * size_t(H) * 4);
   if (W <= 0 || H <= 0) return px;
   const int step = std::max(3, int(std::lround(4 * dpi))), dot = std::max(1, int(std::lround(dpi)));
@@ -47,7 +78,7 @@ inline std::vector<uint8_t> Background(int W, int H, float dpi, const Panel& p) 
     o[0] = uint8_t(c.r * 255 + 0.5f), o[1] = uint8_t(c.g * 255 + 0.5f), o[2] = uint8_t(c.b * 255 + 0.5f), o[3] = 255;
   };
   std::vector<uint8_t> plain_row(size_t(W) * 4), dot_row_px(size_t(W) * 4);
-  for (int x = 0; x < W; ++x) put(&plain_row[size_t(x) * 4], kBg), put(&dot_row_px[size_t(x) * 4], x % step < dot ? kBgDot : kBg);
+  for (int x = 0; x < W; ++x) put(&plain_row[size_t(x) * 4], pal.bg), put(&dot_row_px[size_t(x) * 4], x % step < dot ? pal.bg_dot : pal.bg);
   for (int y = 0; y < H; ++y) {
     const bool dot_row = y % step < dot;
     uint8_t* row = px.data() + size_t(y) * size_t(W) * 4;
@@ -56,11 +87,11 @@ inline std::vector<uint8_t> Background(int W, int H, float dpi, const Panel& p) 
     if (!(cov_y > 0)) continue;
     const float yc = std::clamp(y + 0.5f, p.y0, p.y0 + p.h);
     const float l = p.Left(yc), r = p.Right(yc);
-    const Rgb red = Mix(kRedTop, kRedBottom, (yc - p.y0) / p.h);
-    const Rgb red_dot{red.r * kRedDot, red.g * kRedDot, red.b * kRedDot};
+    const Rgb red = Mix(pal.red_top, pal.red_bottom, (yc - p.y0) / p.h);
+    const Rgb red_dot{red.r * pal.red_dot, red.g * pal.red_dot, red.b * pal.red_dot};
     // A pixel wholly inside the span has coverage cov_y: two colours per row (a dot or not).
     uint8_t inside[2][4];
-    put(inside[0], Mix(kBg, red, cov_y)), put(inside[1], Mix(kBgDot, red_dot, cov_y));
+    put(inside[0], Mix(pal.bg, red, cov_y)), put(inside[1], Mix(pal.bg_dot, red_dot, cov_y));
     // Outside [floor(l), ceil(r)) the coverage is 0 (the row stays as copied).
     const int x0 = int(std::clamp(std::floor(l), 0.f, float(W))), x1 = int(std::clamp(std::ceil(r), 0.f, float(W)));
     for (int x = x0; x < x1; ++x) {
@@ -71,7 +102,7 @@ inline std::vector<uint8_t> Background(int W, int H, float dpi, const Panel& p) 
         continue;
       }
       const float cov = cov_y * std::clamp(std::min(x + 1.f, r) - std::max(float(x), l), 0.f, 1.f);
-      if (cov > 0) put(o, Mix(d ? kBgDot : kBg, d ? red_dot : red, cov));
+      if (cov > 0) put(o, Mix(d ? pal.bg_dot : pal.bg, d ? red_dot : red, cov));
     }
   }
   return px;
@@ -82,7 +113,7 @@ inline std::vector<uint8_t> Background(int W, int H, float dpi, const Panel& p) 
 // pixel's coverage as alpha: blended over Background(W, H, dpi, {}) (the dots alone) it gives Background(W, H, dpi, p),
 // to within the alpha's rounding on the anti-aliased edge pixels. The dots line up with the screen's grid.
 inline std::vector<uint8_t> PanelPicture(int W, int H, float dpi, const Panel& p, int& box_x, int& box_y, int& box_w,
-                                         int& box_h) {
+                                         int& box_h, const Palette& pal = kClassicPalette) {
   box_x = box_y = box_w = box_h = 0;
   if (W <= 0 || H <= 0 || !(p.h > 0)) return {};
   const float left = std::min(p.Left(p.y0), p.Left(p.y0 + p.h)), right = std::max(p.Right(p.y0), p.Right(p.y0 + p.h));
@@ -101,8 +132,8 @@ inline std::vector<uint8_t> PanelPicture(int W, int H, float dpi, const Panel& p
     if (!(cov_y > 0)) continue;
     const float yc = std::clamp(y + 0.5f, p.y0, p.y0 + p.h);
     const float l = p.Left(yc), r = p.Right(yc);
-    const Rgb red = Mix(kRedTop, kRedBottom, (yc - p.y0) / p.h);
-    const Rgb red_dot{red.r * kRedDot, red.g * kRedDot, red.b * kRedDot};
+    const Rgb red = Mix(pal.red_top, pal.red_bottom, (yc - p.y0) / p.h);
+    const Rgb red_dot{red.r * pal.red_dot, red.g * pal.red_dot, red.b * pal.red_dot};
     const bool dot_row = y % step < dot;
     uint8_t inside[2][4];
     put(inside[0], red, cov_y), put(inside[1], red_dot, cov_y);

@@ -137,6 +137,7 @@ REXCVAR_DECLARE(bool, wwe2k14_rdr_liquid_map);
 #include "live_control.h"   // --wwe2k14_live (Session 29: live control channel, default off)
 #include "check_prompt.h"   // input-script `check TEXT` (Session 29: on-screen question, harness runs only)
 #include "perf_overlay.h"   // --wwe2k14_perf_overlay (Session 80: frame rate, frame time, temperature, a graph)
+#include "launcher_mobile/ingame_panel.h"  // v0.6.0: the in-game settings panel (the gear button's dialog)
 #include "vulkan_layers.h"  // Session 36 (GitHub issue 1): Overwolf's Vulkan layers kept out (they crashed the game)
 #include "gpu_pick.h"       // Session 31: the dedicated GPU by default, --wwe2k14_gpu=NAME (the launcher's chooser)
 #include "intel_exact_mul.h"  // Session 76: on Intel GPUs NATIVE keeps the 360's multiply rule (--wwe2k14_intel_exact_mul)
@@ -1307,6 +1308,9 @@ class Wwe2k14App : public rex::ReXApp {
     wwe2k14::music_picker::Install(  // lane 291: the USER PLAYLIST song picker (a no-op without the mods folder)
         drawer, [this](std::function<void()> f) { app_context().CallInUIThreadDeferred(std::move(f)); });
     wwe2k14::perf_overlay::Install(
+        drawer, [this](std::function<void()> f) { app_context().CallInUIThreadDeferred(std::move(f)); });
+    // v0.6.0: the in-game settings panel (the gear button's dialog; a no-op draw while closed).
+    wwe2k14::ingame_panel::Install(
         drawer, [this](std::function<void()> f) { app_context().CallInUIThreadDeferred(std::move(f)); });
     InstallWithoutDrawer();
   }
