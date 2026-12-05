@@ -360,7 +360,7 @@ class Overlay final : public rex::ui::ImGuiDialog {
       segments.push_back({"", DriverShortName(), white});
     }
 #if defined(__ANDROID__)
-    detail::DeviceStats stats;
+    DeviceStats stats;
     detail::RefreshStats(stats);
     if (meters & gfxs::kPerfMeterCpu) {
       char v[16];
