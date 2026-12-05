@@ -239,7 +239,7 @@ void wwe2k14_barrier_render_wait_end() {
     const int run = wwe2k14::CurrentLogNumber();
     char name[64];
     std::snprintf(name, sizeof(name), "barrier_%03d.csv", run < 0 ? 0 : run);
-    const std::filesystem::path p = GameLogsDir() / name;
+    const std::filesystem::path p = wwe2k14::GameLogsDir() / name;
     w.f = _wfopen(p.wstring().c_str(), L"w");
     if (!w.f) {
       w.failed = true;
