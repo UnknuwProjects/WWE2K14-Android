@@ -1,23 +1,30 @@
 // wwe2k14 Android port (storage move; the S113 ANDSTORE folder the player could choose is folded into one home):
-// THE one place that decides where the player's own files live. One root, on the phone's own storage:
-//   - Environment.getExternalStorageDirectory()/WWE 2K14 (0/WWE2K14) by default, or a folder the player picked (rootFor),
-//     which is still honored as an override. The working folder and the player-data folder are the same resolved root
-//     (UserFolder.homeDir): the old split between the app's own folder and a shared folder is gone.
-//   - under that root: .launcher/ (the choice, the move journal, the migration journal and marker), logs/, update/, saves/
-//     (the game saves; --user_data_root) with saves/cache/ (the shader and pipeline caches; --cache_root; never moved),
-//     mods/, dlc/, game/ (default.xex, pac/, movies/, sound/), screenshots/, logos/, trons/ (+ trons_pending.txt),
-//     touch_layout.txt, launcher_settings.json, args.txt, viewer_args.txt, the viewer launch token, precompile_return.txt,
-//     driver_trial, driver_ask, rung.txt, save_snapshots/, cases/.
+// THE one place that decides where the player's own files live. The data root is the game folder by default (the
+// folder the disc image lives in), or a folder the player picked (rootFor), which is still honored as an override.
+// The logs live under the data root, in its logs/ subfolder (logsDir), so a bug report is one folder to open and
+// nothing else is mixed in with the game files. The state folder (the choice, the move journal, the migration
+// journal and marker) stays in 0/WWE2K14/.launcher, a fixed path, so it is always findable however the home moved
+// — and so the migration journal stays one continuous record, not split across two files.
+//   - under the root: logs/ (every log: the game log, the launcher log, the start-up record, the exit records, the
+//     run history, the frame and memory tables, the viewer log, the report zips), saves/ (the game saves;
+//     --user_data_root) with saves/cache/ (the shader and pipeline caches; --cache_root; never moved), mods/,
+//     dlc/, game/ (default.xex, pac/, movies/, sound/), screenshots/, logos/, trons/ (+ trons_pending.txt),
+//     touch_layout.txt, launcher_settings.json, args.txt, viewer_args.txt, the viewer launch token,
+//     precompile_return.txt, driver_trial, driver_ask, rung.txt, save_snapshots/, cases/.
+//     The SDK writes its game log beside the working folder, which is the root, so it lands in logs/ directly;
+//     the launcher only sweeps up game logs left behind in the old logs home, 0/WWE2K14/logs
+//     (src\launcher_mobile\logs_sweep.h).
 // The drivers folder is NOT here: player-imported drivers stay in getFilesDir()/drivers/ (internal storage), because external
 // storage is mounted noexec and a .so there cannot load. Nothing in this file puts a driver pack under the new root.
 // The native code opens files by path, so a folder on shared storage needs "All files access" (MANAGE_EXTERNAL_STORAGE,
 // Android 11+; WRITE_EXTERNAL_STORAGE on Android 9 / 10).
 // Readers: LauncherActivity.jUserFolder (the phone launcher, mobile_main.cpp SaveDir / ModsDir / DlcDir / UsbGameDir) and
 // GameActivity (addGameArgs: the game's --user_data_root, --cache_root and --wwe2k14_photo_dir).
-// The choice: user_folder.txt in .launcher/ inside the DEFAULT root (a fixed path, always findable; one line: "default" or the
-// picked folder's path). A move that has not finished: user_folder_move.txt beside it (its target, the items it took on, then
-// the originals to delete once the choice is written), finished by the next launcher start (LauncherActivity.onCreate) if the
-// app was killed. Phones on the old layout are moved over once by migrateIfNeeded (see there): the legacy app folder and the
+// The choice: user_folder.txt in .launcher/ inside the DEFAULT root (a fixed path, always findable; one line: "default"
+// (the 0/WWE2K14 root, from before the revert), "game" (the game folder), or the picked folder's path). A move that
+// has not finished: user_folder_move.txt beside it (its target, the items it took on, then the originals to delete
+// once the choice is written), finished by the next launcher start (LauncherActivity.onCreate) if the app was killed.
+// Phones on the old layout are moved over once by migrateIfNeeded (see there): the legacy app folder and the
 // old Download/WWE 2K14, newer wins per file, nothing deleted until its destination copy is verified.
 package com.unknuw.wwe2k14.unofficial;
 
@@ -40,6 +47,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -52,9 +60,11 @@ import java.util.Set;
 final class UserFolder {
     private static final String TAG = "wwe2k14";
     static final String DEFAULT = "default";
+    /** The game folder as the root: the folder the disc image lives in (gameDir). The default since the storage revert. */
+    static final String GAME = "game";
     private static final String CHOICE_FILE = "user_folder.txt", MOVE_FILE = "user_folder_move.txt",
             MIGRATION_FILE = "migration.txt", MIGRATED = "migrated", STAGING = ".moving";
-    private static final int MIGRATION_VERSION = 2;
+    private static final int MIGRATION_VERSION = 3;
     // (S113 review, main session decision 6) A shared files folder is always one of ours: named WWE 2K14, with this marker in it.
     private static final String ROOT_NAME = "WWE 2K14", MARKER = ".wwe2k14-root";
     private static final String STATE_DIR = ".launcher";
@@ -142,6 +152,110 @@ final class UserFolder {
         return new File(defaultDir(), STATE_DIR);
     }
 
+    /**
+     * The logs folder: logs/ under the data root, wherever the root is (the game folder, 0/WWE2K14 while no
+     * game folder is known yet, or a picked folder). It follows the root through homeDir, so a root that moves
+     * takes its logs with it. Callers inside migrateIfNeeded must not use this: homeDir runs the migration,
+     * and the migration itself works out the new logs folder from its destination instead (see there).
+     */
+    static File logsDir(Context c) {
+        return new File(homeDir(c), "logs");
+    }
+
+    /**
+     * The game folder: the folder the disc image lives in, where the data root belongs since the storage revert.
+     * Found in order: the recorded game folder (game_folder.txt, written whenever the choice becomes "game" or the
+     * migration resolves the folder), the migration journal's recorded game folder ("game folder <path>", then the
+     * older "choice " / "root " lines that name one), then the picked game file in launcher_settings.json (game_uri).
+     * Every candidate must still hold the game, or it is skipped: a folder the player emptied is not the game
+     * folder. null when none of them names a game folder that is still there. Never calls homeDir: the migration
+     * reads it before the root is known, and the choice "game" resolves through it.
+     */
+    static File gameDir(Context c) {
+        File recorded = readGameFolderRecord();
+        if (recorded != null) return recorded;
+        File fromJournal = gameFolderFromJournal();
+        if (fromJournal != null) return fromJournal;
+        File settings = new File(defaultDir(), "launcher_settings.json");
+        File fromSettings = gameFolderFromSettings(settings);
+        if (fromSettings != null) return fromSettings;
+        return gameFolderFromSettings(new File(legacyAppDir(c), "launcher_settings.json"));
+    }
+
+    // The recorded game folder (stateDir()/game_folder.txt), written with the choice whenever the root is the game
+    // folder, deleted when it stops being one. A record that no longer holds the game is ignored, not trusted.
+    private static final String GAME_FOLDER_FILE = "game_folder.txt";
+
+    private static File readGameFolderRecord() {
+        String path = readLine(new File(stateDir(), GAME_FOLDER_FILE));
+        if (path == null || path.isEmpty()) return null;
+        File f = new File(path);
+        return isGameFolder(f) ? f : null;
+    }
+
+    private static boolean writeGameFolderRecord(File folder) {
+        if (folder == null) return new File(stateDir(), GAME_FOLDER_FILE).delete() || !new File(stateDir(), GAME_FOLDER_FILE).isFile();
+        return writeLine(new File(stateDir(), GAME_FOLDER_FILE), folder.getAbsolutePath());
+    }
+
+    // The journal's recorded game folder: a "game folder <path>" line first (this migration writes one whenever it
+    // knows the folder), then an older "choice " / "root " line that names a game folder (the v1/v2 journals record
+    // the choice and the root before any repair). A line that names nothing, or a folder that is gone, is skipped.
+    private static File gameFolderFromJournal() {
+        for (String line : readLines(new File(stateDir(), MIGRATION_FILE))) {
+            String path = null;
+            if (line.startsWith("game folder ")) path = line.substring("game folder ".length()).trim();
+            else if (line.startsWith("choice ")) path = line.substring("choice ".length()).trim();
+            else if (line.startsWith("root ")) path = line.substring("root ".length()).trim();
+            if (path == null || path.isEmpty() || path.equals("unasked") || path.equals(DEFAULT)) continue;
+            File f = new File(path);
+            if (isGameFolder(f)) return f;
+        }
+        return null;
+    }
+
+    // The picked game file's folder, from a launcher_settings.json: its game_uri is a content:// address of the
+    // external-storage documents provider (primary:<path>), whose parent is the game folder.
+    private static File gameFolderFromSettings(File settings) {
+        try {
+            if (!settings.isFile()) return null;
+            String s = new String(java.nio.file.Files.readAllBytes(settings.toPath()), StandardCharsets.UTF_8);
+            int k = s.indexOf("\"game_uri\"");
+            if (k < 0) return null;
+            int colon = s.indexOf(':', k + 10);
+            if (colon < 0) return null;
+            int open = s.indexOf('"', colon);
+            if (open < 0) return null;
+            int close = s.indexOf('"', open + 1);
+            if (close < 0) return null;
+            return gameFolderFromUri(s.substring(open + 1, close));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // A content:// game file as a folder: only the external-storage documents provider carries a path
+    // (primary:Download/.../file.iso, or <card>:... on an SD card); anything else has none, and the journal
+    // is the record then. The folder must still hold the game, or it is not the game folder.
+    private static File gameFolderFromUri(String uri) {
+        try {
+            int at = uri.indexOf("/document/");
+            if (at < 0) return null;
+            String id = URLDecoder.decode(uri.substring(at + "/document/".length()), "UTF-8");
+            int colon = id.indexOf(':');
+            if (colon < 0) return null;
+            String rel = id.substring(colon + 1);
+            int slash = rel.lastIndexOf('/');
+            if (slash <= 0) return null;
+            String vol = id.substring(0, colon);
+            File base = vol.equals("primary") ? Environment.getExternalStorageDirectory() : new File("/storage/" + vol);
+            File folder = new File(base, rel.substring(0, slash));
+            return isGameFolder(folder) ? folder : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** The app's own folder before the storage move: only the migration reads it (the old choice, journal and files). */
     private static File legacyAppDir(Context c) {
         File f = c.getExternalFilesDir(null);
@@ -194,13 +308,25 @@ final class UserFolder {
         return c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private static boolean isShared(String choice) { return choice != null && !choice.equals(DEFAULT); }
+    private static boolean isShared(String choice) {
+        return choice != null && !choice.equals(DEFAULT) && !choice.equals(GAME);
+    }
 
-    /** The one root: the default folder, or the folder the player picked. Runs the storage migration first. */
+    /**
+     * The one root: the game folder ("game"), the default folder 0/WWE2K14 ("default", from before the revert, or
+     * while no game folder is known yet), or the folder the player picked. Runs the storage migration first. A
+     * "game" root whose game folder cannot be found any more falls back to 0/WWE2K14 so the app still starts;
+     * state() says "lost" then, and PLAY waits.
+     */
     static File homeDir(Context c) {
         migrateIfNeeded(c);
         String ch = choice(c);
-        return isShared(ch) ? new File(ch) : defaultDir();
+        if (ch == null || ch.equals(DEFAULT)) return defaultDir();
+        if (ch.equals(GAME)) {
+            File g = gameDir(c);
+            return g != null ? g : defaultDir();
+        }
+        return new File(ch);
     }
 
     /** The folder that holds mods/, dlc/ and game/. */
@@ -212,12 +338,13 @@ final class UserFolder {
     static File photos(Context c) { return new File(homeDir(c), ITEMS[PHOTOS][1]); }
     static File cache(Context c) { return new File(saves(c), CACHE); }
 
-    /** "unasked", "default", "shared" (a picked folder), "moving" (a move has not finished) or "lost" (the picked folder or All files access is gone). */
+    /** "unasked", "default", "shared" (a picked folder), "moving" (a move has not finished) or "lost" (the picked folder, the game folder, or All files access is gone). */
     static String state(Context c) {
         migrateIfNeeded(c);
         if (moving(c) != null) return "moving";
         String ch = choice(c);
         if (ch == null) return "unasked";
+        if (ch.equals(GAME) && gameDir(c) == null) return "lost";
         if (!isShared(ch)) return DEFAULT;
         File r = new File(ch);
         return allowed(c) && r.isDirectory() && r.canWrite() ? "shared" : "lost";
@@ -276,10 +403,13 @@ final class UserFolder {
      * so the next start picks up where it stopped. Sources: the legacy app folder and the old Download folder when they exist.
      * A picked folder is preserved, not moved: only the working files (launcher settings, logs, and the rest of the app folder that is
      * not a player item) move then, into that folder, and the choice is re-homed to the state folder. An old "app" choice, and a choice
-     * naming the old Download folder, both become "default". A root the first migration adopted that turns out to be a game folder
-     * (the disc image, the executable, or the data folder at its top level) is re-homed once, to the default folder: only the app's
-     * own files move, the game files stay where they are. The repair runs a single time (the marker's version says so); a game
-     * folder picked after that is the player's own pick and stays.
+     * naming the old Download folder, both become "default". The storage revert: a root in 0/WWE2K14 (choice "default", where the v2
+     * repair put it) moves back to the game folder when one is known, and the choice becomes "game"; only the app's own files move,
+     * the game files stay where they are. A root that already is the game folder stays put. When no game folder is known yet the root
+     * stays in 0/WWE2K14 and the SAVES page's button finishes the move once the player has picked game files. The logs move into
+     * the new root's logs/ subfolder, all of them: the old root's logs, the logs left in the old fixed logs home
+     * (0/WWE2K14/logs), the app folder's and the old Download folder's. When the root already is the game folder its
+     * logs are home already and stay put.
      * Merge rule (unlike a user move, which never merges): per file, newer wins by lastModified, then size; equal size and mtime means
      * already moved. A newer destination is kept and the source copy dropped (logged); a newer source overwrites it. No source file is
      * deleted until its destination copy is verified (size and mtime match, or a newer destination was kept). Renames where the storage
@@ -294,13 +424,7 @@ final class UserFolder {
     static synchronized boolean migrateIfNeeded(Context c) {
         File state = stateDir();
         File marker = new File(state, MIGRATED);
-        if (marker.isFile()) {
-            // Already on this migration: nothing to do. A game folder picked after the repair is the player's
-            // own pick, so it stays - only a root the old migration adopted gets re-homed (below).
-            if (String.valueOf(MIGRATION_VERSION).equals(readLine(marker))) return true;
-            String picked = readLine(new File(state, CHOICE_FILE));
-            if (picked == null || !isGameFolder(new File(picked))) return true;
-        }
+        if (marker.isFile() && String.valueOf(MIGRATION_VERSION).equals(readLine(marker))) return true;
         if (!state.isDirectory() && !state.mkdirs()) {
             Log.w(TAG, "user folder: cannot make " + state + ": the move of your files waits for the next start");
             return false;
@@ -321,27 +445,34 @@ final class UserFolder {
                 }
             }
         }
-        File dest = isShared(ch) ? new File(ch) : defaultDir();
+        // The game folder, when this install has one: the journal's record, else the picked game file. It decides
+        // where the root moves back to below, and is recorded again in this run's journal.
+        File game = gameDir(c);
+        File dest = isShared(ch) ? new File(ch)
+                : GAME.equals(ch) ? (game != null ? game : defaultDir()) : defaultDir();
         if (!dest.isDirectory() && !dest.mkdirs()) {
             Log.w(TAG, "user folder: cannot make " + dest + ": migration waits for the next start");
             return false;
         }
-        journal.add("choice " + (ch == null ? "unasked" : ch));
-        journal.add("root " + dest.getAbsolutePath());
-        // A root the first migration adopted that is a game folder, not a files home (the disc image or the
-        // executable at its top level): the files move to the default folder instead, and only the app's own
-        // files move - the game files stay where they are (mergeSource skips them).
-        File repairSource = null;
-        if (isGameFolder(dest)) {
-            repairSource = dest;
-            ch = DEFAULT;
-            dest = defaultDir();
+        // The storage revert: a root in 0/WWE2K14 (choice "default", where the v2 repair put it) moves back to the
+        // game folder when one is known. Only the app's own files move - the game files stay where they are
+        // (mergeSource skips them). A root that already is the game folder, and a picked folder, stay put. When no
+        // game folder is known yet the root stays in 0/WWE2K14 and the SAVES page's button finishes the move once
+        // the player has picked game files.
+        File revertSource = null;
+        if (DEFAULT.equals(ch) && game != null && !sameFile(dest, game)) {
+            revertSource = dest;
+            ch = GAME;
+            dest = game;
             if (!dest.isDirectory() && !dest.mkdirs()) {
                 Log.w(TAG, "user folder: cannot make " + dest + ": migration waits for the next start");
                 return false;
             }
-            journal.add("the old root is a game folder: re-homed to " + dest.getAbsolutePath());
+            journal.add("the root moves back to the game folder (" + dest.getAbsolutePath() + ")");
         }
+        journal.add("choice " + (ch == null ? "unasked" : ch));
+        journal.add("root " + dest.getAbsolutePath());
+        if (game != null) journal.add("game folder " + game.getAbsolutePath());
         // An old move journal in the app's folder: fold it in first. Committed (its target is the choice): its originals are deleted
         // now; otherwise its target is one more merge source, and the items it lists already arrived there.
         Set<Integer> arrived = new HashSet<>();
@@ -373,12 +504,29 @@ final class UserFolder {
                 journal.add("folded uncommitted move journal: " + oldTarget + " is one more source (arrived: " + arrived + ")");
             }
         }
-        // The sources, each merged newer-wins: the app's folder (old names), the old Download folder, the old move's target.
+        // The sources, each merged newer-wins: the old root first when reverting, then the app's folder (old names),
+        // the old Download folder, the old move's target.
         // (The merge never refuses: a newer destination is kept, so "arrived" only records which of the old target's content is ours.)
-        int r = repairSource != null ? mergeSource(repairSource, dest, ITEMS, journal) : MERGE_OK;
+        int r = revertSource != null ? mergeSource(revertSource, dest, ITEMS, journal) : MERGE_OK;
         if (r == MERGE_OK) r = mergeSource(app, dest, OLD_ITEMS, journal);
         if (r == MERGE_OK) r = mergeSource(download, dest, ITEMS, journal);
         if (r == MERGE_OK && extra != null && !sameFile(extra, app)) r = mergeSource(extra, dest, ITEMS, journal);
+        // The logs move into the new root's logs/ subfolder. The old root's logs folder is the one the root had
+        // before the revert above (or the root itself when it did not move); when the root already was the new
+        // root the logs are home already and there is nothing to move. The fixed logs home from before the
+        // revert (0/WWE2K14/logs) is a source too, whenever the old root was not already it. The app folder and
+        // the old Download folder may hold logs of their own from before the storage move; those move too.
+        // (The new logs folder is worked out from dest here, not through logsDir(): that runs homeDir, which
+        // runs this migration — calling it from inside would run the migration twice.)
+        File newLogs = new File(dest, "logs");
+        if (r == MERGE_OK) {
+            File oldLogs = new File(revertSource != null ? revertSource : dest, "logs");
+            r = mergeLogsDir(oldLogs, newLogs, journal);
+        }
+        if (r == MERGE_OK && revertSource == null) r = mergeLogsDir(new File(defaultDir(), "logs"), newLogs, journal);
+        if (r == MERGE_OK) r = mergeLogsDir(new File(app, "logs"), newLogs, journal);
+        if (r == MERGE_OK) r = mergeLogsDir(new File(download, "logs"), newLogs, journal);
+        if (r == MERGE_OK && extra != null) r = mergeLogsDir(new File(extra, "logs"), newLogs, journal);
         boolean deferred = r != MERGE_OK;
         if (r == MERGE_NOSPACE) {
             journal.add("deferred: not enough free storage for the copy");
@@ -399,16 +547,15 @@ final class UserFolder {
             } catch (IOException e) {
                 Log.w(TAG, "user folder: cannot write the marker in " + dest, e);
             }
-            if (repairSource != null) {
-                // The old root is a game folder again, not a files home: drop its marker, so picking it later
-                // makes a WWE 2K14 folder inside it instead of adopting it. The choice is written last, after
-                // the merges, so a state folder copied in with the old root cannot put the old choice back.
-                if (!sameFile(repairSource, dest)) new File(repairSource, MARKER).delete();
-                if (!writeLine(new File(state, CHOICE_FILE), DEFAULT)) {
+            // The choice is written last, after the merges, so a state folder copied in with the old root cannot
+            // put the old choice back. The game folder is recorded with it, so the next start finds it again.
+            if (ch != null) {
+                if (!writeLine(new File(state, CHOICE_FILE), ch)) {
                     Log.w(TAG, "user folder: cannot write the choice in " + state + ": migration waits for the next start");
                     return false;
                 }
-                journal.add("re-homed to the default folder (" + dest.getAbsolutePath() + ")");
+                if (GAME.equals(ch)) writeGameFolderRecord(game);
+                else writeGameFolderRecord(null);
             }
             journal.add("done");
         } else {
@@ -457,11 +604,104 @@ final class UserFolder {
         if (kids == null) return MERGE_DEFER;
         for (File kid : kids) {
             String name = kid.getName();
+            // The state folder and the logs folder never move with a root: the state lives in 0/WWE2K14/.launcher
+            // (stateDir), and the logs move on their own into the new root's logs/ (mergeLogsDir, below). Moving
+            // either here would leave a stale copy of the state, or logs, under the new root.
             if (itemTop.contains(name) || name.equals(CHOICE_FILE) || name.equals(MOVE_FILE) || name.equals(MARKER)
+                    || name.equals(STATE_DIR) || name.equals("logs")
                     || name.endsWith(STAGING) || name.endsWith(".tmp") || isGameFile(kid)) continue;
             int r = mergeOne(kid, new File(dest, name), dest, journal);
             if (r != MERGE_OK) return r;
         }
+        return MERGE_OK;
+    }
+
+    // One logs move: every entry of the old logs folder into the new one, newer wins per file (mergeOne). The newest
+    // run's game log (wwe2k14_NNN.log and its rotated parts) is COPIED, not moved: the SDK numbers its next log from
+    // the newest one still beside the working folder it ran in, so taking it out of that folder would restart the
+    // numbering at 001 and the next run's log and tables would overwrite the moved ones. A source that is not
+    // there, or already the new folder, is nothing to do; one that cannot be read defers the whole migration.
+    private static int mergeLogsDir(File oldLogs, File newLogs, List<String> journal) {
+        if (!oldLogs.exists()) return MERGE_OK;
+        if (!oldLogs.isDirectory() || !oldLogs.canRead() || oldLogs.listFiles() == null) {
+            Log.i(TAG, "user folder: migration waits for " + oldLogs + ": it is there but cannot be read "
+                    + "(All files access may be off); it will be retried at the next start");
+            journal.add("deferred source (not readable): " + oldLogs.getAbsolutePath());
+            return MERGE_DEFER;
+        }
+        try {
+            String s = oldLogs.getCanonicalPath(), d = newLogs.getCanonicalPath();
+            if (s.equals(d) || d.startsWith(s + File.separator) || s.startsWith(d + File.separator)) return MERGE_OK;
+        } catch (IOException e) {
+            return MERGE_DEFER;
+        }
+        if (!newLogs.isDirectory() && !newLogs.mkdirs()) {
+            Log.w(TAG, "user folder: cannot make " + newLogs + ": migration waits for the next start");
+            return MERGE_DEFER;
+        }
+        int newest = newestGameLog(oldLogs);
+        File[] kids = oldLogs.listFiles();
+        if (kids == null) return MERGE_DEFER;
+        for (File kid : kids) {
+            if (kid.getName().endsWith(STAGING) || kid.getName().endsWith(".tmp")) continue;
+            int r;
+            if (isNewestGameLog(kid, newest)) r = copyOnly(kid, new File(newLogs, kid.getName()), newLogs, journal);
+            else r = mergeOne(kid, new File(newLogs, kid.getName()), newLogs, journal);
+            if (r != MERGE_OK) return r;
+        }
+        journal.add("logs moved to " + newLogs.getAbsolutePath()
+                + (newest >= 0 ? " (newest game log " + newest + " copied, left as the numbering anchor)" : ""));
+        return MERGE_OK;
+    }
+
+    // The newest run's number in a logs folder (wwe2k14_NNN.log), or -1 when there is no game log.
+    private static int newestGameLog(File logs) {
+        int best = -1;
+        File[] kids = logs.listFiles();
+        if (kids == null) return -1;
+        for (File kid : kids) {
+            String n = kid.getName();
+            if (!kid.isFile() || !n.startsWith("wwe2k14_") || !n.endsWith(".log")) continue;
+            String stem = n.substring(0, n.length() - 4);
+            if (stem.indexOf('.') >= 0) continue;  // a rotated part (wwe2k14_NNN.M.log), not the run's own log
+            try {
+                int v = Integer.parseInt(stem.substring("wwe2k14_".length()));
+                if (v > best) best = v;
+            } catch (NumberFormatException ignored) {
+                // not a numbered run log: the anchor does not apply to it
+            }
+        }
+        return best;
+    }
+
+    // True when the file is the newest run's game log, or one of its rotated parts: the numbering anchor.
+    // The names are zero-padded to three digits (wwe2k14_039.log, wwe2k14_039.1.log).
+    private static boolean isNewestGameLog(File kid, int newest) {
+        if (newest < 0 || !kid.isFile()) return false;
+        String n = kid.getName(), base = String.format(java.util.Locale.ROOT, "wwe2k14_%03d", newest);
+        if (n.equals(base + ".log")) return true;
+        if (!n.startsWith(base + ".") || !n.endsWith(".log")) return false;
+        String mid = n.substring(base.length() + 1, n.length() - 4);
+        return !mid.isEmpty() && mid.chars().allMatch(Character::isDigit);
+    }
+
+    // Copies a file or folder into its destination, newer wins, and leaves the source alone (the anchor's copy).
+    // A copy that does not verify defers the migration, the source untouched.
+    private static int copyOnly(File src, File dst, File destRoot, List<String> journal) {
+        if (dst.exists()) {
+            if (src.isDirectory() != dst.isDirectory()) {
+                Log.w(TAG, "user folder: migration waits: " + src + " and " + dst + " are not the same kind");
+                return MERGE_DEFER;
+            }
+            if (src.isFile()) {
+                if (src.length() == dst.length() && src.lastModified() == dst.lastModified()) return MERGE_OK;
+                if (src.lastModified() <= dst.lastModified()
+                        && !(src.lastModified() == dst.lastModified() && src.length() > dst.length())) return MERGE_OK;
+            }
+        }
+        long need = sizeOf(src);
+        if (destRoot.getUsableSpace() < need + (64L << 20)) return MERGE_NOSPACE;
+        if (!copyVerified(src, dst, need)) return MERGE_DEFER;
         return MERGE_OK;
     }
 
@@ -576,7 +816,8 @@ final class UserFolder {
     }
 
     /**
-     * Moves the player's items to `target` (null = back to the default folder) and makes it the choice. Never a merge (S113 review,
+     * Moves the player's items to `target` (null = back to the default folder, the game folder when it is known)
+     * and makes it the choice. Never a merge (S113 review,
      * main session decision 7): an item with content in both places stops the move before anything changes, naming every such item; an
      * item ours lacks is used as the target has it; an item only ours has moves. Renames where the storage allows, else copies (free space
      * checked first). The journal holds the target, the items taken on, and (written just before the choice) the originals to delete; the
@@ -588,7 +829,7 @@ final class UserFolder {
         boolean indonesian = isIndonesian(c);  // the language for every message below (read once per move)
         File state = stateDir();
         File journal = new File(state, MOVE_FILE);
-        String to = target == null ? DEFAULT : target.getAbsolutePath();
+        String to = target == null ? defaultMoveChoice(c) : target.getAbsolutePath();
         List<String> lines = readLines(journal);
         if (resume) {
             // (review) A resume finishes a move whose journal is still there. Two resumes can be queued on this lock (an activity rebuilt
@@ -624,11 +865,23 @@ final class UserFolder {
                                       : "");
     }
 
+    // "Back to the default folder": the game folder when it is known, else 0/WWE2K14 (a fresh install with no game
+    // files picked yet). The choice that goes with it: "game" for the game folder, "default" for 0/WWE2K14.
+    private static String defaultMoveChoice(Context c) { return gameDir(c) != null ? GAME : DEFAULT; }
+
+    private static File defaultMoveTarget(Context c) {
+        File g = gameDir(c);
+        return g != null ? g : defaultDir();
+    }
+
     private static Result moveImpl(Context c, File state, File journal, File target, List<String> resumed, Progress progress,
             boolean indonesian) throws IOException {
-        String from = choice(c), to = target == null ? DEFAULT : target.getAbsolutePath();
+        String from = choice(c), to = target == null ? defaultMoveChoice(c) : target.getAbsolutePath();
         boolean fromShared = isShared(from), toShared = target != null;
-        File fromRoot = fromShared ? new File(from) : defaultDir(), toRoot = toShared ? target : defaultDir();
+        File game = gameDir(c);
+        File fromRoot = fromShared ? new File(from)
+                : GAME.equals(from) ? (game != null ? game : defaultDir()) : defaultDir();
+        File toRoot = toShared ? target : defaultMoveTarget(c);
         if (!allowed(c)) return new Result(false, pick(indonesian, "All files access is off: your files stay where they are.", "Akses semua file nonaktif: file kamu tetap di tempatnya."));
         if (!toRoot.isDirectory() && !toRoot.mkdirs()) return new Result(false, pick(indonesian, "Could not make the folder ", "Tidak bisa membuat folder ") + toRoot + ".");
         File probe = new File(toRoot, ".wwe2k14_probe");
@@ -640,13 +893,17 @@ final class UserFolder {
         probe.delete();
         String a = fromRoot.getCanonicalPath(), b = toRoot.getCanonicalPath();
         if (a.equals(b)) {
-            commit(target, indonesian);
+            commit(toRoot, to, indonesian);
             journal.delete();
             return new Result(true, pick(indonesian, "Your files are in ", "File kamu ada di ") + toRoot + ".");
         }
         if (b.startsWith(a + File.separator) || a.startsWith(b + File.separator))
             return new Result(false, pick(indonesian, "Choose a folder outside the one your files are in now: nothing was changed.", "Pilih folder di luar folder tempat file kamu sekarang: tidak ada yang diubah."));
-        boolean unreachable = fromShared && !fromRoot.isDirectory();
+        // A root that cannot be reached (a picked folder that is gone, or a game folder that is not there any more):
+        // the move still runs for what is here, and says what did not come.
+        boolean unreachable = (fromShared && !fromRoot.isDirectory()) || (GAME.equals(from) && game == null);
+        String fromName = GAME.equals(from) && game == null
+                ? pick(indonesian, "the game folder (not found)", "folder game (tidak ditemukan)") : fromRoot.getAbsolutePath();
 
         // The items this move took on before an app kill (the journal's "item" lines): their content in the target is ours, arrived.
         Set<Integer> ours = new HashSet<>();
@@ -733,7 +990,7 @@ final class UserFolder {
             for (File[] op : copy) last.add(DELETE + op[0].getAbsolutePath());
             for (File f : arrived) last.add(DELETE + f.getAbsolutePath());
             if (!writeLines(journal, last)) throw new IOException(pick(indonesian, "could not write the journal in ", "tidak bisa menulis jurnal di ") + state);
-            commit(target, indonesian);
+            commit(toRoot, to, indonesian);
             committed = true;
         } catch (IOException e) {
             Log.w(TAG, "user folder: move failed", e);
@@ -755,19 +1012,21 @@ final class UserFolder {
         Log.i(TAG, "user folder: now " + toRoot + ": " + ops.size() + " moved (" + copy.size()
                 + " copied, " + (need >> 20) + " MB), " + arrived.size() + " arrived before, " + used.size() + " used as found");
         StringBuilder msg = new StringBuilder(pick(indonesian, "Your files are now in ", "File kamu sekarang ada di ") + toRoot + ".");
-        if (unreachable) msg.append(pick(indonesian, " Nothing came from ", " Tidak ada yang berasal dari ")).append(fromRoot).append(pick(indonesian, ": it could not be reached, so whatever is there stays there.", ": folder itu tidak bisa dijangkau, jadi apa pun yang ada di sana tetap di sana."));
+        if (unreachable) msg.append(pick(indonesian, " Nothing came from ", " Tidak ada yang berasal dari ")).append(fromName).append(pick(indonesian, ": it could not be reached, so whatever is there stays there.", ": folder itu tidak bisa dijangkau, jadi apa pun yang ada di sana tetap di sana."));
         if (!used.isEmpty()) msg.append(pick(indonesian, " Already there and used as they are: ", " Sudah ada di sana dan dipakai apa adanya: ")).append(String.join(", ", used)).append(".");
         return new Result(true, msg.toString());
     }
 
     // The choice written (the move's commit point); a root gets the marker that makes it a files folder of ours first.
-    private static void commit(File target, boolean indonesian) throws IOException {
-        File root = target == null ? defaultDir() : target;
+    // The game folder is recorded with a "game" choice, so the next start finds it again; any other choice clears it.
+    private static void commit(File root, String choice, boolean indonesian) throws IOException {
         try (OutputStream o = new FileOutputStream(new File(root, MARKER))) {
             o.write("WWE 2K14 files folder (the app's saves, mods, DLC, game folder, screenshots)\n".getBytes(StandardCharsets.UTF_8));
         }
-        if (!writeLine(new File(stateDir(), CHOICE_FILE), target == null ? DEFAULT : target.getAbsolutePath()))
+        if (!writeLine(new File(stateDir(), CHOICE_FILE), choice))
             throw new IOException(pick(indonesian, "could not write the choice in ", "tidak bisa menulis pilihan di ") + stateDir());
+        if (GAME.equals(choice)) writeGameFolderRecord(root);
+        else writeGameFolderRecord(null);
     }
 
     // An item with something in it (a cache of the save and a stopped copy do not count).

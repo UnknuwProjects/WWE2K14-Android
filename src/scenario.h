@@ -63,6 +63,7 @@
 #include "crowd_hype.h"  // called from the owner update hook below
 #include "scene_freeze.h"  // Session 36: the true freeze, around the owner update below
 #include "frame_stats.h"
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
 #include "launch_participant.h"  // S105 T3: the launch participant token parser (pure)
 #include "build_spec.h"  // S109 ENT: the match builder's spec parser (pure; moved out of this file)
 #include "snapshot_ranges.h"  // S113 SNAPVIRT: the heap snapshot's ranges and range table (pure)
@@ -136,7 +137,7 @@ inline std::string Snapshot(const char* tag, uint32_t address, uint32_t size) {
   const int run = CurrentLogNumber();
   char name[96];
   std::snprintf(name, sizeof(name), "scenario_%03d_%02u_%s.bin", run >= 0 ? run : 0, seq, tag);
-  const auto path = std::filesystem::current_path() / "logs" / name;
+  const auto path = GameLogsDir() / name;
   std::FILE* f = std::fopen(path.string().c_str(), "wb");
   if (!f) return std::string(name) + " (open failed)";
   const size_t written = std::fwrite(Guest(address), 1, size, f);
@@ -1689,7 +1690,7 @@ inline void SnapshotTick() {
     return;
   }
   const int run = CurrentLogNumber();
-  const auto logs = std::filesystem::current_path() / "logs";
+  const auto logs = GameLogsDir();
   const auto pd = logs / fmt::format("snap_{:03}_{}_D.bin", run >= 0 ? run : 0, name);
   const auto ph = logs / fmt::format("snap_{:03}_{}_H.bin", run >= 0 ? run : 0, name);
   const auto t0 = std::chrono::steady_clock::now();

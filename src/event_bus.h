@@ -90,6 +90,7 @@
 #include "table_break_core.h"  // S110 TABLEEVENT: finish type 2's name by the rule bits (no SDK)
 #include "event_bus_finish_core.h"  // S110 ELIMFIN: which decision line a read makes: finish | fall | scene (no SDK)
 #include "event_bus_msgbox.h"  // S111 EVENTID: the msgbox line's identity keys (the post's event and caller, the box's own words; no SDK)
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -112,7 +113,8 @@ inline std::FILE* g_file = nullptr;
 inline bool g_file_tried = false;
 inline const auto g_t0 = std::chrono::steady_clock::now();
 
-inline int RunNumber() {  // this run's log number (wwe2k14_NNN.log), as the snapshots name their files
+inline int RunNumber() {  // this run's log number (wwe2k14_NNN.log), as the snapshots name their files.
+  // This scan stays beside the working folder on purpose: the SDK's log is created there (see frame_stats.h).
   std::error_code ec;
   int best = -1;
   for (const auto& e : std::filesystem::directory_iterator(std::filesystem::current_path() / "logs", ec)) {
@@ -147,7 +149,7 @@ inline void Emit(uint64_t frame, const char* kind, const std::string& fields) {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!g_file_tried) {
     g_file_tried = true;
-    const auto path = std::filesystem::current_path() / "logs" / fmt::format("events_{:03}.jsonl", std::max(0, RunNumber()));
+    const auto path = GameLogsDir() / fmt::format("events_{:03}.jsonl", std::max(0, RunNumber()));
     g_file = std::fopen(path.string().c_str(), "ab");
     REXLOG_INFO("[wwe2k14][event] bus on: {}", path.string());
   }

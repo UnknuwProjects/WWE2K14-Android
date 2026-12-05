@@ -148,7 +148,7 @@ public class LauncherActivity extends SDLActivity {
         }
         // S113 ANDSTORE: a move of the player's files that an app kill interrupted is finished now (the launcher shows "moving" meanwhile).
         String unfinished = UserFolder.moving(this);
-        if (unfinished != null) startMove(unfinished.equals(UserFolder.DEFAULT) ? null : new File(unfinished), true);
+        if (unfinished != null) startMove(unfinished.equals(UserFolder.DEFAULT) || unfinished.equals(UserFolder.GAME) ? null : new File(unfinished), true);
     }
 
     // Session 95 (LADDER): the folder a picker is for (DLC, saves, drivers) is kept when Android recreates this activity while the
@@ -186,7 +186,7 @@ public class LauncherActivity extends SDLActivity {
                         || r == ApplicationExitInfo.REASON_LOW_MEMORY || r == ApplicationExitInfo.REASON_ANR
                         || r == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE;
                 if (!bad) return;
-                File logs = new File(filesDir(), "logs");
+                File logs = UserFolder.logsDir(this);
                 if (!logs.isDirectory() && !logs.mkdirs()) return;
                 String text = "time: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(e.getTimestamp()))
                         + "\nreason_code: " + r + "\nstatus: " + e.getStatus() + "\ndescription: " + e.getDescription()
@@ -257,7 +257,7 @@ public class LauncherActivity extends SDLActivity {
             ApplicationExitInfo game = null;
             java.util.Set<String> rebuilt = new java.util.HashSet<>();
             try {
-                File rp = new File(new File(filesDir(), "logs"), "rebuilt_pid.txt");
+                File rp = new File(UserFolder.logsDir(this), "rebuilt_pid.txt");
                 if (rp.isFile())
                     for (String line : new String(java.nio.file.Files.readAllBytes(rp.toPath()), StandardCharsets.UTF_8).split("\\s+"))
                         if (!line.isEmpty()) rebuilt.add(line);
@@ -271,7 +271,7 @@ public class LauncherActivity extends SDLActivity {
                 }
             }
             if (game == null) return;
-            File logs = new File(filesDir(), "logs");
+            File logs = UserFolder.logsDir(this);
             if (!logs.isDirectory() && !logs.mkdirs()) return;
             File seen = new File(logs, "last_game_exit.seen");
             String stamp = Long.toString(game.getTimestamp());
@@ -325,6 +325,10 @@ public class LauncherActivity extends SDLActivity {
     // ------------------------------------------------------------------ called by the native launcher
 
     public String jFilesDir() { return filesDir().getAbsolutePath(); }
+
+    // logs/ under the data root, whatever the root is: the native launcher (platform::LogsDir) and the report
+    // zip read and write their logs there.
+    public String jLogsDir() { return UserFolder.logsDir(this).getAbsolutePath(); }
 
     // Session 72 part 8: the player's own drivers, in internal storage (DriverImport: external storage is noexec).
     public String jDriversDir() { return new File(getFilesDir(), "drivers").getAbsolutePath(); }
@@ -676,6 +680,8 @@ public class LauncherActivity extends SDLActivity {
                 File f = new File(p);
                 if (!f.isFile()) continue;
                 try {
+                    // Every shared file sits under the data root now, the report zip included (it lives in
+                    // logs/ under the root): one base covers them all (FileShareProvider.uriFor checks containment).
                     Uri u = FileShareProvider.uriFor(filesDir(), f);
                     uris.add(u);
                     if (clip == null) clip = ClipData.newRawUri(f.getName(), u);
@@ -882,10 +888,12 @@ public class LauncherActivity extends SDLActivity {
 
     // v0.6.0 (driver packs): the feed for one driver repo — its GitHub releases, newest first. Only the driver
     // repos' API addresses are fetched (the native side asks by repo). Answers EV_DRIVER_FEED with the releases
-    // list; the native side picks the packs for this phone's GPU.
+    // list; the native side picks the packs for this phone's GPU. This list must match driver_feed.h's sources
+    // exactly. PanVK (JimVulkan/mali-panvk) was in it until v0.6.5 and is out now: it drew a garbled picture on
+    // Mali-G68, so the feed no longer offers it and a stale offer could not be downloaded through this list.
     private static final String[] DRIVER_FEED_REPOS = {
             "bmdhacks/armsx2-turnip", "bmdhacks/malisx2", "StevenMXZ/Adreno-Tools-Drivers",
-            "WearyConcern1165/ExynosTools", "JimVulkan/mali-panvk", "JimVulkan/radv-xclipse"};
+            "WearyConcern1165/ExynosTools", "JimVulkan/radv-xclipse"};
 
     public void jFetchDriverFeed(String address) {
         new Thread(() -> {

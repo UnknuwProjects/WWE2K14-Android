@@ -7,9 +7,13 @@
 // Pure (nlohmann::json + strings), so it can be checked on a PC.
 //
 // The families and their packs come from ARMSX2's driver list (armsx2.org/driver, December 2026) and a survey of
-// the other public driver packs (December 2026; see work/driver-packs-report.md): Turnip for Adreno, MaliSX2 and
-// PanVK for Mali, MdiEx and RADV Xclipse for Xclipse; PowerVR and the older Mali-T series stay on the system
-// driver. One driver per family per channel — the same driver from a second builder is an alternative, noted in
+// the other public driver packs (December 2026; see work/driver-packs-report.md): Turnip for Adreno, MaliSX2 for
+// Mali, MdiEx and RADV Xclipse for Xclipse; PowerVR and the older Mali-T series stay on the system driver.
+// PanVK was offered here until v0.6.5 and is out now: on the Mali-G68 MC4 it was tried on (runs 033 and 034,
+// December 2026) the game came up as a garbled grey field, while MaliSX2 and the system driver draw fine on the
+// same phone — and no check in the launcher can tell a wrong picture from a right one on its own, so keeping it
+// for other Mali GPUs would only offer the same failure to more phones. It can still be imported by hand.
+// One driver per family per channel — the same driver from a second builder is an alternative, noted in
 // the report, not offered here. The list is read from each project's GitHub releases, so it follows whatever gets
 // published next — no pack is bundled here and no version is frozen in.
 #pragma once
@@ -83,8 +87,9 @@ inline int XclipseModel(const std::string& device) {
 }
 
 // MaliSX2's supported list (bmdhacks/malisx2), as ARMSX2 offers it: G31, G51, G52, G76, G57, G68, G77, G78,
-// G310, G510, G610, G710, G615, G715. G71/G72 are PanVK's, not MaliSX2's; G620/G720 are named in the 0.6.x
-// notes but ARMSX2 does not offer them yet (see MaliDriverSupports).
+// G310, G510, G610, G710, G615, G715. G71/G72, G925 and G1-Ultra have no pack in the feed (PanVK was their only
+// offer; it is gone — see SourcesFor). G620/G720 are named in the 0.6.x notes but ARMSX2 does not offer them yet
+// (see MaliDriverSupports).
 inline bool MaliSupported(int model) {
   switch (model) {
     case 31: case 51: case 52: case 76: case 57: case 68: case 77: case 78:
@@ -99,18 +104,6 @@ inline bool MaliSupported(int model) {
 // ARMSX2 has not offered yet — the driver lists them, ARMSX2 has not tried them there.
 inline bool MaliDriverSupports(int model) {
   return MaliSupported(model) || model == 620 || model == 720;
-}
-
-// PanVK (JimVulkan/mali-panvk, Mesa 27): the full Mesa driver — Bifrost G31/G51/G52/G71/G72/G76, Valhall
-// G57/G68/G77/G78, and the CSF GPUs G610/G710/G615/G715/G720, Immortalis-G925 and Mali-G1-Ultra (1001).
-inline bool PanvkSupported(int model) {
-  switch (model) {
-    case 31: case 51: case 52: case 71: case 72: case 76: case 57: case 68: case 77: case 78:
-    case 610: case 710: case 615: case 715: case 720: case 925: case 1001:
-      return true;
-    default:
-      return false;
-  }
 }
 
 // One place a pack comes from: a GitHub repo whose releases carry the packs.
@@ -164,9 +157,12 @@ inline std::vector<FeedSource> SourcesFor(GpuFamily family, int adreno_model, in
       return out;
     }
     case GpuFamily::kMali: {
-      // Two channels: MaliSX2 (ARMSX2's own, recommended where ARMSX2 offers it) and PanVK (Mesa's full
-      // driver, Vulkan 1.4, the widest coverage — the pick where MaliSX2 is not offered, and the fallback
-      // where it misbehaves).
+      // One channel: MaliSX2 (ARMSX2's own, recommended where ARMSX2 offers it). PanVK used to be the second
+      // channel and the only offer for G71/G72/G925/G1-Ultra — it is out of the feed (v0.6.5): on the Mali-G68
+      // MC4 it was tried on, the game came up as a garbled grey field while MaliSX2 and the system driver draw
+      // fine on the same phone, and the launcher cannot tell a wrong picture from a right one on its own. Those
+      // GPUs get no pack now, and the system driver stays — the driver that works on every Mali tried so far.
+      // A player can still import a PanVK pack by hand (ADD YOUR OWN DRIVER below).
       std::vector<FeedSource> out;
       if (MaliSupported(mali_model)) {
         out.push_back({"bmdhacks/malisx2", "malisx2-", "", ".zip", "MaliSX2",
@@ -176,12 +172,6 @@ inline std::vector<FeedSource> SourcesFor(GpuFamily family, int adreno_model, in
         out.push_back({"bmdhacks/malisx2", "malisx2-", "", ".zip", "MaliSX2",
                        "The driver lists this GPU, but ARMSX2 has not offered it yet — untested there.",
                        "Driver ini mencantumkan GPU ini, tapi ARMSX2 belum menawarkannya — belum teruji di sana.", false, false, ""});
-      }
-      if (PanvkSupported(mali_model)) {
-        out.push_back({"JimVulkan/mali-panvk", "mali-panvk-", "", ".zip", "PanVK (JimVulkan)",
-                       "Mesa's full PanVK driver; Vulkan 1.4, the widest Mali coverage.",
-                       "Driver PanVK lengkap dari Mesa; Vulkan 1.4, cakupan Mali terluas.",
-                       !MaliSupported(mali_model), false, ""});
       }
       return out;
     }
@@ -217,19 +207,11 @@ inline std::string FamilyNote(GpuFamily family, int adreno_model, int mali_model
                  : "ARMSX2 recommends Turnip for this GPU — the first pack below.";
     case GpuFamily::kMali: {
       if (MaliSupported(mali_model))
-        return PanvkSupported(mali_model)
-                   ? (ind ? "MaliSX2 ditulis untuk GPU ini — direkomendasikan. PanVK adalah driver Mesa yang lebih lengkap kalau MaliSX2 bermasalah."
-                          : "MaliSX2 is written for this GPU — recommended. PanVK is the more complete Mesa driver if it misbehaves.")
-                   : (ind ? "MaliSX2 ditulis untuk GPU ini — direkomendasikan."
-                          : "MaliSX2 is written for this GPU — recommended.");
+        return ind ? "MaliSX2 ditulis untuk GPU ini — direkomendasikan."
+                   : "MaliSX2 is written for this GPU — recommended.";
       if (MaliDriverSupports(mali_model))
-        return PanvkSupported(mali_model)
-                   ? (ind ? "MaliSX2 mencantumkan GPU ini tapi ARMSX2 belum menawarkannya — PanVK mencakupnya, dan direkomendasikan."
-                          : "MaliSX2 lists this GPU but ARMSX2 has not offered it yet — PanVK covers it, and is recommended.")
-                   : (ind ? "MaliSX2 mencantumkan GPU ini tapi ARMSX2 belum menawarkannya — belum teruji di sana."
-                          : "MaliSX2 lists this GPU but ARMSX2 has not offered it yet — untested there.");
-      if (PanvkSupported(mali_model))
-        return ind ? "PanVK mencakup GPU ini — direkomendasikan." : "PanVK covers this GPU — recommended.";
+        return ind ? "MaliSX2 mencantumkan GPU ini tapi ARMSX2 belum menawarkannya — belum teruji di sana."
+                   : "MaliSX2 lists this GPU but ARMSX2 has not offered it yet — untested there.";
       return ind ? "Tidak ada paket driver untuk GPU ini — driver sistem tetap dipakai."
                  : "No driver pack for this GPU — the system driver stays.";
     }

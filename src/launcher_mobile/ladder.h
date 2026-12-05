@@ -72,9 +72,8 @@ inline std::string NewestLogNumber(const fs::path& logs) {
   return best.empty() ? std::string("none") : best.substr(8);
 }
 
-inline RunEnd Classify(const fs::path& files, int sdk_level) {
+inline RunEnd Classify(const fs::path& logs, int sdk_level) {
   RunEnd r;
-  const fs::path logs = files / "logs";
   std::ifstream box(logs / "startup.txt");
   if (!box) return r;
   std::error_code ec1, ec2;

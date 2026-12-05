@@ -289,7 +289,7 @@ inline std::vector<Frame> ReadFrames(const fs::path& file, bool& has_cpu_gpu) {
 struct Inputs {
   std::string launcher_version;
   std::string last_run;                // check::LastRun's plain words (empty when the run ended normally)
-  fs::path logs_dir;                   // files/logs
+  fs::path logs_dir;                   // the logs folder (logs/ under the data root)
   std::vector<fs::path> game_logs;     // oldest first (a rotated log's oldest kept part, then the newest)
   fs::path frames_csv;                 // may not exist
   std::string rung_text;               // Session 95 (LADDER): the SAFE MODE step in force, empty = normal

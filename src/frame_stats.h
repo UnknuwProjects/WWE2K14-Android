@@ -64,6 +64,7 @@
 
 #include "guest_gpu_only.h"  // lane 256
 #include "blackbox.h"     // Session 73: the first frame in the start-up black box
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
 #include "dynamic_res.h"  // Session 73: each frame's length to the dynamic resolution
 #include "perf_overlay.h"  // Session 80: each frame's length to the performance overlay
 #include "renderer/overlay.h"  // lane 269: rdr::g_gpu_* (the new renderer's GPU timestamps)
@@ -102,6 +103,8 @@ namespace wwe2k14 {
 // This run's log number: the newest logs/wwe2k14_NNN.log, which ReXGlue creates at startup. Our own files
 // use it (frames_NNN.csv, captures/NNN_*.bmp) but never the "wwe2k14_" prefix, which ReXGlue's sequential
 // log naming scans (core/logging.cpp NextSequentialLogPath). -1 if none.
+// This scan stays beside the working folder on purpose: the SDK's log is created there, and its number is the
+// anchor the launcher's sweep and the migration leave in place (moving it would restart the numbering at 001).
 // Session 8 task 0: taken ONCE and kept (CurrentLogNumber, primed in OnPostInitLogging right after ReXGlue created
 // the log). With the run lock's shared mode up to 3 instances run at once, and a later scan would see another
 // instance's newer log (runs 384/385 saved their screenshots as 386_*). run_and_triage serializes launches until
@@ -682,7 +685,7 @@ class FrameStats {
     if (newest < 0) return;
     char name[32];
     std::snprintf(name, sizeof(name), "frames_%03d.csv", newest);
-    csv_path_ = (std::filesystem::current_path() / "logs" / name).string();
+    csv_path_ = (GameLogsDir() / name).string();
 #ifdef _WIN32
     csv_ = _fsopen(csv_path_.c_str(), "w", _SH_DENYNO);  // shared: readable while the game runs
 #else

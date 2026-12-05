@@ -31,6 +31,7 @@
 #include <thread>
 
 #include "blackbox.h"
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
 #include "render_signal.h"
 
 #if defined(__ANDROID__)
@@ -137,12 +138,15 @@ inline void Install(std::function<void(std::function<void()>)> post_to_ui) {
 }
 
 // Asks GameActivity to bring the launcher back and end this process. Renamed into place, so the poll never sees half a file. The
-// working folder is the WWE 2K14 folder, as for logs/startup.txt.
+// request lives in the logs folder, as does logs/startup.txt.
 inline void WriteExitRequest(const char* why) {
-  if (FILE* f = std::fopen("logs/exit_request.tmp", "wb")) {
+  std::error_code ec;
+  std::filesystem::create_directories(GameLogsDir(), ec);  // the black box may be off, and nothing else made it yet
+  const auto tmp = GameLogsDir() / "exit_request.tmp", dst = GameLogsDir() / "exit_request.txt";
+  if (FILE* f = std::fopen(tmp.string().c_str(), "wb")) {
     std::fprintf(f, "%s\n", why);
     std::fclose(f);
-    std::rename("logs/exit_request.tmp", "logs/exit_request.txt");
+    std::rename(tmp.string().c_str(), dst.string().c_str());
   }
 }
 

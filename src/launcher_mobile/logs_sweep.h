@@ -1,0 +1,111 @@
+#pragma once
+// The SDK's own game log (logs/wwe2k14_NNN.log) is created beside the working folder, which is the data
+// root, so it lands in the root's logs/ directly. What the launcher still sweeps, at every start (App::Start,
+// before the ladder reads the logs) and when the game is not running, is the game logs left behind in the old
+// logs home, 0/WWE2K14/logs, from before the storage revert. Pure C++ (no SDL, no ImGui) so the PC test
+// (tools\tests\logs_sweep_test.cpp) runs it on planted folders.
+//
+// The newest run's log stays where it is, as the numbering anchor: the SDK numbers its next log from the newest
+// one still beside the working folder it ran in, so taking it out of that folder would restart the numbering
+// at 001 and the next run's log and tables would overwrite the moved ones. Everything older moves (newer wins
+// per file, never deleted before its destination copy is verified); the newest run's log and its rotated parts
+// are copied, and left in place.
+#include <chrono>
+#include <filesystem>
+#include <string>
+
+namespace mlauncher::logs_sweep {
+
+namespace fs = std::filesystem;
+
+// This run's number from a game-log name (wwe2k14_039.log, or a rotated part wwe2k14_039.1.log), or -1 when
+// the name is not a game log at all. The names are zero-padded to three digits.
+inline int GameLogNumber(const std::string& name) {
+  if (name.rfind("wwe2k14_", 0) != 0 || name.size() < 12 || name.substr(name.size() - 4) != ".log") return -1;
+  const std::string stem = name.substr(0, name.size() - 4);
+  const size_t dot = stem.find('.', 8);
+  const std::string digits = dot == std::string::npos ? stem.substr(8) : stem.substr(8, dot - 8);
+  if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) return -1;
+  if (dot != std::string::npos) {  // a rotated part: the rest is its part number, digits only
+    const std::string part = stem.substr(dot + 1);
+    if (part.empty() || part.find_first_not_of("0123456789") != std::string::npos) return -1;
+  }
+  return std::stoi(digits);
+}
+
+// True when the file is the newest run's game log, or one of its rotated parts: the numbering anchor.
+inline bool IsAnchor(const std::string& name, int newest) {
+  return newest >= 0 && GameLogNumber(name) == newest;
+}
+
+struct SweepResult {
+  int moved = 0;    // older game logs moved over (their source deleted after the copy verified)
+  int copied = 0;   // the newest run's log and parts, copied and left in place
+  int kept = 0;     // already over there (the destination holds this file, or a newer one)
+};
+
+// Newer wins per file: the destination already holds this file (or a newer one) when it exists and is at least
+// as new by time, or as new by time and at least as big.
+inline bool DestinationHolds(const fs::path& src, const fs::path& dst) {
+  std::error_code ec1, ec2, ec3;
+  if (!fs::is_regular_file(dst, ec1)) return false;
+  const auto st = fs::last_write_time(src, ec2), dt = fs::last_write_time(dst, ec3);
+  if (ec2 || ec3) return false;
+  if (dt > st) return true;
+  if (dt < st) return false;
+  return fs::file_size(dst, ec1) >= fs::file_size(src, ec2);
+}
+
+// Copies a file and checks the copy holds what the source holds (size); false when it could not be made.
+inline bool CopyVerified(const fs::path& src, const fs::path& dst) {
+  std::error_code ec;
+  fs::create_directories(dst.parent_path(), ec);
+  if (!fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec) || ec) return false;
+  std::error_code ec1, ec2;
+  return fs::file_size(src, ec1) == fs::file_size(dst, ec2) && !ec1 && !ec2;
+}
+
+// Moves the SDK's game logs from the old logs folder (the old logs home, 0/WWE2K14/logs) into the root's
+// logs/ folder. The newest run's log and its rotated parts are copied and left in place (the numbering
+// anchor); everything older moves, and a source file is deleted only once its destination copy is verified.
+// Other files are untouched: the rest is written straight to the new folder, or moved once by the migration.
+// Nothing happens when the two folders are the same, or the old one is not there.
+inline SweepResult SweepGameLogs(const fs::path& old_logs, const fs::path& new_logs) {
+  SweepResult r;
+  std::error_code ec;
+  if (!fs::is_directory(old_logs, ec)) return r;
+  const fs::path old_c = fs::weakly_canonical(old_logs, ec), new_c = fs::weakly_canonical(new_logs, ec);
+  if (!ec && old_c == new_c) return r;
+  int newest = -1;
+  for (const auto& e : fs::directory_iterator(old_logs, ec)) {
+    const int n = GameLogNumber(e.path().filename().string());
+    if (n > newest) newest = n;
+  }
+  fs::create_directories(new_logs, ec);
+  for (const auto& e : fs::directory_iterator(old_logs, ec)) {
+    const std::string name = e.path().filename().string();
+    if (GameLogNumber(name) < 0) continue;  // not a game log: not this sweep's work
+    const fs::path dst = new_logs / name;
+    if (DestinationHolds(e.path(), dst)) {
+      ++r.kept;
+      continue;
+    }
+    if (IsAnchor(name, newest)) {  // the anchor: copied, left in place
+      if (CopyVerified(e.path(), dst)) ++r.copied;
+      continue;
+    }
+    std::error_code rec;
+    fs::rename(e.path(), dst, rec);  // the same storage: instant
+    if (!rec) {
+      ++r.moved;
+      continue;
+    }
+    if (CopyVerified(e.path(), dst)) {  // a rename that could not be made: copy, then delete the verified source
+      fs::remove(e.path(), rec);
+      ++r.moved;
+    }
+  }
+  return r;
+}
+
+}  // namespace mlauncher::logs_sweep

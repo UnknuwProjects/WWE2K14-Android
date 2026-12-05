@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - The update note in the launcher no longer shows raw HTML and Markdown tags. The release notes GitHub serves are HTML plus Markdown, and the launcher now flattens them to plain text first, so the LOG DAN UPDATE page reads the note instead of its markup.
+- Storage is back where it started: all app data lives in the game folder again, and the logs sit in a `logs` subfolder inside it. The v0.6.4 move to `0/WWE2K14` never landed the logs where they belonged, so this release reverts the root and keeps the logs next to the game files, in their own folder.
+- The loading-screen tips are now Indonesian. They come from their own tip table, not the main string table, so they stayed English while the menus were already translated. 125 tip strings are translated, and the game now reads them through the Indonesian table too.
+- PanVK is gone from the driver feed. On Mali it rendered broken frames — the game itself drew fine, but the picture fell apart on the way to the screen — and no automatic check can catch that, so it is no longer offered. MaliSX2 and the phone's own driver are unaffected.
 
 ## [v0.6.4] - 2026-12-05
 

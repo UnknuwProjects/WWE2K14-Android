@@ -271,6 +271,8 @@ public class ViewerActivity extends SDLActivity {
         // The WWE 2K14 folder for the native side (platform.h LocalDataDir: logs/viewer.log, the tron stills, saved camera paths).
         try {
             Os.setenv("WWE2K14_FILES_DIR", filesDir().getAbsolutePath(), true);
+            // logs/ under the data root (the game folder): the viewer log goes there.
+            Os.setenv("WWE2K14_LOGS_DIR", UserFolder.logsDir(this).getAbsolutePath(), true);
         } catch (ErrnoException e) {
             Log.e(TAG, "setenv WWE2K14_FILES_DIR failed", e);
         }

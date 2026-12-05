@@ -43,68 +43,68 @@ int main(int argc, char** argv) {
   fs::remove_all(tmp);
 
   // 1. The real reports.
-  RunEnd e = Classify(Copy(triage, tmp / "a"), 33);
+  RunEnd e = Classify(Copy(triage, tmp / "a") / "logs", 33);
   Check("report_005 (SIGSEGV with memory warnings) = bad CRASH", e.kind == RunEnd::kBad && e.name == "CRASH", KindName(e.kind));
-  e = Classify(Copy(reports / "r014", tmp / "b"), 34);
+  e = Classify(Copy(reports / "r014", tmp / "b") / "logs", 34);
   Check("r014 (CRASH line, SIGABRT) = bad CRASH", e.kind == RunEnd::kBad && e.name == "CRASH", KindName(e.kind));
-  e = Classify(Copy(reports / "r021", tmp / "c"), 34);
+  e = Classify(Copy(reports / "r021", tmp / "c") / "logs", 34);
   Check("r021 (UNKNOWN 0 after the quit marker) = good", e.kind == RunEnd::kGood, KindName(e.kind));
-  e = Classify(Copy(reports / "r048", tmp / "d"), 34);
+  e = Classify(Copy(reports / "r048", tmp / "d") / "logs", 34);
   Check("r048 (SIGKILL after the quit marker) = good", e.kind == RunEnd::kGood, KindName(e.kind));
-  e = Classify(Copy(reports / "r192", tmp / "e"), 34);
+  e = Classify(Copy(reports / "r192", tmp / "e") / "logs", 34);
   Check("r192 (SIGKILL after the quit marker) = good", e.kind == RunEnd::kGood, KindName(e.kind));
 
   // 2. Planted ends.
   Put(tmp / "f" / "logs" / "startup.txt", "   1.0  step: logging up\n   9.0  step: first frame: the game is running\n");
   Put(tmp / "f" / "logs" / "last_game_exit.txt", "reason: UNKNOWN\nstatus: 0\nimportance: 100\n");
-  e = Classify(tmp / "f", 34);
+  e = Classify(tmp / "f" / "logs", 34);
   Check("played, no quit, UNKNOWN 0 = unknown (never counts)", e.kind == RunEnd::kUnknown, KindName(e.kind));
   Check("unknown is not recorded", !Record(tmp / "f" / "logs" / "run_history.txt", e, "v1", "", "h", 0));
   Put(tmp / "g" / "logs" / "startup.txt", "   1.0  step: logging up\n  60.0  HANG: no frame for 20 s\n");
-  e = Classify(tmp / "g", 34);
+  e = Classify(tmp / "g" / "logs", 34);
   Check("HANG: line = bad HANG", e.kind == RunEnd::kBad && e.name == "HANG", KindName(e.kind));
   Put(tmp / "h" / "logs" / "startup.txt", "   1.0  step: logging up\n  70.0  BLACK: no draws for 10 s\n");
-  e = Classify(tmp / "h", 34);
+  e = Classify(tmp / "h" / "logs", 34);
   Check("BLACK: line = bad BLACK", e.kind == RunEnd::kBad && e.name == "BLACK", KindName(e.kind));
   // The guard's own "over" lines and the dark-picture guess, read as check::LastRun reads them (s95-android merge).
   const std::string kPlayed = "   1.0  step: logging up\n   9.0  step: first frame: the game is running\n";
   const std::string kQuit = " 400.0  the player quit to the launcher\n";
   Put(tmp / "h1" / "logs" / "startup.txt", kPlayed + "  40.0  HANG? no guest frame for 20 s\n  80.0  HANG: guest frame, no guest frame for 60 s\n  90.0  HANG over: guest frames and presents go on\n" + kQuit);
-  e = Classify(tmp / "h1", 34);
+  e = Classify(tmp / "h1" / "logs", 34);
   Check("HANG: then HANG over then a quit = good, no card", e.kind == RunEnd::kGood && !e.hang_pending, KindName(e.kind));
   Put(tmp / "h2" / "logs" / "startup.txt", kPlayed + "  40.0  HANG? no present for 20 s\n  45.0  HANG over: guest frames and presents go on\n" + kQuit);
-  e = Classify(tmp / "h2", 34);
+  e = Classify(tmp / "h2" / "logs", 34);
   Check("HANG? then HANG over = no pending warning", e.kind == RunEnd::kGood && !e.hang_pending, KindName(e.kind));
   Put(tmp / "h3" / "logs" / "startup.txt", kPlayed + "  40.0  HANG? no present for 20 s\n" + kQuit);
-  e = Classify(tmp / "h3", 34);
+  e = Classify(tmp / "h3" / "logs", 34);
   Check("HANG? still open at the quit = pending warning", e.kind == RunEnd::kGood && e.hang_pending, KindName(e.kind));
   Put(tmp / "h4" / "logs" / "startup.txt", kPlayed + "  40.0  BLACK: no present for 10 s\n  50.0  BLACK over: presents came back\n" + kQuit);
-  e = Classify(tmp / "h4", 34);
+  e = Classify(tmp / "h4" / "logs", 34);
   Check("BLACK: then BLACK over then a quit = good", e.kind == RunEnd::kGood, KindName(e.kind));
   Put(tmp / "h5" / "logs" / "startup.txt", kPlayed + " 130.0  BLACK: dark picture, all 3 captures, 30 to 120 s in\n" + kQuit);
-  e = Classify(tmp / "h5", 34);
+  e = Classify(tmp / "h5" / "logs", 34);
   Check("dark picture then a quit = good", e.kind == RunEnd::kGood, KindName(e.kind));
   Put(tmp / "h6" / "logs" / "startup.txt", kPlayed + " 130.0  BLACK: dark picture, all 3 captures, 30 to 120 s in\n");
-  e = Classify(tmp / "h6", 34);
+  e = Classify(tmp / "h6" / "logs", 34);
   Check("dark picture, no quit = bad BLACK", e.kind == RunEnd::kBad && e.name == "BLACK", KindName(e.kind));
   Put(tmp / "i" / "logs" / "startup.txt", "   0.5  black box\n");
   Put(tmp / "i" / "logs" / "last_game_exit.txt", "reason: SIGNALED\nstatus: 11\nimportance: 100\n");
-  e = Classify(tmp / "i", 34);
+  e = Classify(tmp / "i" / "logs", 34);
   Check("a crash with no boot-stage note = unknown (needs a step line)", e.kind == RunEnd::kUnknown, KindName(e.kind));
   Put(tmp / "j" / "logs" / "startup.txt", "   1.0  step: logging up\n   5.0  step: first frame: the game is running\n  80.0  memory low\n");
   Put(tmp / "j" / "logs" / "last_game_exit.txt", "reason: LOW_MEMORY\nstatus: 0\nimportance: 100\n");
-  e = Classify(tmp / "j", 34);
+  e = Classify(tmp / "j" / "logs", 34);
   Check("LOW_MEMORY in front = memory kill", e.kind == RunEnd::kMemory && e.foreground, KindName(e.kind));
   Put(tmp / "j" / "logs" / "last_game_exit.txt", "reason: LOW_MEMORY\nstatus: 0\nimportance: 400\n");
-  e = Classify(tmp / "j", 34);
+  e = Classify(tmp / "j" / "logs", 34);
   Check("LOW_MEMORY in the background is not recorded", !Record(tmp / "j" / "logs" / "run_history.txt", e, "v1", "", "h", 0));
   Put(tmp / "k" / "logs" / "startup.txt",
       "   1.0  step: logging up\n   5.0  step: first frame: the game is running\n  50.0  the shader precompile ended: done (quit to the launcher)\n");
-  e = Classify(tmp / "k", 34);
+  e = Classify(tmp / "k" / "logs", 34);
   Check("a precompile end is not a play", e.kind == RunEnd::kPrecompile, KindName(e.kind));
   Put(tmp / "l" / "logs" / "startup.txt",
       "   1.0  step: logging up\n   5.0  step: first frame: the game is running\n  60.0  the player quit to the launcher\n");
-  e = Classify(tmp / "l", 34);
+  e = Classify(tmp / "l" / "logs", 34);
   Check("early quit (55 s after the first frame)", e.kind == RunEnd::kGood && e.play_seconds > 50 && e.play_seconds < 60);
 
   // 3. History: written once, decisions.

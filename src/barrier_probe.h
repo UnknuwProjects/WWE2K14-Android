@@ -54,6 +54,7 @@
 #endif
 
 #include "frame_stats.h"
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
 #include "renderer_adapter/tail_release.h"  // S102 U1: the barrier window (arrival .. release)
 
 REXCVAR_DECLARE(bool, wwe2k14_barrier_probe);
@@ -238,7 +239,7 @@ void wwe2k14_barrier_render_wait_end() {
     const int run = wwe2k14::CurrentLogNumber();
     char name[64];
     std::snprintf(name, sizeof(name), "barrier_%03d.csv", run < 0 ? 0 : run);
-    const std::filesystem::path p = std::filesystem::current_path() / "logs" / name;
+    const std::filesystem::path p = GameLogsDir() / name;
     w.f = _wfopen(p.wstring().c_str(), L"w");
     if (!w.f) {
       w.failed = true;

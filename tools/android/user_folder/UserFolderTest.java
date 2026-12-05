@@ -93,9 +93,10 @@ public class UserFolderTest {
             for (String n : new String[] {"mods", "dlc", "game", "WWE 2K14", "logos", "launcher_settings.json"})
                 wipe(new File(c.externalFilesDir, n));
             check(UserFolder.migrateIfNeeded(c), "1: a fresh install migrates at once");
-            check(marker().isFile() && "2".equals(read(marker()).trim()), "1: the marker holds the version");
+            check(marker().isFile() && "3".equals(read(marker()).trim()), "1: the marker holds the version");
             check(UserFolder.state(c).equals("unasked") && UserFolder.choice(c) == null, "1: the choice stays unset");
             check(UserFolder.homeDir(c).equals(UserFolder.defaultDir()), "1: the root is the default folder");
+            check(UserFolder.logsDir(c).equals(new File(UserFolder.defaultDir(), "logs")), "1: the logs folder is logs/ under the root");
             check(UserFolder.migrateIfNeeded(c), "1: the marker is the fast path on the next start");
         }
         // 2. The app-folder migration: an old "app" choice becomes "default"; every item arrives under its new name, the old shader
@@ -426,6 +427,142 @@ public class UserFolderTest {
             check("our pack".equals(read(new File(target, "mods/superstars/pack.json"))), "21: the moved copy is untouched");
             check("our save".equals(read(new File(r, "saves/content/0000/545408B2/00000001/save.dat"))), "21: nothing unlisted is touched");
             check(UserFolder.moving(c) == null && UserFolder.state(c).equals("shared"), "21: no journal, the choice stands");
+        }
+        // 22. The storage revert: a v0.6.4 install (marker "2", choice "default", files in 0/WWE2K14) moves back
+        //     to the game folder the old journal names. The disc image stays, the marker becomes "3".
+        {
+            Context c = phone("revert_v2");
+            File gameFolder = new File(Environment.storage, "Download/WWE 2K14 - apkvision.org/WWE 2K14");
+            write(new File(gameFolder, "WWE 2K14.iso"), "the disc image");
+            write(new File(stateDir(), "migrated"), "2\n");
+            write(new File(stateDir(), "user_folder.txt"), "default\n");
+            write(new File(stateDir(), "migration.txt"),
+                    "migration 2\nchoice " + gameFolder.getAbsolutePath() + "\nroot " + gameFolder.getAbsolutePath() + "\n");
+            File r = UserFolder.defaultDir();
+            write(new File(r, "saves/content/v2.dat"), "the v2 save");
+            write(new File(r, "dlc/pack1"), "dlc 1");
+            write(new File(r, "logs/wwe2k14_038.log"), "run 038");
+            write(new File(r, "logs/wwe2k14_039.log"), "run 039");
+            write(new File(r, "logs/wwe2k14_039.1.log"), "run 039 part");
+            check(UserFolder.migrateIfNeeded(c), "22: the migration succeeds");
+            check(UserFolder.choice(c).equals("game"), "22: the choice is game");
+            check("the v2 save".equals(read(new File(gameFolder, "saves/content/v2.dat"))), "22: the save moved back");
+            check(!new File(r, "saves/content/v2.dat").exists(), "22: the save left 0/WWE2K14");
+            check("dlc 1".equals(read(new File(gameFolder, "dlc/pack1"))), "22: the dlc moved back");
+            check("run 038".equals(read(new File(gameFolder, "logs/wwe2k14_038.log"))), "22: the older game log moved back");
+            check(!new File(r, "logs/wwe2k14_038.log").exists(), "22: the older game log left 0/WWE2K14/logs");
+            check("run 039".equals(read(new File(gameFolder, "logs/wwe2k14_039.log"))), "22: the newest game log was copied back");
+            check("run 039".equals(read(new File(r, "logs/wwe2k14_039.log"))), "22: the newest game log stays as the anchor");
+            check("run 039 part".equals(read(new File(gameFolder, "logs/wwe2k14_039.1.log"))), "22: the rotated part was copied back");
+            check("run 039 part".equals(read(new File(r, "logs/wwe2k14_039.1.log"))), "22: the rotated part stays");
+            check(UserFolder.logsDir(c).equals(new File(gameFolder, "logs")), "22: the logs folder is the game folder's logs/");
+            check("our save".equals(read(new File(gameFolder, "saves/content/0000/545408B2/00000001/save.dat"))),
+                    "22: the app folder's save moved back too");
+            check("the disc image".equals(read(new File(gameFolder, "WWE 2K14.iso"))), "22: the disc image stayed");
+            check("3".equals(read(marker()).trim()), "22: the marker holds the version");
+            check(UserFolder.homeDir(c).equals(gameFolder), "22: the root is the game folder");
+            check(UserFolder.state(c).equals("default"), "22: the game folder reads as the default");
+            check(gameFolder.getAbsolutePath().equals(read(new File(stateDir(), "game_folder.txt")).trim()),
+                    "22: the game folder is recorded");
+        }
+        // 23. The logs move: a root that already is the game folder keeps its root and its logs, which are
+        //     home already in the game folder's logs/. Logs left in the old fixed logs home (0/WWE2K14/logs)
+        //     move in: older game logs move, the newest run's game log is copied and left in place so the SDK's
+        //     numbering never restarts.
+        {
+            Context c = phone("revert_logs");
+            File gameFolder = new File(Environment.storage, "Download/WWE 2K14 - apkvision.org/WWE 2K14");
+            write(new File(gameFolder, "WWE 2K14.iso"), "the disc image");
+            write(new File(stateDir(), "migrated"), "2\n");
+            write(new File(stateDir(), "user_folder.txt"), gameFolder.getAbsolutePath() + "\n");
+            write(new File(stateDir(), "migration.txt"),
+                    "migration 2\nchoice " + gameFolder.getAbsolutePath() + "\nroot " + gameFolder.getAbsolutePath() + "\n");
+            File liveLogs = new File(gameFolder, "logs");
+            write(new File(liveLogs, "wwe2k14_038.log"), "run 038");
+            write(new File(liveLogs, "wwe2k14_039.log"), "run 039");
+            write(new File(liveLogs, "wwe2k14_039.1.log"), "run 039 part");
+            write(new File(liveLogs, "frames_038.csv"), "frames 038");
+            write(new File(liveLogs, "launcher.log"), "launcher");
+            write(new File(liveLogs, "startup.txt"), "startup");
+            write(new File(liveLogs, "run_history.txt"), "history");
+            File legacyLogs = new File(UserFolder.defaultDir(), "logs");
+            write(new File(legacyLogs, "wwe2k14_036.log"), "run 036");
+            write(new File(legacyLogs, "wwe2k14_037.log"), "run 037");
+            write(new File(legacyLogs, "wwe2k14_037.1.log"), "run 037 part");
+            check(UserFolder.migrateIfNeeded(c), "23: the migration succeeds");
+            File logs = UserFolder.logsDir(c);
+            check(logs.equals(liveLogs), "23: the logs folder is the game folder's logs/");
+            check("run 038".equals(read(new File(logs, "wwe2k14_038.log"))), "23: the live older game log stayed");
+            check("run 039".equals(read(new File(logs, "wwe2k14_039.log"))), "23: the live newest game log stayed");
+            check("run 039 part".equals(read(new File(logs, "wwe2k14_039.1.log"))), "23: the live rotated part stayed");
+            check("frames 038".equals(read(new File(logs, "frames_038.csv"))), "23: the live frame table stayed");
+            check("launcher".equals(read(new File(logs, "launcher.log"))), "23: the live launcher log stayed");
+            check("startup".equals(read(new File(logs, "startup.txt"))), "23: the live start-up record stayed");
+            check("history".equals(read(new File(logs, "run_history.txt"))), "23: the live run history stayed");
+            check("run 036".equals(read(new File(logs, "wwe2k14_036.log"))), "23: the legacy older game log moved in");
+            check(!new File(legacyLogs, "wwe2k14_036.log").exists(), "23: the legacy older game log left");
+            check("run 037".equals(read(new File(logs, "wwe2k14_037.log"))), "23: the legacy newest game log was copied in");
+            check("run 037".equals(read(new File(legacyLogs, "wwe2k14_037.log"))), "23: the legacy newest game log stays as the anchor");
+            check("run 037 part".equals(read(new File(logs, "wwe2k14_037.1.log"))), "23: the legacy rotated part was copied in");
+            check("run 037 part".equals(read(new File(legacyLogs, "wwe2k14_037.1.log"))), "23: the legacy rotated part stays");
+            check(UserFolder.choice(c).equals(gameFolder.getAbsolutePath()), "23: the root is untouched");
+            check(UserFolder.homeDir(c).equals(gameFolder), "23: the root is still the game folder");
+        }
+        // 24. No game folder known: a "default" root in 0/WWE2K14 stays there, the marker is still written, and
+        //     the SAVES page's button finishes the move once game files are picked.
+        {
+            Context c = phone("revert_unknown");
+            write(new File(stateDir(), "migrated"), "2\n");
+            write(new File(stateDir(), "user_folder.txt"), "default\n");
+            File r = UserFolder.defaultDir();
+            write(new File(r, "saves/content/v2.dat"), "the v2 save");
+            check(UserFolder.migrateIfNeeded(c), "24: the migration succeeds");
+            check(UserFolder.choice(c).equals("default"), "24: the choice stays default");
+            check("the v2 save".equals(read(new File(r, "saves/content/v2.dat"))), "24: the save stays in 0/WWE2K14");
+            check("3".equals(read(marker()).trim()), "24: the marker holds the version");
+            check(UserFolder.homeDir(c).equals(r), "24: the root stays 0/WWE2K14");
+            check(UserFolder.logsDir(c).equals(new File(r, "logs")), "24: the logs folder is 0/WWE2K14/logs while the root is there");
+        }
+        // 25. "Back to the default folder" is the game folder now: from a picked folder, the button moves the
+        //     files back to the game folder, and the choice becomes "game".
+        {
+            Context c = phone("move_to_game");
+            File gameFolder = new File(Environment.storage, "Download/WWE 2K14 - apkvision.org/WWE 2K14");
+            write(new File(gameFolder, "WWE 2K14.iso"), "the disc image");
+            write(new File(c.externalFilesDir, "launcher_settings.json"),
+                    "{\"game_uri\": \"content://com.android.externalstorage.documents/document/primary%3ADownload%2FWWE%202K14%20-%20apkvision.org%2FWWE%202K14%2FWWE%202K14.iso\"}\n");
+            oldChoice(c, "app");
+            check(UserFolder.migrateIfNeeded(c), "25: the migration succeeds");
+            check(UserFolder.choice(c).equals("game"), "25: the migration already moved the root to the game folder");
+            File custom = new File(Environment.storage, "Games");
+            check(UserFolder.move(c, custom, false, null).ok, "25: the move to a picked folder succeeds");
+            check(UserFolder.choice(c).equals(custom.getAbsolutePath()), "25: the choice is the picked folder");
+            UserFolder.Result back = UserFolder.move(c, null, false, null);
+            check(back.ok, "25: the move back succeeds: " + back.message);
+            check(UserFolder.choice(c).equals("game"), "25: the choice is game again");
+            check("our save".equals(read(new File(gameFolder, "saves/content/0000/545408B2/00000001/save.dat"))),
+                    "25: the save is back in the game folder");
+            check(!new File(custom, "saves/content/0000/545408B2/00000001/save.dat").exists(), "25: the save left the picked folder");
+            check("the disc image".equals(read(new File(gameFolder, "WWE 2K14.iso"))), "25: the disc image stayed");
+            check(UserFolder.logsDir(c).equals(new File(gameFolder, "logs")), "25: the logs folder is the game folder's logs/");
+        }
+        // 26. The game folder from the picked game file alone: no journal at all, only game_uri in the settings
+        //     that already live in 0/WWE2K14, and the root still moves back.
+        {
+            Context c = phone("revert_uri");
+            File gameFolder = new File(Environment.storage, "Download/WWE 2K14 - apkvision.org/WWE 2K14");
+            write(new File(gameFolder, "WWE 2K14.iso"), "the disc image");
+            write(new File(stateDir(), "migrated"), "2\n");
+            write(new File(stateDir(), "user_folder.txt"), "default\n");
+            File r = UserFolder.defaultDir();
+            write(new File(r, "launcher_settings.json"),
+                    "{\"game_uri\": \"content://com.android.externalstorage.documents/document/primary%3ADownload%2FWWE%202K14%20-%20apkvision.org%2FWWE%202K14%2FWWE%202K14.iso\"}\n");
+            write(new File(r, "saves/content/v2.dat"), "the v2 save");
+            check(UserFolder.migrateIfNeeded(c), "26: the migration succeeds");
+            check(UserFolder.choice(c).equals("game"), "26: the choice is game");
+            check("the v2 save".equals(read(new File(gameFolder, "saves/content/v2.dat"))), "26: the save moved back");
+            check("the disc image".equals(read(new File(gameFolder, "WWE 2K14.iso"))), "26: the disc image stayed");
+            check(UserFolder.logsDir(c).equals(new File(gameFolder, "logs")), "26: the logs folder is the game folder's logs/");
         }
     }
 }

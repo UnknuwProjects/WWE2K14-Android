@@ -62,9 +62,17 @@ void Init(int argc, char** argv);
 // The WWE 2K14 folder on the phone's storage (0/WWE2K14, or a folder the player picked): the working folder and the
 // player-data folder, one path.
 fs::path FilesDir();
+// The logs folder: logs/ under the data root, wherever the root is (the phone: from Java, jLogsDir;
+// the PC: logs/ under the files folder, as before).
+fs::path LogsDir();
+// The old logs home, 0/WWE2K14/logs, from before the storage revert: the sweep's source, so game logs left
+// there still find their way into LogsDir(). On the PC it is the same folder as LogsDir(), so the sweep is
+// a no-op there.
+fs::path LegacyLogsDir();
 // S113 ANDSTORE (Jarrod 2026-12-02): where the player's own files are. UserFolder.java decides it (the one place); the game gets the same
-// folders from GameActivity. state: "unasked" (never chosen yet), "default" (the WWE 2K14 folder on the phone's storage), "shared" (a
-// folder the player picked), "moving" (a move has not finished), "lost" (the shared folder or All files access is gone).
+// folders from GameActivity. state: "unasked" (never chosen yet), "default" (the game folder, or the WWE 2K14 folder on the phone's storage
+// while no game folder is known yet), "shared" (a folder the player picked), "moving" (a move has not finished), "lost" (the shared folder,
+// the game folder, or All files access is gone).
 // root holds mods/, dlc/ and game/; saves is the game's save folder (its --user_data_root); offered = the default folder offered first.
 struct UserFolder {
   std::string state = "default";

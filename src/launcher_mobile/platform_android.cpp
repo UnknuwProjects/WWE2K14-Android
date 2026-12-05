@@ -102,6 +102,25 @@ void Init(int, char**) {
 
 fs::path FilesDir() { return g_files; }
 
+// The logs folder, logs/ under the data root: LauncherActivity.jLogsDir (UserFolder.java decides it, from the
+// same place as the data root), else the env the game is told, else logs/ under the files folder.
+fs::path LogsDir() {
+  Java j;
+  if (j) {
+    if (jmethodID m = j.Method("jLogsDir", "()Ljava/lang/String;")) {
+      jstring s = static_cast<jstring>(j.env->CallObjectMethod(j.activity, m));
+      std::string d = j.Utf8(s);
+      if (s) j.env->DeleteLocalRef(s);
+      if (!d.empty()) return fs::u8path(d);
+    }
+  }
+  if (const char* d = std::getenv("WWE2K14_LOGS_DIR"); d && *d) return fs::u8path(d);
+  return FilesDir() / "logs";
+}
+
+// The old logs home, 0/WWE2K14/logs, from before the storage revert: the sweep's source (logs_sweep.h).
+fs::path LegacyLogsDir() { return fs::u8path("/storage/emulated/0/WWE2K14/logs"); }
+
 // S113 ANDSTORE: LauncherActivity.jUserFolder (state, root, saves, offered: UserFolder.java decides) and jChangeUserFolder.
 UserFolder GetUserFolder() {
   UserFolder u;

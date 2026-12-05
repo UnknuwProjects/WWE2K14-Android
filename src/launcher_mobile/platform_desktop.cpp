@@ -40,6 +40,12 @@ void Init(int argc, char** argv) {
 
 fs::path FilesDir() { return g_files; }
 
+// The logs folder: on the PC, logs/ under the files folder, as before (the phone's path comes from Java).
+fs::path LogsDir() { return g_files / "logs"; }
+
+// The old logs home: on the PC it is the same folder as LogsDir(), so the sweep is a no-op there.
+fs::path LegacyLogsDir() { return g_files / "logs"; }
+
 // S113 ANDSTORE: the PC test build keeps its own folder layout in its files folder; changing it is the phone's only.
 UserFolder GetUserFolder() {
   UserFolder u;

@@ -1,6 +1,6 @@
 // wwe2k14 Android port (Session 71): read-only access to files in the WWE 2K14 folder for the share sheet ("Share the
 // last game log"). A minimal stand-in for androidx's FileProvider (the APK is built without Gradle / androidx):
-// content://com.unknuw.wwe2k14.unofficial.files/<path under 0/WWE2K14>. Not exported; the share intent
+// content://com.unknuw.wwe2k14.unofficial.files/<path under the data root>. Not exported; the share intent
 // grants the receiving app read access to the files it names, nothing else.
 package com.unknuw.wwe2k14.unofficial;
 
@@ -26,6 +26,8 @@ public class FileShareProvider extends ContentProvider {
     }
 
     private File fileFor(Uri uri) throws FileNotFoundException {
+        // Every shared file sits under the data root, the report zip included (it lives in logs/ under
+        // the root): one base covers them all.
         File base = UserFolder.homeDir(getContext());
         if (base == null || uri.getPath() == null) throw new FileNotFoundException("no WWE 2K14 folder");
         try {

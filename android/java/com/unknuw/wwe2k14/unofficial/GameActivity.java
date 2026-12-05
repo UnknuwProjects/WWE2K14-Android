@@ -122,6 +122,8 @@ public class GameActivity extends SDLActivity {
         File files = filesDir();
         try {
             Os.setenv("WWE2K14_FILES_DIR", files.getAbsolutePath(), true);
+            // logs/ under the data root (the game folder): the game writes its logs there.
+            Os.setenv("WWE2K14_LOGS_DIR", UserFolder.logsDir(this).getAbsolutePath(), true);
         } catch (ErrnoException e) {
             Log.e(TAG, "setenv WWE2K14_FILES_DIR failed", e);
         }
@@ -134,7 +136,7 @@ public class GameActivity extends SDLActivity {
             blackBoxNote("Android rebuilt the game's activity after the run ended: back to the launcher, no new game");
             // This process ends by its own kill below: the launcher must not read that exit as the run's end.
             try {
-                File logs = new File(files, "logs");
+                File logs = UserFolder.logsDir(this);
                 if (logs.isDirectory() || logs.mkdirs())
                     try (FileOutputStream out = new FileOutputStream(new File(logs, "rebuilt_pid.txt"), true)) {
                         out.write((android.os.Process.myPid() + "\n").getBytes(StandardCharsets.UTF_8));
@@ -145,7 +147,7 @@ public class GameActivity extends SDLActivity {
             leaveForLauncher();
             return;
         }
-        if (new File(new File(files, "logs"), "exit_request.txt").delete()) Log.i(TAG, "removed an old exit request");
+        if (new File(UserFolder.logsDir(this), "exit_request.txt").delete()) Log.i(TAG, "removed an old exit request");
         if (!fromArgsFile) installShaderList(files);  // S110 ANDROIDREADY: the shipped list where the native side reads it, before SDL starts it
         super.onCreate(savedInstanceState);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -453,7 +455,7 @@ public class GameActivity extends SDLActivity {
             restartToLauncher();
             return;
         }
-        if (new File(new File(filesDir(), "logs"), "exit_request.txt").isFile()) {
+        if (new File(UserFolder.logsDir(this), "exit_request.txt").isFile()) {
             Log.i(TAG, "the game asked for the launcher");
             if (precompileFile != null) writePrecompileReturn("cancelled");
             // Session 98: the result notification first (it outlives this process), then the launcher. In the background Android may
@@ -808,7 +810,7 @@ public class GameActivity extends SDLActivity {
     }
 
     private void blackBoxNote(String text) {
-        File box = new File(new File(filesDir(), "logs"), "startup.txt");
+        File box = new File(UserFolder.logsDir(this), "startup.txt");
         long before = box.lastModified();  // (the launcher keys a run on this time: a note added after the run must not make it look like another run)
         try (FileOutputStream out = new FileOutputStream(box, true)) {
             // Session 95 (LADDER): the same "seconds since the process started" column the native lines have, so the launcher can tell an

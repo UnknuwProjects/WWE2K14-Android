@@ -84,6 +84,7 @@ REXCVAR_DECLARE(int32_t, wwe2k14_texture_filter);
 REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_probe_text);
 
 REX_EXTERN(__imp__sub_822563F8);
+REX_EXTERN(__imp__sub_82256510);
 REX_EXTERN(__imp__sub_83424808);
 REX_EXTERN(__imp__sub_82B1B0C0);
 REX_EXTERN(__imp__sub_82B1B138);
@@ -1082,6 +1083,39 @@ REX_HOOK_RAW(sub_822563F8) {
     if (!g_text_seen.insert(id).second) return;
   }
   REXLOG_INFO("[wwe2k14][gfxmenu] text id {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
+              GuestStr(base, ctx.r3.u32), lr, Frame());
+}
+// The text manager's direct getter (r3 = the manager [0x836F3A50], r4 = the
+// text id): the loading screen's tip table (pac\menu\LoadHD.pac /
+// LoadSD.pac, leaf 10 English, 12-15 the other languages) holds 125 ids
+// string.pac never had - 4031 the Limb Targeting body, 4051 its title, the
+// rest of the tips, labels and prompts in that table - so the GetString hook
+// above never sees them unless the loading screen reads through a getter at
+// all. Answering them here from the same payload covers the direct-getter
+// path; a loading screen that reads its table straight from the PACH still
+// needs its own reader hooked, and the probe tail below names which getter
+// the loading screen used on the next phone run (its own tag: "direct").
+// SKIP-ORIGINAL: our Indonesian text for the id, answered here; every other id
+// runs the original
+REX_HOOK_RAW(sub_82256510) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  if (wwe2k14::indonesian_strings::Enabled()) {  // Indonesian (user_language 16) from the translation file
+    if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
+      if (const uint32_t guest = IndonesianTextFor(id, *s)) {
+        ctx.r3.u64 = guest;
+        if (wwe2k14::screen_text::Enabled()) wwe2k14::screen_text::Note(id, GuestStr(base, guest, 120));
+        return;
+      }
+    }
+  }
+  __imp__sub_82256510(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe_text_all)) {
+    std::lock_guard<std::mutex> lock(g_text_mutex);
+    if (!g_text_seen.insert(id).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][gfxmenu] direct text id {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
               GuestStr(base, ctx.r3.u32), lr, Frame());
 }
 

@@ -4230,8 +4230,11 @@ int main(int argc_in, char** argv_in) {
   for (int i = 0; i < argc_in; i++) args.push_back(argv_in[i]);
 #endif
 #ifdef __ANDROID__
-  {  // Session 98 phone port (stage C): stdout / stderr (every reply and message) into <files>/logs/viewer.log (nothing reads them on a phone)
-    const std::filesystem::path logs = std::filesystem::u8path(LocalDataDir()) / "logs";
+  {  // Session 98 phone port (stage C): stdout / stderr (every reply and message) into the logs folder
+    // (logs/ under the data root: WWE2K14_LOGS_DIR, set by ViewerActivity next to WWE2K14_FILES_DIR), else <files>/logs as before
+    std::filesystem::path logs;
+    if (const char* d = std::getenv("WWE2K14_LOGS_DIR"); d && *d) logs = std::filesystem::u8path(d);
+    else logs = std::filesystem::u8path(LocalDataDir()) / "logs";
     std::error_code ec;
     std::filesystem::create_directories(logs, ec);
     const std::string lf = (logs / "viewer.log").string();

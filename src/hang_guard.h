@@ -49,6 +49,7 @@
 #include "android_lifecycle.h"
 #include "guest_gpu_only.h"  // lane 241 (3b)
 #include "blackbox.h"
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
 
 #if defined(_WIN32)
 #include "platform/compat.h"  // <windows.h>
@@ -224,8 +225,10 @@ class Guard {
   Guard(int log_number, Capture capture) : capture_(std::move(capture)) {
     char name[32];
     if (log_number >= 0) {
-      std::snprintf(name, sizeof(name), "logs/mem_%03d.csv", log_number);
-      csv_ = std::fopen(name, "w");
+      std::snprintf(name, sizeof(name), "mem_%03d.csv", log_number);
+      std::error_code ec;
+      std::filesystem::create_directories(GameLogsDir(), ec);  // the black box may be off, and nothing else made it yet
+      csv_ = std::fopen((GameLogsDir() / name).string().c_str(), "w");
     }
     if (csv_) {
       std::fputs("t_seconds,guest_frame,rss_anon_kb,rss_file_kb,rss_shmem_kb,vm_hwm_kb,mem_available_kb,vk_used_mb,vk_budget_mb\n", csv_);

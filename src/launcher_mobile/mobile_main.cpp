@@ -65,6 +65,7 @@
 #include "../diag_logcut.h"  // Session 95 (diag4): the game log cut for the zip (shared)
 #include "phone_check.h"  // Session 73: CHECK THIS PHONE and how the last game run ended
 #include "ladder.h"  // Session 95 (LADDER): run history, SAFE MODE steps, the cards
+#include "logs_sweep.h"  // game logs left in the old logs home, swept into logs/ at start
 #include "share_report.h"  // Session 73: report.txt in the shared zip
 #include "../launcher/report_findings.h"  // S105 C0b: findings.txt in the shared zip (the C++ port of tools\report\triage.py, shared with the PC launcher)
 #include "../renderer/present_probe.h"  // S114 MALIDIAG: kFlagFile (the game's present band-aid; std only)
@@ -218,11 +219,13 @@ class App {
   void Start(const TestSteps& test) {
     test_ = test;
     files_ = platform::FilesDir();
+    logs_ = platform::LogsDir();  // the logs folder: logs/ under the data root
     uf_ = platform::GetUserFolder();  // S113 ANDSTORE: the player's files folder
     std::error_code ec;
-    fs::create_directories(files_ / "logs", ec);
-    log_.open(files_ / "logs" / "launcher.log", std::ios::trunc);
-    Log("wwe2k14 phone launcher %s on %s, files %s, ui scale %.2f", kVersion, platform::Name(), U8(files_).c_str(), ui_);
+    fs::create_directories(logs_, ec);
+    log_.open(logs_ / "launcher.log", std::ios::trunc);
+    Log("wwe2k14 phone launcher %s on %s, files %s, logs %s, ui scale %.2f", kVersion, platform::Name(), U8(files_).c_str(),
+        U8(logs_).c_str(), ui_);
     Log("user folder: %s %s (saves %s)", uf_.state.c_str(), U8(uf_.root).c_str(), U8(uf_.saves).c_str());
     s_ = LoadSettings(SettingsPath());
     if (!s_.tier_defaults_applied) {  // Session 95: once per file (a first run, or a file from before the key): AUTO is LOW on a phone, so LOW's starting crowd goes into the slider
@@ -242,8 +245,18 @@ class App {
     ResumeAfterRestart();     // v0.6.0: the settings panel's restart asked to play again
     ResumeAfterDiag();        // Session 95
     ResumeAfterTrons();       // Session 98 (BUILD TRON PREVIEWS)
+    // The SDK's game log is created beside the working folder, which is the data root, so it lands in logs/
+    // directly. What still needs sweeping over, before the ladder reads the logs, is the game logs left behind
+    // in the old logs home (0/WWE2K14/logs, platform::LegacyLogsDir). Not while the game is still running (the
+    // tron export case): the game writes its log as it goes.
+    if (!platform::GameAlive()) {
+      const auto swept = logs_sweep::SweepGameLogs(platform::LegacyLogsDir(), logs_);
+      if (swept.moved || swept.copied)
+        Log("logs: swept %d game log(s) to %s (%d copied, %d kept)", swept.moved + swept.copied, U8(logs_).c_str(),
+            swept.copied, swept.kept);
+    }
     // Session 73: how the last game run ended (src\blackbox.h; LauncherActivity wrote Android's reason first).
-    last_run_ = check::LastRun(files_, -1, Ind());
+    last_run_ = check::LastRun(logs_, -1, Ind());
     if (!last_run_.empty()) {
       Log("last game run: %s", last_run_.c_str());
       ShowToast(trons_toast_.empty() ? last_run_ : trons_toast_ + "\n" + last_run_, 12000);  // (Session 98: both after a tron export)
@@ -395,7 +408,7 @@ class App {
   // The log viewer's read: the launcher log's tail (the last ~120 lines / 64 KB), newest at the bottom.
   void ReadLauncherLog() {
     log_view_.clear();
-    std::ifstream in(files_ / "logs" / "launcher.log", std::ios::binary);
+    std::ifstream in(logs_ / "launcher.log", std::ios::binary);
     if (!in) {
       log_view_ = Ind() ? "Log launcher tidak bisa dibuka." : "The launcher log could not be opened.";
       return;
@@ -1591,7 +1604,7 @@ class App {
               // note, the last run, the phone check), are refreshed here so they follow too.
               s_.language = l.id, Save();
               RefreshIndonesianNote();
-              if (!last_run_.empty()) last_run_ = check::LastRun(files_, -1, true);
+              if (!last_run_.empty()) last_run_ = check::LastRun(logs_, -1, true);
               if (!check_.empty()) RunCheck();
             }
           if (s_.language == indonesian::kLanguageId && !indonesian_note_.empty()) Note(indonesian_note_.c_str());
@@ -1638,7 +1651,8 @@ class App {
     }
     if (remove) RemoveUserDriver(*remove);
     // v0.6.0 (driver packs): offered packs for this phone's GPU, fetched from the driver projects' GitHub
-    // releases (ARMSX2's list and the other public packs — Turnip, MaliSX2/PanVK, MdiEx/RADV Xclipse, Qualcomm).
+    // releases (ARMSX2's list and the other public packs — Turnip, MaliSX2, MdiEx/RADV Xclipse, Qualcomm).
+    // PanVK was in that list until v0.6.5 and is out of the feed now (it drew a garbled picture on Mali-G68).
     // A pack downloads and imports through DriverImport, like a picked file, into getFilesDir()/drivers/; the
     // phone's own driver stays the default and a pack is opt-in, with the trial and the fallback watching it.
     GroupTitle(T("MORE DRIVERS", "DRIVER LAINNYA"));
@@ -3050,8 +3064,10 @@ class App {
     const std::string where = U8(uf_.root);
     if (st == "shared")
       Note((std::string(T("Your saves, mods, DLC, game folder and photos are in ", "Save, mod, DLC, folder game dan fotomu ada di ")) + where +
-            T(". A file manager or a PC can reach them there, and they stay when the app is uninstalled.",
-              ". File manager atau PC bisa menjangkaunya di sana, dan file tetap ada saat aplikasi di-uninstall.")).c_str());
+            T(". A file manager or a PC can reach them there, and they stay when the app is uninstalled. "
+              "All logs are in the logs/ subfolder there.",
+              ". File manager atau PC bisa menjangkaunya di sana, dan file tetap ada saat aplikasi di-uninstall. "
+              "Semua log ada di subfolder logs/ di sana.")).c_str());
     else if (st == "lost")
       Note((std::string(T("Your files are set to ", "File kamu diatur ke ")) + where +
             T(", but the app cannot reach it now (the folder or its card is gone, or All files access "
@@ -3062,17 +3078,19 @@ class App {
       Note(T("Your files are being moved. PLAY works again when that is done.",
              "File kamu sedang dipindah. MAIN bisa dipakai lagi setelah selesai."));
     else
-      Note(T("Your saves, mods, DLC, game folder and photos are in the WWE 2K14 folder on the phone's storage (0/WWE2K14). A file "
-             "manager or a PC can reach them there, and they stay when the app is uninstalled.",
-             "Save, mod, DLC, folder game dan fotomu ada di folder WWE 2K14 di penyimpanan HP (0/WWE2K14). File "
-             "manager atau PC bisa menjangkaunya di sana, dan file tetap ada saat aplikasi di-uninstall."));
+      Note(T("Your saves, mods, DLC, game folder and photos are in the game folder, next to the game files. All logs are in the game "
+             "folder's logs/ subfolder, so they are easy to find for a bug report.",
+             "Save, mod, DLC, folder game dan fotomu ada di folder game, di samping file game. Semua log ada di subfolder logs/ di "
+             "folder game, supaya mudah ditemukan untuk laporan bug."));
     if (st == "unasked")
-      Note(T("The WWE 2K14 folder on the phone's storage (0/WWE2K14) is recommended. The app asks once for All files access, then the "
-             "files live there.",
-             "Folder WWE 2K14 di penyimpanan HP (0/WWE2K14) direkomendasikan. Aplikasi meminta sekali untuk akses Semua file, lalu "
-             "file tinggal di sana."));
+      Note(T("Pick your game files first: your saves, mods, DLC and photos live in the game folder, next to the game files. All logs live "
+             "in the game folder's logs/ subfolder.",
+             "Pilih file game kamu dulu: save, mod, DLC dan fotomu tinggal di folder game, di samping file game. Semua log tinggal di "
+             "subfolder logs/ di folder game."));
     const bool can = !folder_busy_ && st != "moving";
-    if (Button(T("USE WWE 2K14 FOLDER", "PAKAI FOLDER WWE 2K14"), can && st != "default")) ChangeFolder("default");
+    // The game folder is the files' home now: the button moves the files back there (a no-op when they are already
+    // there), and it only works once game files are known.
+    if (Button(T("USE GAME FOLDER", "PAKAI FOLDER GAME"), can && game_ok_)) ChangeFolder("default");
     if (Button(T("CHOOSE A FOLDER...", "PILIH FOLDER..."), can)) ChangeFolder("pick");
     Note(T("A chosen folder gets a WWE 2K14 folder of its own inside it: nothing else in it is touched.",
            "Folder yang dipilih mendapat folder WWE 2K14 sendiri di dalamnya: tidak ada yang lain di dalamnya yang disentuh."));  // (S113 review: UserFolder.rootFor)
@@ -3431,7 +3449,7 @@ class App {
     std::error_code ec;
     fs::path newest;
     fs::file_time_type t{};
-    for (const auto& e : fs::directory_iterator(files_ / "logs", ec)) {
+    for (const auto& e : fs::directory_iterator(logs_, ec)) {
       const std::string n = U8(e.path().filename());
       if (n.rfind("wwe2k14_", 0) != 0 || e.path().extension() != ".log") continue;
       if (U8(e.path().stem()).find('.') != std::string::npos) continue;  // a rotated part (below)
@@ -3446,7 +3464,7 @@ class App {
       const std::string base = U8(newest.stem()) + ".";
       fs::path oldest;
       long most = 0;
-      for (const auto& e : fs::directory_iterator(files_ / "logs", ec)) {
+      for (const auto& e : fs::directory_iterator(logs_, ec)) {
         const std::string n = U8(e.path().filename());
         // wwe2k14_004.N.log: the name minus base and ".log" (wwe2k14_004.log itself starts with base too).
         if (n.rfind(base, 0) != 0 || n.size() <= base.size() + 4 || e.path().extension() != ".log") continue;
@@ -3460,16 +3478,16 @@ class App {
     // first (share_report.h). The files one by one, as before, only when the zip cannot be written.
     if (!newest.empty()) Log("share: game log %s", U8(newest.filename()).c_str());
     const fs::path zip = ShareZip(newest, out.size() > 1 ? out[1] : fs::path());
-    out.push_back(files_ / "logs" / "launcher.log");
+    out.push_back(logs_ / "launcher.log");
     // Session 73: the last run's start-up record and Android's reason for its end (and its native crash record).
     for (const char* extra : {"startup.txt", "stderr.txt", "last_game_exit.txt", "last_game_exit_trace.bin", "last_launcher_exit.txt", "run_history.txt"}) {
-      if (fs::is_regular_file(files_ / "logs" / extra, ec)) out.push_back(files_ / "logs" / extra);
+      if (fs::is_regular_file(logs_ / extra, ec)) out.push_back(logs_ / extra);
     }
     if (!zip.empty()) out = {zip};
     if (!hand_over) return;
     size_t dropped = 0;
     if (zip.empty()) {  // S108 MOB: the files one by one go out redacted too (copies in logs/share/plain, the originals are not shared)
-      const fs::path plain_dir = files_ / "logs" / "share" / "plain";
+      const fs::path plain_dir = logs_ / "share" / "plain";
       fs::remove_all(plain_dir, ec);
       fs::create_directories(plain_dir, ec);
       std::vector<fs::path> copies;
@@ -3495,7 +3513,7 @@ class App {
   // Android's exit record, the launcher's log and settings, phone.txt (CHECK THIS PHONE). Empty when it failed.
   fs::path ShareZip(const fs::path& game_log, const fs::path& oldest_part) {
     std::error_code ec;
-    const fs::path logs = files_ / "logs", dir = logs / "share";
+    const fs::path logs = logs_, dir = logs / "share";
     fs::create_directories(dir, ec);
     // NNN: wwe2k14_116.log -> 116.
     std::string num;
@@ -3511,7 +3529,7 @@ class App {
     if (check_.empty()) RunCheck();
     report::Inputs in;
     in.launcher_version = kVersion;
-    in.last_run = check::LastRun(files_);  // v0.6.2: report.txt keeps English; last_run_ follows the picked language
+    in.last_run = check::LastRun(logs_);  // v0.6.2: report.txt keeps English; last_run_ follows the picked language
     if (rung_.rung > 0) in.rung_text = "step " + std::to_string(rung_.rung) + " (" + ladder::RungWords(rung_.rung) + ")";
     in.logs_dir = logs;
     if (!oldest_part.empty()) in.game_logs.push_back(oldest_part);
@@ -3710,7 +3728,7 @@ class App {
   // the player's Back does too); ResumeAfterDiag then copies that arm's logs into the run folder and starts the next arm
   // (after a short pause with a CANCEL), or builds the zip. The game's own watchdog (src/diag.h) ends a stuck arm. A run
   // folder without a zip is finished the next time the launcher starts (unfinished arms are named in the zip).
-  fs::path DiagRoot() const { return files_ / "logs" / "diag"; }  // (a diagnostic run's folders are logs too: its arms' stages.log, hang.txt,
+  fs::path DiagRoot() const { return logs_ / "diag"; }  // (a diagnostic run's folders are logs too: its arms' stages.log, hang.txt,
   // timelines and shots live here; the zip goes to logs/share)
   fs::path DiagPendingPath() const { return files_ / "diag_pending.txt"; }
   fs::path DiagLastZipPath() const { return files_ / "diag_last_zip.txt"; }
@@ -3864,12 +3882,12 @@ class App {
       long have = -1, mine = -1;
       for (const auto& e : fs::recursive_directory_iterator(r.run, ec))
         if (e.is_regular_file()) have = std::max(have, lc::NumberOf(U8(e.path().filename())));
-      for (const auto& e : fs::directory_iterator(files_ / "logs", ec)) {
+      for (const auto& e : fs::directory_iterator(logs_, ec)) {
         const std::string n = U8(e.path().filename());
         const long num = lc::NumberOf(n);
         if (n.rfind("wwe2k14_", 0) == 0 && e.is_regular_file() && num > have && age_of(e) <= age_limit) mine = std::max(mine, num);
       }
-      for (const auto& e : fs::directory_iterator(files_ / "logs", ec)) {
+      for (const auto& e : fs::directory_iterator(logs_, ec)) {
         const std::string n = U8(e.path().filename());
         const bool numbered = (n.rfind("wwe2k14_", 0) == 0 && e.path().extension() == ".log") || n.rfind("frames_", 0) == 0 || n.rfind("mem_", 0) == 0;
         const bool other = n.rfind("timeline_", 0) == 0 || n == "startup.txt" || n == "stderr.txt" || n == "hang.txt" || n == "last_game_exit.txt" || n == "last_game_exit_trace.bin";
@@ -3935,9 +3953,9 @@ class App {
     DiagWrite(r.run / "arm_summary.txt", summary);
     DiagWrite(r.run / "system_end.txt", mlauncher::diag::SystemText("end") + "elapsed_s " + std::to_string(DiagNow() - r.start) + "\n");
     for (const char* extra : {"launcher.log"}) {
-      if (fs::is_regular_file(files_ / "logs" / extra, ec)) fs::copy_file(files_ / "logs" / extra, r.run / extra, fs::copy_options::overwrite_existing, ec);
+      if (fs::is_regular_file(logs_ / extra, ec)) fs::copy_file(logs_ / extra, r.run / extra, fs::copy_options::overwrite_existing, ec);
     }
-    const fs::path dir = files_ / "logs" / "share";
+    const fs::path dir = logs_ / "share";
     fs::create_directories(dir, ec);
     for (const auto& e : fs::directory_iterator(dir, ec))
       if (U8(e.path().filename()).rfind("wwe2k14_diag_", 0) == 0) fs::remove(e.path(), ec);
@@ -4410,6 +4428,7 @@ class App {
   float ui_;
   TestSteps test_;
   fs::path files_;
+  fs::path logs_;  // the logs folder: logs/ under the data root
   platform::UserFolder uf_;            // S113 ANDSTORE: the player's files folder (mods, DLC, game, saves): ReloadUserFolder
   bool folder_busy_ = false;           // S113 ANDSTORE: a ChangeUserFolder has not answered yet
   std::string last_run_;               // Session 73: the last game run's end in plain words, empty when normal
@@ -4426,9 +4445,9 @@ class App {
   double disk_free_mb_ = 0;
   int pending_play_wm30_ = -1;
 
-  fs::path HistoryPath() const { return files_ / "logs" / "run_history.txt"; }
+  fs::path HistoryPath() const { return logs_ / "run_history.txt"; }
   fs::path RungPath() const { return files_ / "rung.txt"; }
-  fs::path BootTrialPath() const { return files_ / "logs" / "boot_trial.txt"; }
+  fs::path BootTrialPath() const { return logs_ / "boot_trial.txt"; }
 
   // The settings the game gets, without the SAFE MODE step: a change starts the history clean.
   std::string SettingsHash() {
@@ -4448,7 +4467,7 @@ class App {
       Log("ladder: the boot trial file was still there: the last game never reached 600 frames and was not quit by the player");
     }
     settings_hash_ = SettingsHash();
-    const ladder::RunEnd run = ladder::Classify(files_, check::AndroidSdkLevel());
+    const ladder::RunEnd run = ladder::Classify(logs_, check::AndroidSdkLevel());
     static const char* const kKinds[] = {"none", "good", "bad", "memory", "unknown", "precompile"};
     Log("ladder: last run %s %s (key %s, played %d, %.0f s after the first frame, trial %d), safe mode step %d", kKinds[run.kind],
         run.name.c_str(), run.key.c_str(), int(run.played), run.play_seconds, int(trial_left), rung_.rung);
@@ -4468,8 +4487,8 @@ class App {
     // The advice from the last run's frame times (frames_NNN.csv, the newest log's number).
     fps_advice_ = 0;
     if (run.kind == ladder::RunEnd::kGood && s_.frame_rate == 1 && s_.fps_lock == 0 && rung_.rung == 0) {
-      const std::string num = ladder::NewestLogNumber(files_ / "logs");
-      const double fps = ladder::MeanFps(files_ / "logs" / fs::u8path("frames_" + num + ".csv"));
+      const std::string num = ladder::NewestLogNumber(logs_);
+      const double fps = ladder::MeanFps(logs_ / fs::u8path("frames_" + num + ".csv"));
       if (fps > 0 && fps < 52) fps_advice_ = fps;
     }
     Log("ladder: bad in a row %d, safe next %d, memory card %d, early card '%s', fps advice %.1f", advice_.bad_in_row, advice_.safe_next,

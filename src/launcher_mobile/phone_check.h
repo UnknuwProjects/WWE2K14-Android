@@ -355,15 +355,15 @@ inline int AndroidSdkLevel() {
 // sdk_level: the Android API level (Session 95: below 30 there is no exit reason, so the file says nothing); -1 asks the phone.
 // `ind` picks the Indonesian wording (v0.6.2: the launcher follows the language); the default keeps English,
 // including the graphics-driver sentence, whose English wording matches src\device_lost_message.h kTextPhone.
-inline std::string LastRun(const fs::path& files, int sdk_level = -1, bool ind = false) {
-  std::ifstream box(files / "logs" / "startup.txt");
+inline std::string LastRun(const fs::path& logs, int sdk_level = -1, bool ind = false) {
+  std::ifstream box(logs / "startup.txt");
   if (!box) return std::string();
   if (sdk_level < 0) sdk_level = AndroidSdkLevel();
   // Session 95 (DEATH): logs/stderr.txt (src\blackbox.h) holds assert.h's "FATAL ERROR: <message>" line, written just
   // before the game aborted. It names deaths that have no CRASH line (the SDK's own fatal errors).
   std::string fatal;
   {
-    std::ifstream err(files / "logs" / "stderr.txt");
+    std::ifstream err(logs / "stderr.txt");
     std::string e;
     while (std::getline(err, e)) {
       if (const size_t at = e.find("FATAL ERROR: "); at != std::string::npos) fatal = e.substr(at + 13);
@@ -402,10 +402,10 @@ inline std::string LastRun(const fs::path& files, int sdk_level = -1, bool ind =
     // Session 95 (DEATH): only an exit record written after this run started belongs to it (an older run's record
     // must not name a run that is still alive).
     std::error_code ec1, ec2;
-    const auto exit_time = fs::last_write_time(files / "logs" / "last_game_exit.txt", ec1);
-    const auto start_time = fs::last_write_time(files / "logs" / "startup.txt", ec2);
+    const auto exit_time = fs::last_write_time(logs / "last_game_exit.txt", ec1);
+    const auto start_time = fs::last_write_time(logs / "startup.txt", ec2);
     std::ifstream exit;
-    if (!ec1 && (ec2 || exit_time >= start_time)) exit.open(files / "logs" / "last_game_exit.txt");
+    if (!ec1 && (ec2 || exit_time >= start_time)) exit.open(logs / "last_game_exit.txt");
     while (std::getline(exit, line)) {
       if (line.rfind("reason: ", 0) == 0) reason = line.substr(8);
       if (line.rfind("status: ", 0) == 0) exit_status = std::atoi(line.c_str() + 8);

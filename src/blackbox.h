@@ -18,6 +18,8 @@
 #include <cstring>
 #include <filesystem>
 
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
+
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #include <sys/utsname.h>
@@ -86,12 +88,12 @@ inline void Note(const char* format, ...) {
 
 inline void Step(const char* what) { Note("step: %s", what); }
 
-// Once logging is up (the working folder is the WWE 2K14 folder on Android).
+// Once logging is up (the logs folder: logs/ under the data root).
 inline void Open() {
   if (g_open || !REXCVAR_GET(wwe2k14_blackbox)) return;
   std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::current_path() / "logs", ec);
-  const std::string path = (std::filesystem::current_path() / "logs" / "startup.txt").string();
+  std::filesystem::create_directories(GameLogsDir(), ec);
+  const std::string path = (GameLogsDir() / "startup.txt").string();
 #if defined(_WIN32)
   g_file = std::fopen(path.c_str(), "wb");
   g_open = g_file != nullptr;
@@ -108,7 +110,7 @@ inline void Open() {
     if (uname(&name) == 0) Note("KERNEL: %s %s", name.release, name.machine);
     // Session 95 (DEATH): stderr into logs/stderr.txt, cut at each start. assert.h's FatalError writes
     // "FATAL ERROR: <message>" there before it aborts, and the phone's launcher reads it (LastRun).
-    const std::string err_path = (std::filesystem::current_path() / "logs" / "stderr.txt").string();
+    const std::string err_path = (GameLogsDir() / "stderr.txt").string();
     const int err_fd = ::open(err_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
     if (err_fd >= 0) {
       if (::dup2(err_fd, STDERR_FILENO) >= 0) Note("stderr goes to logs/stderr.txt");

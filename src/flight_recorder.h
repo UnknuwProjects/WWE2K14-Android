@@ -119,6 +119,7 @@
 #endif
 
 #include "frame_stats.h"
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
 #include "precise_sleep.h"  // --wwe2k14_precise_sleep / --wwe2k14_sleep_stats (Session 8 task B, default off)
 // NOTE: those two settings work only through FlightKeDelayExecutionThread below (the REX_HOOK of
 // __imp__KeDelayExecutionThread calls wwe2k14::sleep::Delay with the recorder on or off). Keep that call if the
@@ -865,7 +866,7 @@ inline std::string FlightLogsPath() {
   if (g_flight_log_number < 0) g_flight_log_number = CurrentLogNumber();
   char name[40];
   std::snprintf(name, sizeof(name), "flight_%03d.txt", g_flight_log_number >= 0 ? g_flight_log_number : 0);
-  return (std::filesystem::current_path() / "logs" / name).string();
+  return (GameLogsDir() / name).string();
 }
 
 // reason: "hang", "crash", "abort", "requested". detail: one line. crash_context: the faulting thread's context

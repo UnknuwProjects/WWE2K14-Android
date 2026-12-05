@@ -120,6 +120,7 @@
 #endif
 
 #include "frame_stats.h"
+#include "game_logs_dir.h"  // the logs folder (logs/ under the data root)
 #include "guest_read.h"
 #include "xdet_check.h"  // Session 77 (P7): the identity line
 
@@ -659,7 +660,7 @@ class FrameHash {
 #else
     // Session 77: the working folder is the WWE 2K14 folder on Android (writable; <exe>/../.. is not).
     const std::filesystem::path dir =
-        given_dir.empty() ? std::filesystem::current_path() / "logs" / "det" : std::filesystem::path(given_dir);
+        given_dir.empty() ? GameLogsDir() / "det" : std::filesystem::path(given_dir);
 #endif
     std::filesystem::create_directories(dir, ec);
     char num[16];
