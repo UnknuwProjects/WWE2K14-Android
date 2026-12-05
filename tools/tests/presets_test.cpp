@@ -35,12 +35,12 @@ int main() {
   Check(std::strcmp(kPresets[0].name, "LOW") == 0 && std::strcmp(kPresets[1].name, "MEDIUM") == 0 &&
             std::strcmp(kPresets[2].name, "HIGH") == 0,
         "preset names LOW / MEDIUM / HIGH");
-  // LOW ("potato"): 480p, no effects, half the crowd, 30 FPS mode, locked to 30
+  // LOW ("potato"): 480p, no effects, half the crowd, 30 fps entrances, locked to 60
   {
     const Preset& p = kPresets[0];
     Check(p.resolution == 0 && p.draw_height == 480 && p.texture_filter == 0 && !p.shadows && !p.depth_of_field &&
-              !p.film_grain && p.crowd_density == 50 && p.frame_rate == 3 && p.fps_lock == 30 && p.sgsr,
-          "LOW: 480p, standard filter, no shadows / DoF / film grain, crowd 50, frame_rate 3, lock 30, SGSR");
+              !p.film_grain && p.crowd_density == 50 && p.frame_rate == 3 && p.fps_lock == 60 && p.sgsr,
+          "LOW: 480p, standard filter, no shadows / DoF / film grain, crowd 50, frame_rate 3, lock 60, SGSR");
   }
   // MEDIUM: 720p at the whole size, all effects on, full crowd, 60 everywhere, locked to 60
   {

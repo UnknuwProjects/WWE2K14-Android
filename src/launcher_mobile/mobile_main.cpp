@@ -106,10 +106,12 @@ constexpr const char* kVersion = WWE2K14_VERSION;  // android\VERSION
 constexpr const char* kVersion = "android-dev";
 #endif
 
-// (Session 98: MODS, the Arena Viewer's page, is numbered last so the --page numbers of the other pages stay as they were.)
-enum Page { kHome, kGameFiles, kGraphics, kTouch, kDlc, kWm30, kSaves, kHelp, kMods, kPageCount };
+// (Session 98: MODS, the Arena Viewer's page, is numbered last so the --page numbers of the other pages stay as they were.
+// The LIBRARY hub is appended after it for the same reason: --page 0..8 mean what they always meant.)
+enum Page { kHome, kGameFiles, kGraphics, kTouch, kDlc, kWm30, kSaves, kHelp, kMods, kLibrary, kPageCount };
 constexpr const char* kPageNames[kPageCount] = {"HOME",   "GAME FILES", "GRAPHICS", "TOUCH CONTROLS",
-                                                "DLC",    "30 YEARS",   "SAVES",    "LOGS AND UPDATES", "MODS"};
+                                                "DLC",    "30 YEARS",   "SAVES",    "LOGS AND UPDATES", "MODS",
+                                                "LIBRARY"};
 
 // A disc image by its extension, any case.
 inline bool IsIso(const fs::path& p) {
@@ -182,7 +184,6 @@ void SetPixels(SDL_Renderer* r, Texture& t, const std::vector<uint8_t>& rgba, in
 // What the PC test build was asked to do (--page / --shot ...).
 struct TestSteps {
   int page = -1, frames = 4, select = -1;
-  bool drawer = false;  // --drawer: the sidebar open
   bool music_busy = false;  // --music-busy: the shot does not wait for the conversion (a picture of the progress card)
   int music_play = -1;  // --music-play N: the MUSIC library's song N drawn as playing (no sound), for the picture sheets (lane 297)
   int mods_cat = -1;    // --mods-cat N: with --page 8, MODS opens on that category's page (mods_home_core.h Cat; S112 MODSHOME review)
@@ -255,7 +256,6 @@ class App {
     if (page_ == kSaves) ScanSaves();
     if (page_ == kTouch) ReadTouchLayout();
     if (test_.select >= 0) wm30_pick_ = test_.select;
-    if (test_.drawer) drawer_open_ = true;
     {  // Session 98 (review of the zip import): a kill in the middle of an import's swap must not lose both sets of previews
       std::error_code ec;
       if (!fs::exists(TronsPendingPath(), ec)) tron_zip::Recover(TronsDir());
@@ -322,11 +322,11 @@ class App {
     drag_cancelled_ = false;  // (S112 LAUNCHOPT review: the page's TouchScroll sets it; HOME has none, so the card's CANCEL never reads a left page's drag)
     if (page_ == kHome) HomePage(size);
     else SectionPage(size);
+    DrawTabBar(size);  // Generals-shaped: the five tabs, always there (work/launcher-redesign-report.md); the sidebar is gone
     Toast(size);
     ImGui::End();
     MusicProgressCard(size);  // lane 297
     LogoLightbox(size);       // S113 ANDLOGO: a tapped logo, larger
-    Drawer(size);
     if (page_ == kHome || disk_card_ || stars_card_) DrawCard(size);  // Session 95 (LADDER); Session 101: the superstars build
     return true;
   }
@@ -339,8 +339,8 @@ class App {
     if (now - last_back_ < 250) return;
     last_back_ = now;
     if (lg_box_ >= 0) lg_box_ = -1;  // S113 ANDLOGO: closes the logo lightbox first
-    else if (drawer_open_) drawer_open_ = false;
     else if (page_ == kMods && mods_cat_ >= 0) OpenModsCategory(-1);  // S112 MODSHOME: a MODS category page -> the MODS home
+    else if (IsLibraryPage(page_) && page_ != kLibrary) GoPage(kLibrary);  // a content page -> the LIBRARY hub
     else if (page_ != kHome) GoPage(kHome);
     else platform::Quit();
   }
@@ -348,10 +348,9 @@ class App {
   const TestSteps& test() const { return test_; }
   const char* PageName() const { return kPageNames[page_]; }
 
-  // Session 72: the next frame must come at once: the sidebar is sliding, ImGui still holds input it has not used (it
+  // Session 72: the next frame must come at once: ImGui still holds input it has not used (it
   // spreads a tap's finger position, down and up over three frames), or a gamepad button is held (the menus repeat).
   bool Busy() const {
-    if (!test_.drawer && drawer_t_ != (drawer_open_ ? 1.f : 0.f)) return true;
     if (tronzip_ && !tronzip_->done) return true;  // Session 98: the import's progress bar moves
     if (MusicBusy()) return true;  // Lane 297: a preview's bars move, a song converts
     if (stars_job_) return true;  // Session 101 (review B1): the superstars build's bar moves, and its end starts the game / shows the card
@@ -380,6 +379,34 @@ class App {
     std::snprintf(at, sizeof(at), "%8.3f ", double(SDL_GetTicks()) / 1000.0);  // seconds since the launcher started
     std::lock_guard<std::mutex> lk(log_mu_);  // S105 A10: the thread sampler logs too
     if (log_) log_ << at << buf << "\n", log_.flush();
+  }
+
+  // The log viewer's read: the launcher log's tail (the last ~120 lines / 64 KB), newest at the bottom.
+  void ReadLauncherLog() {
+    log_view_.clear();
+    std::ifstream in(files_ / "logs" / "launcher.log", std::ios::binary);
+    if (!in) {
+      log_view_ = "The launcher log could not be opened.";
+      return;
+    }
+    in.seekg(0, std::ios::end);
+    const std::streamoff size = in.tellg();
+    const std::streamoff tail = std::max<std::streamoff>(0, size - 65536);
+    in.seekg(tail);
+    std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (tail > 0) {  // start at the first whole line of the tail
+      const size_t nl = all.find('\n');
+      if (nl != std::string::npos) all.erase(0, nl + 1);
+    }
+    size_t total = 0;
+    for (char c : all)
+      if (c == '\n') ++total;
+    if (total > 120) {  // keep the last 120 lines
+      size_t cut = 0;
+      for (size_t i = 0; i < total - 120; ++i) cut = all.find('\n', cut) + 1;
+      all.erase(0, cut);
+    }
+    log_view_ = all;
   }
 
   // The renderer lost its textures (Android may drop the GL context while the app is in the background).
@@ -430,12 +457,22 @@ class App {
   void GoPage(Page p) {
     if (p != page_) Log("page: %s", kPageNames[p]);
     page_ = p;
-    drawer_open_ = false;
     scroll_reset_ = true;
     if (p == kDlc && !dlc_scanned_) ScanDlc();
     if (p == kSaves) ScanSaves();
     if (p == kTouch) ReadTouchLayout();
     if (p == kMods) mods_cat_ = -1, ModsReadAgain();  // S112 LAUNCHOPT: the MODS page's folders are read when it opens (launcher_revisit.inc); S112 MODSHOME: on its home
+    if (p == kLibrary) {  // the hub's cards show live counts: the folders are read when it opens, as the pages do
+      if (!dlc_scanned_) ScanDlc();
+      ScanSaves();
+      mods_summary_checked_ = {};
+    }
+  }
+
+  // The LIBRARY hub's pages: the hub itself and the five content pages it opens (a tab bar tap on LIBRARY
+  // returns to the hub; Back from a content page returns to the hub too).
+  static bool IsLibraryPage(Page p) {
+    return p == kLibrary || p == kGameFiles || p == kDlc || p == kMods || p == kWm30 || p == kSaves;
   }
 
   // ---------------------------------------------------------------- game files
@@ -631,24 +668,29 @@ class App {
   }
 
   // ---------------------------------------------------------------- the main page
-  // Portrait: the logo, PLAY and the sections on the black band below. Landscape: the band on the left (the PC
-  // launcher's sidebar) with the sections, the logo and PLAY on the right.
+  // Portrait: the logo, PLAY and three status cards on the black band below. Landscape: the band on the left (the PC
+  // launcher's sidebar) with the cards, the logo and PLAY on the right.
   void HomePage(ImVec2 size) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    static constexpr Page kItems[] = {kGameFiles, kGraphics, kTouch, kDlc, kMods, kWm30, kSaves, kHelp};
-    const int n = int(std::size(kItems));
-    // Landscape: the rows share the height (a phone on its side is ~410 dp tall).
-    const float row = landscape_ ? std::min(D(54), (safe_max_.y - safe_min_.y - D(36)) / float(n)) : D(54);
-    const float menu_px = std::min(D(30), row * 0.56f);
+    // Generals-shaped home (work/launcher-redesign-report.md): the hero, then three status cards (GAME FILES,
+    // MODS, UPDATES) — the sections live on the five tabs below, not in a row list. The cards are D(84) tall,
+    // D(10) apart; a phone on its side is ~410 dp tall, so in landscape they shrink to fit above the tab bar.
+    float card_h = D(84);
+    const float card_gap = D(10);
+    if (landscape_) {
+      const float avail = (safe_max_.y - TabBarHeight()) - safe_min_.y;
+      card_h = std::clamp((avail - 2 * card_gap) / 3, D(56), D(84));
+    }
+    const float cards_h = 3 * card_h + 2 * card_gap;
     theme::Panel band;
     ImVec2 hero_min, hero_max;  // where the logo and PLAY go
     if (landscape_) {
       band.x0 = 0, band.y0 = 0, band.h = size.y, band.straight_left = true;
       band.w = std::min(size.x * 0.46f, D(430)) + safe_min_.x;
       band.slant = std::min(band.h * 0.16f, band.w * 0.25f);
-      hero_min = ImVec2(band.w, safe_min_.y), hero_max = ImVec2(safe_max_.x, safe_max_.y);
+      hero_min = ImVec2(band.w, safe_min_.y), hero_max = ImVec2(safe_max_.x, safe_max_.y - TabBarHeight());
     } else {
-      const float list_h = row * n + D(28);
+      const float list_h = cards_h + D(100);
       band.x0 = 0, band.straight_left = true, band.h = list_h + (size.y - safe_max_.y) + D(48);
       band.y0 = size.y - band.h, band.w = size.x, band.slant = 0;
       hero_min = safe_min_, hero_max = ImVec2(safe_max_.x, band.y0);
@@ -673,18 +715,24 @@ class App {
     const bool apply = RestartSettingsChanged();
     const float apply_h = apply ? D(64) : 0;
     const float apply_extra = apply ? apply_h + D(10) + ImGui::GetTextLineHeight() : 0;
+    const float byline_extra = logo_px_.empty() ? 0 : D(22);  // the gold port byline under BY JARRODFENG
     const float logo_w =
-        std::min({hw - D(56), D(560), (hh - play_h - D(110) - apply_extra) * 1280.f / 617.f});
+        std::min({hw - D(56), D(560), (hh - play_h - D(110) - byline_extra - apply_extra) * 1280.f / 617.f});
     const float logo_h = logo_px_.empty() ? D(64) : logo_w * float(logo_h_ > 0 ? logo_h_ : 617) / float(logo_w_ > 0 ? logo_w_ : 1280);
-    const float block = logo_h + D(28) + play_h + D(14) + apply_extra + ImGui::GetTextLineHeight();
+    const float block = logo_h + D(28) + byline_extra + play_h + D(14) + apply_extra + ImGui::GetTextLineHeight();
     float y = hero_min.y + std::max(D(16), (hh - block) / 2);
     DrawLogo(dl, ImVec2(hero_min.x + hw / 2, y), logo_w);
     if (!logo_px_.empty()) {  // Session 81 (Jarrod): the byline where the PC launcher has it, under "2K14"
       const char* by = "BY JARRODFENG";
       const float px = D(15), cx = hero_min.x + hw / 2 - logo_w / 2 + logo_w * 0.655f;
       MenuText(dl, ImVec2(cx - MenuTextSize(px, by).x / 2, y + logo_h * 0.69f), px, IM_COL32(255, 255, 255, 150), by);
+      // The port is UnknuwProjects' own work, branded "Mod by UNKNUW": its name sits under Jarrod's, in the game's gold.
+      // Jarrod's byline stays — the recomp is his, and the BSD notice keeps his name.
+      const char* port = "MOD BY UNKNUW";
+      MenuText(dl, ImVec2(cx - MenuTextSize(D(13), port).x / 2, y + logo_h * 0.69f + D(20)), D(13),
+               IM_COL32(240, 161, 0, 230), port);
     }
-    y += logo_h + D(28);
+    y += logo_h + D(28) + byline_extra;
     if (SlantButton("PLAY", ImVec2(hero_min.x + (hw - play_w) / 2, y), ImVec2(play_w, play_h), !TronZipRunning(), D(44))) Play();
     y += play_h + D(14);
     if (apply) {
@@ -709,53 +757,59 @@ class App {
       ImGui::PopStyleColor();
     }
 
-    // The sections: rows on the band, each a little further left down the slant (the game's staircase).
-    const float top = landscape_ ? std::max(safe_min_.y + D(10), (size.y - row * n) / 2) : band.y0 + D(36);
-    const float left = landscape_ ? safe_min_.x + D(26) : safe_min_.x + D(26);
-    for (int i = 0; i < n; ++i) {
-      const float y0 = top + row * float(i), y1 = y0 + row, yc = (y0 + y1) / 2;
-      const float x_left = landscape_ ? band.Left(y0) : 0, x_right = landscape_ ? band.Right(y0) : size.x;
-      ImGui::SetCursorScreenPos(ImVec2(x_left, y0));
-      ImGui::PushID(i);
-      const bool pressed = ImGui::InvisibleButton("##nav", ImVec2(x_right - x_left, row));
-      ImGui::PopID();
-      const bool held = ImGui::IsItemActive();  // (S112 LAUNCHOPT review: HOME does not scroll; the page's drag state is not read here)
-      if (held || ImGui::IsItemFocused()) {  // the game's selection: the red parallelogram on the black band
-        const float r0 = landscape_ ? band.Right(y0) : size.x, r1 = landscape_ ? band.Right(y1) : size.x;
-        const ImVec2 bar[4] = {{x_left, y0}, {r0, y0}, {r1, y1}, {x_left, y1}};
-        dl->AddConvexPolyFilled(bar, 4, IM_COL32(203, 1, 0, held ? 255 : 120));
-      }
-      const float step = landscape_ ? band.Right(top) - band.Right(yc) : 0;
-      const ImVec2 at(left + D(8) - step * 0.0f, yc - menu_px / 2);
-      MenuText(dl, at, menu_px, IM_COL32_WHITE, kPageNames[kItems[i]]);
-      // A chevron at the row's right end: it opens.
-      const float cx = (landscape_ ? band.Right(yc) - band.slant * 0.15f : safe_max_.x) - D(30);
-      dl->AddTriangleFilled(ImVec2(cx, yc - D(8)), ImVec2(cx + D(9), yc), ImVec2(cx, yc + D(8)), IM_COL32(255, 255, 255, 200));
-      if (pressed) GoPage(kItems[i]);
+    // The cards: GAME FILES, MODS, UPDATES — each with a one-line summary of what is there (Generals' Home).
+    // Portrait: stacked on the band under the hero, below the band's leaning red edge. Landscape: stacked in
+    // the band on the left, the hero on the right.
+    const std::string game_summary = game_ok_ ? "Ready: " + GameName() : std::string("No game files yet");
+    std::string update_summary;
+    ImVec4 update_color = kDim;
+    switch (update_.state) {
+      case launcher::UpdateInfo::kChecking: update_summary = "Checking..."; break;
+      case launcher::UpdateInfo::kLatest: update_summary = "No newer release"; break;
+      case launcher::UpdateInfo::kFailed: update_summary = "Update check failed"; update_color = kBad; break;
+      case launcher::UpdateInfo::kAvailable:
+        update_summary = "New release: " + (update_.name.empty() ? update_.tag : update_.name);
+        update_color = kGood;
+        break;
+      default: update_summary = "Check for updates in LOGS AND UPDATES"; break;
     }
-    // The version: at the band's foot (portrait), the screen's bottom right (landscape).
+    const float cards_top = landscape_
+                                ? safe_min_.y + std::max(D(10), ((safe_max_.y - TabBarHeight()) - safe_min_.y - cards_h) / 2)
+                                : band.y0 + D(48);
+    const float card_x = safe_min_.x + D(16);
+    for (int i = 0; i < 3; ++i) {
+      const float y0 = cards_top + (card_h + card_gap) * float(i);
+      const float yc = y0 + card_h / 2;
+      const float x1 = landscape_ ? band.Right(yc) - D(16) : safe_max_.x - D(16);
+      if (i == 0) NavCard("GAME FILES", game_summary, game_ok_ ? kGood : kBad, kGameFiles, ImVec2(card_x, y0), x1 - card_x, card_h);
+      else if (i == 1) NavCard("MODS", ModsSummary(), kDim, kMods, ImVec2(card_x, y0), x1 - card_x, card_h);
+      else NavCard("UPDATES", update_summary, update_color, kHelp, ImVec2(card_x, y0), x1 - card_x, card_h);
+    }
+    // The version: at the band's foot (portrait), the screen's bottom right (landscape) — above the tab bar now.
+    const float foot_y = safe_max_.y - TabBarHeight() - ImGui::GetTextLineHeight() - D(8);
+    const float left = safe_min_.x + D(26);
     const float vx = landscape_ ? safe_max_.x - ImGui::CalcTextSize(kVersion).x - D(16) : left;
-    ImGui::SetCursorScreenPos(ImVec2(vx, safe_max_.y - ImGui::GetTextLineHeight() - D(8)));
+    ImGui::SetCursorScreenPos(ImVec2(vx, foot_y));
     ImGui::TextColored(ImVec4(1, 1, 1, 0.6f), "%s", kVersion);
     {  // Session 81 (Jarrod): across from the version, the same styling
       const char* credit = "Recomp by Jarrodfeng";
       const float cx = landscape_ ? left : safe_max_.x - ImGui::CalcTextSize(credit).x - D(16);
-      ImGui::SetCursorScreenPos(ImVec2(cx, safe_max_.y - ImGui::GetTextLineHeight() - D(8)));
+      ImGui::SetCursorScreenPos(ImVec2(cx, foot_y));
       ImGui::TextColored(ImVec4(1, 1, 1, 0.6f), "%s", credit);
     }
   }
 
-  // ---------------------------------------------------------------- a section: the header with the hamburger, then
-  // the page in a scrolling area (touch drags scroll it).
+  // ---------------------------------------------------------------- a section: the header with the page title, then
+  // the page in a scrolling area (touch drags scroll it). The tab bar below does the navigating now: the hamburger
+  // and its sidebar are gone (work/launcher-redesign-report.md).
   void SectionPage(ImVec2 size) {
     const float head = D(64);
-    const ImVec2 hb(safe_min_.x + D(6), safe_min_.y + D(6));
     // The black band reaches past the title (Jarrod: "TOUCH CONTROLS" / "LOGS AND UPDATES" ran past it); the title
     // shrinks when the screen is too narrow for it.
     theme::Panel band;
     band.x0 = 0, band.y0 = 0, band.h = safe_min_.y + head, band.straight_left = true;
     band.slant = band.h * 0.5f;
-    const float title_x = hb.x + D(64);
+    const float title_x = safe_min_.x + D(16);
     float title_px = D(32), title_w = MenuTextSize(title_px, kPageNames[page_]).x;
     const float room = size.x - title_x - band.slant - D(16);
     if (title_w > room) title_px *= room / title_w, title_w = room;
@@ -767,14 +821,6 @@ class App {
     dl->AddLine(ImVec2(0, band.h), ImVec2(band.w - band.slant, band.h), kLineRed, D(2));
     dl->AddLine(ImVec2(band.w, 0), ImVec2(band.w - band.slant, band.h), kLineRed, D(2));
 
-    // The hamburger: the sidebar with HOME and every section (Jarrod, 2026-10-28).
-    ImGui::SetCursorScreenPos(hb);
-    if (ImGui::InvisibleButton("##menu", ImVec2(D(52), D(52)))) drawer_open_ = true;
-    {
-      const bool held = ImGui::IsItemActive();
-      if (held) dl->AddRectFilled(hb, ImVec2(hb.x + D(52), hb.y + D(52)), IM_COL32(0, 0, 0, 120));
-      HamburgerIcon(dl, hb);
-    }
     MenuText(dl, ImVec2(title_x, safe_min_.y + (head - title_px) / 2), title_px, IM_COL32_WHITE, kPageNames[page_]);
 
     // The page: at most ~760 dp wide, centred (landscape gets wider pages, not a different layout).
@@ -782,7 +828,8 @@ class App {
     const float avail = safe_max_.x - safe_min_.x - 2 * pad;
     const float w = std::min(avail, max_w);
     const float x0 = safe_min_.x + pad + (avail - w) / 2;
-    float bottom_bar = (page_ == kWm30) ? D(92) : 0;
+    // The tab bar sits at the screen's foot, always: the page, its PLAY bar and APPLY & PLAY end above it.
+    float bottom_bar = TabBarHeight() + ((page_ == kWm30) ? D(92) : 0);
     const bool apply = page_ != kWm30 && RestartSettingsChanged();  // APPLY & PLAY at the foot (30 YEARS has its own PLAY bar)
     if (apply) bottom_bar += D(84);
     ImGui::SetCursorScreenPos(ImVec2(x0, band.h + D(8)));
@@ -799,81 +846,156 @@ class App {
       case kWm30: Wm30Page(); break;
       case kSaves: SavesPage(); break;
       case kHelp: HelpPage(); break;
+      case kLibrary: LibraryPage(); break;
       default: break;
     }
     ImGui::Dummy(ImVec2(1, D(24)));
     ImGui::EndChild();
     if (page_ == kWm30) Wm30Bar(ImVec2(x0, safe_max_.y - bottom_bar), w);
-    if (apply) ApplyPlayBar(ImVec2(x0, safe_max_.y - D(84)), w);
+    if (apply) ApplyPlayBar(ImVec2(x0, safe_max_.y - TabBarHeight() - D(84)), w);
   }
 
-  void HamburgerIcon(ImDrawList* dl, ImVec2 at) {
-    for (int i = 0; i < 3; ++i) {
-      const float ly = at.y + D(17) + D(9) * i;
-      dl->AddRectFilled(ImVec2(at.x + D(13), ly), ImVec2(at.x + D(39), ly + D(3)), IM_COL32_WHITE);
-    }
-  }
+  // The tab bar: HOME / GRAPHICS / CONTROLS / LIBRARY / HELP, always at the screen's foot (Generals-shaped:
+  // the five tabs never hide, so every section is one tap away — the hamburger and its sidebar are gone).
+  // The open tab wears the game's red parallelogram; the others are dim white on black.
+  float TabBarHeight() const { return D(56); }
 
-  // The sidebar the hamburger opens (Jarrod, 2026-10-28: "the burger menu actually opening a sidebar that would get you
-  // back to the other menus, home button at top"): a black band from the left like the PC launcher's page list, HOME on
-  // top, then every section; the open one a black bar with red text. A tap beside it, the hamburger again or Back
-  // closes it.
-  void Drawer(ImVec2 size) {
-    const float dt = std::min(ImGui::GetIO().DeltaTime, 0.05f);
-    drawer_t_ = std::clamp(drawer_t_ + (drawer_open_ ? dt : -dt) / 0.16f, 0.f, 1.f);
-    if (test_.drawer) drawer_t_ = 1;
-    if (drawer_t_ <= 0) return;
-    const float ease = 1 - (1 - drawer_t_) * (1 - drawer_t_);
-    ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(size);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::Begin("##drawer", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
-    ImGui::PopStyleVar();
+  void DrawTabBar(ImVec2 size) {
+    const float h = TabBarHeight();
+    const float y0 = safe_max_.y - h;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(ImVec2(0, 0), size, IM_COL32(0, 0, 0, int(160 * ease)));
-
-    static constexpr Page kItems[] = {kHome, kGameFiles, kGraphics, kTouch, kDlc, kMods, kWm30, kSaves, kHelp};
-    const int n = int(std::size(kItems));
-    const float w = std::min(D(330), size.x * 0.84f) + safe_min_.x, off = -(1 - ease) * w;
-    theme::Panel p;
-    p.x0 = off, p.y0 = 0, p.w = w, p.h = size.y, p.straight_left = true;
-    p.slant = std::min(size.y * 0.12f, w * 0.22f);
-    {  // the band: the game's near-black plate, flat, with a red rule on its leaning edge
-      const ImVec2 q[4] = {{p.x0, 0}, {p.x0 + p.w, 0}, {p.x0 + p.w - p.slant, size.y}, {p.x0, size.y}};
-      dl->AddConvexPolyFilled(q, 4, kGameBlack);
-      dl->AddLine(q[1], q[2], kLineRed, D(2));
+    dl->AddRectFilled(ImVec2(0, y0), ImVec2(size.x, size.y), kGameBlack);
+    dl->AddLine(ImVec2(0, y0), ImVec2(size.x, y0), kLineRed, D(2));
+    static constexpr Page kTabs[] = {kHome, kGraphics, kTouch, kLibrary, kHelp};
+    static constexpr const char* kTabNames[] = {"HOME", "GRAPHICS", "CONTROLS", "LIBRARY", "HELP"};
+    const int n = int(std::size(kTabs));
+    const float w = (safe_max_.x - safe_min_.x) / float(n);
+    float px = D(20);  // shrink the labels until the widest fits its cell (a narrow portrait phone)
+    for (;;) {
+      float widest = 0;
+      for (const char* t : kTabNames) widest = std::max(widest, MenuTextSize(px, t).x);
+      if (widest <= w - D(12) || px <= D(12)) break;
+      px -= 1;
     }
-    // The hamburger again, in the same place: it closes the sidebar.
-    const ImVec2 hb(off + safe_min_.x + D(6), safe_min_.y + D(6));
-    ImGui::SetCursorScreenPos(hb);
-    if (ImGui::InvisibleButton("##close", ImVec2(D(52), D(52)))) drawer_open_ = false;
-    HamburgerIcon(dl, hb);
-    const float top = safe_min_.y + D(72);
-    const float row = std::min(D(56), (safe_max_.y - top - D(12)) / float(n));
-    const float px = std::min(D(28), row * 0.55f);
     for (int i = 0; i < n; ++i) {
-      const float y0 = top + row * float(i), y1 = y0 + row, yc = (y0 + y1) / 2;
-      ImGui::SetCursorScreenPos(ImVec2(p.x0, y0));
+      const float x0 = safe_min_.x + w * float(i);
+      const Page tab = kTabs[i];
+      const bool on = tab == kLibrary ? IsLibraryPage(page_) : page_ == tab;
+      ImGui::SetCursorScreenPos(ImVec2(x0, y0));
       ImGui::PushID(i);
-      const bool pressed = ImGui::InvisibleButton("##item", ImVec2(p.Right(y1) - p.x0, row));
+      const bool pressed = ImGui::InvisibleButton("##tab", ImVec2(w, h));
       ImGui::PopID();
-      const bool on = page_ == kItems[i], held = ImGui::IsItemActive();
-      if (on || held) {  // the game's selection: the red parallelogram, white text on it
-        const ImVec2 bar[4] = {{p.x0, y0}, {p.Right(y0), y0}, {p.Right(y1), y1}, {p.x0, y1}};
+      const bool held = ImGui::IsItemActive();
+      if (on || held) {  // the game's selection: the red parallelogram, as on the home rows
+        const float sk = (h - D(12)) * 0.22f;
+        const ImVec2 bar[4] = {{x0 + D(4) + sk, y0 + D(6)}, {x0 + w - D(4), y0 + D(6)},
+                               {x0 + w - D(4) - sk, y0 + h - D(6)}, {x0 + D(4), y0 + h - D(6)}};
         dl->AddConvexPolyFilled(bar, 4, IM_COL32(203, 1, 0, on ? 255 : 120));
       }
-      const ImVec2 at(p.x0 + safe_min_.x + D(24), yc - px / 2);
-      MenuText(dl, at, px, IM_COL32_WHITE, kPageNames[kItems[i]]);
-      if (pressed && drawer_t_ >= 1) GoPage(kItems[i]);
+      const ImVec2 ts = MenuTextSize(px, kTabNames[i]);
+      MenuText(dl, ImVec2(x0 + (w - ts.x) / 2, y0 + (h - ts.y) / 2), px,
+               on ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 160), kTabNames[i]);
+      if (pressed) GoPage(tab);
     }
-    // A tap beside the band closes it.
-    if (p.x0 + p.w < size.x) {
-      ImGui::SetCursorScreenPos(ImVec2(p.x0 + p.w, 0));
-      if (ImGui::InvisibleButton("##outside", ImVec2(size.x - (p.x0 + p.w), size.y))) drawer_open_ = false;
+  }
+
+  // A Generals-shaped status card: a black plate with a red rule on top, an ALL CAPS title, a one-line summary
+  // under it, and the game's red chevron at the right end. A tap opens `page`. The caller places it (Home puts
+  // the cards on the band; the LIBRARY hub puts them in the scrolling page).
+  bool NavCard(const char* title, const std::string& summary, ImVec4 color, Page page, ImVec2 pos, float w, float h) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::SetCursorScreenPos(pos);
+    ImGui::PushID(title);
+    const bool pressed = ImGui::InvisibleButton("##card", ImVec2(w, h)) && !drag_cancelled_;
+    ImGui::PopID();
+    const bool held = ImGui::IsItemActive() && !drag_cancelled_;
+    dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), held ? IM_COL32(60, 8, 11, 255) : IM_COL32(18, 18, 19, 255));
+    dl->AddLine(pos, ImVec2(pos.x + w, pos.y), kLineRed, D(2));
+    const float px = D(24);
+    const ImVec2 ts = MenuTextSize(px, title);
+    MenuText(dl, ImVec2(pos.x + D(16), pos.y + D(10)), px, IM_COL32_WHITE, title);
+    ImGui::PushClipRect(ImVec2(pos.x + D(16), pos.y), ImVec2(pos.x + w - D(40), pos.y + h), true);
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + D(16), pos.y + D(10) + ts.y + D(4)));
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    ImGui::TextUnformatted(summary.c_str());
+    ImGui::PopStyleColor();
+    ImGui::PopClipRect();
+    const float cx = pos.x + w - D(30), cy = pos.y + h / 2;
+    dl->AddTriangleFilled(ImVec2(cx, cy - D(8)), ImVec2(cx + D(9), cy), ImVec2(cx, cy + D(8)), IM_COL32(255, 255, 255, 200));
+    if (pressed) GoPage(page);
+    return pressed;
+  }
+
+  // The LIBRARY hub's one-line summaries (the same wording the Home cards use, Generals' Home style).
+  std::string GameFilesSummary() const {
+    return game_ok_ ? "Ready: " + GameName() : std::string("No game files yet");
+  }
+
+  std::string DlcSummary() {
+    if (!dlc_scanned_) ScanDlc();
+    return packs_.empty() ? std::string("No packs")
+                          : std::to_string(packs_.size()) + (packs_.size() == 1 ? " pack" : " packs");
+  }
+
+  std::string Wm30Summary() {
+    if (!game_ok_) return "Choose your game files first";
+    EnsureWm30();
+    if (!wm30_.ok) return "The list could not be read";
+    return std::to_string(wm30_.matches.size()) + " matches";
+  }
+
+  std::string SavesSummary() const {
+    if (!save_exists_) return "No save yet";
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%d files, %.1f MB", save_files_, double(save_bytes_) / (1024.0 * 1024.0));
+    return buf;
+  }
+
+  // The MODS card's one line, in Generals' wording ("No mods" / "N installed"): the songs, superstars and
+  // logos in the player's folder, counted once per folder read (ModsReadAgain resets it, like the tron count).
+  // A song in both the new-songs folder and the library counts once (the same song by its file name).
+  std::string ModsSummary() {
+    if (mods_summary_checked_.time_since_epoch().count() == 0) {
+      mods_summary_checked_ = std::chrono::steady_clock::now();
+      std::error_code ec;
+      std::set<std::string> songs;
+      for (const fs::path& dir : {music::NewSongsDir(MusicMods()), musiclib::LibraryDir(MusicMods())})
+        for (const auto& e : fs::directory_iterator(dir, ec))
+          if (e.is_regular_file(ec) && music::IsSongFile(e.path())) songs.insert(U8(e.path().stem()));
+      mods_summary_total_ = int(songs.size());
+      for (const fs::path& dir : {uf_.root / "mods" / "superstars", LogoOriginalsDir()})
+        for (const auto& e : fs::directory_iterator(dir, ec))
+          if (e.is_regular_file(ec)) ++mods_summary_total_;
     }
-    ImGui::End();
+    return mods_summary_total_ == 0 ? std::string("No mods yet")
+                                     : std::to_string(mods_summary_total_) + " installed";
+  }
+  std::chrono::steady_clock::time_point mods_summary_checked_{};
+  int mods_summary_total_ = 0;
+
+  // 30 YEARS' list, read once from the game files (the page and the LIBRARY card share it).
+  void EnsureWm30() {
+    if (wm30_.loaded) return;
+    wm30_ = wwe2k14::wm30list::Load(files_reader_);
+    Wm30Lines();  // S112 LAUNCHOPT: each row's two lines, once
+    Log("30 years: %s (%zu matches)", wm30_.ok ? "ok" : wm30_.error.c_str(), wm30_.matches.size());
+  }
+
+  // The LIBRARY hub: GAME FILES, DLC, MODS, 30 YEARS and SAVES as cards with a live one-line summary each,
+  // so the player sees what is there before opening it (Generals' Home). The content pages are unchanged.
+  void LibraryPage() {
+    GroupTitle("LIBRARY");
+    auto card = [&](const char* title, const std::string& summary, ImVec4 color, Page page) {
+      const ImVec2 pos = ImGui::GetCursorScreenPos();
+      const float w = ImGui::GetContentRegionAvail().x;
+      NavCard(title, summary, color, page, pos, w, D(84));
+      ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + D(84) + D(10)));
+    };
+    card("GAME FILES", GameFilesSummary(), game_ok_ ? kGood : kBad, kGameFiles);
+    card("DLC", DlcSummary(), kDim, kDlc);
+    card("MODS", ModsSummary(), kDim, kMods);
+    card("30 YEARS", Wm30Summary(), kDim, kWm30);
+    card("SAVES", SavesSummary(), kDim, kSaves);
   }
 
   // Touch: a vertical drag scrolls the page and cancels the press it began on (ImGui has no touch scrolling); S112 SCROLLFEEL: the page
@@ -1431,6 +1553,8 @@ class App {
         });
     ImGui::PopStyleVar();
     GroupTitle("GRAPHICS DRIVER");
+    // Generals' driver picker: the phone's GPU sits next to the choice, as the info the choice is made on.
+    Note(("Your GPU: " + (GpuName().empty() ? std::string("not read yet") : GpuName()) + ".").c_str());
     if (Choice("YOUR PHONE'S OWN DRIVER  (default)", s_.driver.empty())) s_.driver.clear(), Save();
     for (size_t i = 0; i < std::size(kDrivers); ++i) {
       const auto& d = kDrivers[i];
@@ -1463,7 +1587,6 @@ class App {
       const driver_feed::GpuFamily family = driver_feed::DetectFamily(gpu);
       const int adreno_model = driver_feed::AdrenoModel(gpu);
       const int mali_model = driver_feed::MaliModel(gpu);
-      Note(("Your GPU: " + (gpu.empty() ? std::string("not read yet") : gpu) + ".").c_str());
       Note(driver_feed::FamilyNote(family, adreno_model, mali_model).c_str());
       const std::vector<driver_feed::FeedSource> sources =
           driver_feed::SourcesFor(family, adreno_model, mali_model);
@@ -2746,11 +2869,7 @@ class App {
       Note("Choose your game files first: the list comes from them.");
       return;
     }
-    if (!wm30_.loaded) {
-      wm30_ = wwe2k14::wm30list::Load(files_reader_);
-      Wm30Lines();  // S112 LAUNCHOPT: each row's two lines, once
-      Log("30 years: %s (%zu matches)", wm30_.ok ? "ok" : wm30_.error.c_str(), wm30_.matches.size());
-    }
+    EnsureWm30();  // the list, read once (the LIBRARY card shares it)
     if (!wm30_.ok) {
       ImGui::TextColored(kBad, "The list could not be read: %s", wm30_.error.c_str());
       return;
@@ -3000,6 +3119,18 @@ class App {
     if (Button("SHARE THE LAST GAME LOG")) ShareLogs();
     Note("Sends one .zip through Android's share menu (Discord, email...): a short report, the newest game log, its "
          "start-up record, the launcher's log and settings and this phone's check.");
+    // Generals' in-app log viewer: the launcher's own log, on the screen, newest at the bottom (the game log
+    // still goes in the report zip above). No Clear: a log the player deleted by accident cannot be re-read.
+    if (Button(log_view_on_ ? "HIDE THE LAUNCHER LOG" : "VIEW THE LAUNCHER LOG")) {
+      log_view_on_ = !log_view_on_;
+      if (log_view_on_) ReadLauncherLog();
+    }
+    if (log_view_on_) {
+      ImGui::BeginChild("##logview", ImVec2(0, D(260)), ImGuiChildFlags_Borders);
+      ImGui::TextWrapped("%s", log_view_.empty() ? "The launcher log is empty." : log_view_.c_str());
+      ImGui::EndChild();
+      Note("The launcher's own log, newest at the bottom. The game log goes in the report zip above.");
+    }
     SafeModeHelpUi();  // Session 95 (LADDER)
     DiagHelpUi();  // Session 95: DIAGNOSTIC RUN, above CHECK THIS PHONE
     if (Button("CHECK THIS PHONE")) RunCheck();
@@ -3098,6 +3229,8 @@ class App {
     if (update_.state != launcher::UpdateInfo::kChecking && Button("CHECK NOW")) CheckUpdate();
     GroupTitle("ABOUT");
     ImGui::Text("WWE 2K14 recompiled, %s", kVersion);
+    ImGui::Text("Recomp by Jarrodfeng.");
+    ImGui::Text("Mod by UNKNUW.");
     Note("A fan preservation project: the Xbox 360 game, recompiled to run natively. Free and non-commercial. It "
          "needs your own copy of the game; nothing from the game ships with the app. Not affiliated with WWE or 2K.");
   }
@@ -3792,6 +3925,36 @@ class App {
     RefreshIndonesianNote();
   }
 
+  // Before a play: the shipped pipeline seed (assets\shader_list.txt, copied by tools\android\build_apk.ps1)
+  // belongs in the game folder, where the game reads <game folder>\shader_list.txt. Copy the APK's copy there
+  // only when the destination is missing or differs; skip silently when this build has no seed.
+  void SeedBeforePlay() {
+    size_t seed_n = 0;
+    void* seed_bytes = SDL_LoadFile("shader_list.txt", &seed_n);
+    if (!seed_bytes)
+      if (const char* base = SDL_GetBasePath())
+        seed_bytes = SDL_LoadFile((std::string(base) + "shader_list.txt").c_str(), &seed_n);
+    if (!seed_bytes) return;  // this build ships no seed
+    const std::vector<uint8_t> seed(static_cast<const uint8_t*>(seed_bytes),
+                                    static_cast<const uint8_t*>(seed_bytes) + seed_n);
+    SDL_free(seed_bytes);
+    const fs::path root = IndonesianGameRoot();
+    if (root.empty()) return;  // a disc image (or no game folder): nothing to install into
+    const fs::path dst = root / "shader_list.txt";
+    std::error_code ec;
+    if (fs::is_regular_file(dst, ec)) {
+      std::ifstream in(dst, std::ios::binary);
+      const std::vector<uint8_t> cur((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      if (cur == seed) return;  // already installed
+    }
+    std::string err;
+    if (!indonesian::WriteFileAtomic(dst, seed, err).empty()) {
+      Log("seed: could not install shader_list.txt (%s)", err.c_str());
+      return;
+    }
+    Log("[wwe2k14][seed] installed %zu bytes", seed.size());
+  }
+
   void Play(int wm30 = -1) {
     if (mlib_ && mlib_->Busy()) {  // lane 297: the game never converts; PLAY waits for the bar
       ShowToast("Your songs are still being converted: PLAY when the bar is done", 5000);
@@ -3857,6 +4020,7 @@ class App {
     }
     Settings run = s_;
     IndonesianBeforePlay(run);  // (the game folder's string.pac for the language picked; a failed install plays in English this time)
+    SeedBeforePlay();  // (the shipped shader_list.txt into the game folder; silent when this build has no seed)
     std::vector<std::string> args = GameArgs(run, c);
     LogoSlotsBeforeRun(args);  // S113 LOGOSLOTS-F
     Save();
@@ -4240,8 +4404,6 @@ class App {
   ImVec2 safe_min_, safe_max_;
   bool drag_cancelled_ = false, slider_active_ = false;
   kinetic::WindowScroll scroll_;  // S112 SCROLLFEEL: the page's finger drag and fling (TouchScroll)
-  bool drawer_open_ = false;
-  float drawer_t_ = 0;  // 0 closed .. 1 open (the slide)
   uint64_t last_back_ = 0;
 
   std::string read_path_, address_, game_error_;
@@ -4278,6 +4440,8 @@ class App {
   bool resume_skip_precompile_ = false;  // v0.6.0: that resumed PLAY skips the precompile it just finished; a restart's PLAY does not
   int resume_wm30_ = -1, resume_frames_ = 0;
   launcher::UpdateInfo update_;
+  bool log_view_on_ = false;  // the launcher log is shown (HELP > PROBLEM REPORTS)
+  std::string log_view_;      // the log's tail, read when the viewer opens
   int up_stage_ = 0;  // Session 81: 0 offer, 1 downloading, 2 downloaded and checked (INSTALL)
   unsigned long long up_done_ = 0, up_total_ = 0;
   std::string up_error_;
@@ -4337,7 +4501,6 @@ TestSteps ParseTest(int argc, char** argv, int& win_w, int& win_h, float& scale)
     else if (a == "--frames") t.frames = std::max(1, std::atoi(argv[++i]));
     else if (a == "--scroll") t.scroll = float(std::atof(argv[++i]));
     else if (a == "--select") t.select = std::atoi(argv[++i]);
-    else if (a == "--drawer") t.drawer = std::atoi(argv[++i]) != 0;
     else if (a == "--music-play") t.music_play = std::atoi(argv[++i]);
     else if (a == "--mods-cat") t.mods_cat = std::atoi(argv[++i]);
     else if (a == "--music-busy") t.music_busy = true;

@@ -5,11 +5,32 @@
 // A Dear ImGui dialog on the game's own overlay (the perf overlay / check banner pattern: a rex::ui::ImGuiDialog
 // installed from wwe2k14_app.h::OnCreateDialogs), opened by the gear button in the Java overlay layer
 // (TouchOverlay.java's GearButton, top right). It looks like the game itself, not like a generic settings screen:
-// near-black plates (#0D0D0D), WWE red rules (#EB0A05 top and bottom of the header, #CB0100 for the selected row),
-// gold (#F0A100) for the render-scale fill, white bold all-caps headers with the game's 1 px black drop shadow,
-// and nothing rounded, beveled, or elevated (work/ui-design-language.md).
+// near-black plates (#0D0D0D), WWE red rules (#EB0A05 top and bottom of the header, #CB0100 for the selected row
+// and the open tab), gold (#F0A100) for the render-scale fill, white bold all-caps headers with the game's 1 px
+// black drop shadow, and nothing rounded, beveled, or elevated (work/ui-design-language.md).
 //
-// The panel writes through to the launcher's store, launcher_settings.json — the same file the phone launcher
+// Six tabs across the top (GRAPHICS, DRIVER, LANGUAGE, CONTROLS, MODS, STORAGE), one scrolling page each: the
+// open tab is solid WWE red, the rest near-black, with thin dark-red rules between them. Every section title is
+// the same construction - a full-width black plate with red rules top and bottom (the launcher's GroupTitle) -
+// and every group label is the same construction too - dim white text with a full-width dark-red rule under it.
+// One function, one colour, one spacing, applied to every heading without exception: that is what makes the
+// panel read as one system instead of a list of rows.
+//
+// The page scrolls two ways: drag the content itself (Black's DragScroll - a mostly-vertical drag scrolls, a
+// tap still taps, and the press must start inside the content rect, so dragging the scrollbar still works
+// exactly as before) or drag the scrollbar thumb. Both work; neither breaks the other.
+//
+// The panel follows the selected language: every label has an English and an Indonesian version, and the panel
+// switches the moment the language row is picked (Indonesian when the language is INDONESIAN, English
+// otherwise). The game itself does not switch until a restart - the LANGUAGE tab says so in plain words, and a
+// language change is shown as needing a restart in the footer. The panel is our own code, so its labels were
+// never translated by the game's GetString hook; translating them here is the only way they change.
+//
+// Every string the panel draws is plain ASCII (printable 0x20-0x7E). The in-game font is the SDK's default
+// (ProggyClean, glyphs 0x20-0x00FF only), so anything wider - the em-dash that used to render as "?" - is
+// written with a hyphen instead. Indonesian needs no wider glyphs.
+//
+// The panel writes through to the launcher's store, launcher_settings.json - the same file the phone launcher
 // reads and writes (mobile_settings.h). The launcher's flags win at launch (--wwe2k14_use_launcher_settings=false),
 // so writing to the game's own settings file instead would be silently discarded at the next launch. Every change
 // is saved at once, the launcher's way (no Apply step); what the change needs is written next to it:
@@ -21,7 +42,7 @@
 //
 // The RESTART button quits to the launcher with an extra asking it to come back; the launcher writes a one-shot
 // restart_play.txt marker and auto-PLAYs once at its start (ResumeAfterRestart in mobile_main.cpp, deleted before
-// it arms, so a refused PLAY can never loop) — see GameActivity.java / LauncherActivity.java.
+// it arms, so a refused PLAY can never loop) - see GameActivity.java / LauncherActivity.java.
 //
 // Touch, while the panel is open: the Java pad hides (TouchOverlay polls nativePanelOpen, the music-picker
 // contract), the menu touch is switched off for the panel's lifetime (touch_state::Enabled) so a finger reaches
@@ -43,6 +64,7 @@
 #include <rex/ui/imgui_drawer.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>  // DragScroll's ClearActiveID / InnerRect (Black's mechanism; ships with Dear ImGui)
 
 #include <algorithm>
 #include <atomic>
@@ -141,62 +163,85 @@ inline constexpr int kPanelDefaultResolution = 3;  // 720P
 
 struct PanelPreset {
   const char* name;
+  const char* name_id;  // the preset's name in Indonesian (the panel follows the language)
   const char* note;
+  const char* note_id;
   int resolution, draw_height, texture_filter;
   bool shadows, depth_of_field, film_grain;
   int crowd_density, frame_rate, fps_lock;
   bool sgsr;
 };
 inline constexpr PanelPreset kPanelPresets[] = {
-    {"LOW", "For weaker phones: the lightest settings, locked to 30 FPS.", 0, 480, 0, false, false, false, 50, 3, 30, true},
-    {"MEDIUM", "The usual look: 720p, all effects on, locked to 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
-    {"HIGH", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.", 1, 1080, 1, true, true, true, 100, 1, 60, true},
+    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 60 FPS.",
+     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 60 FPS.", 0, 480, 0, false, false, false, 50,
+     3, 60, true},
+    {"MEDIUM", "SEDANG", "The usual look: 720p, all effects on, locked to 60 FPS.",
+     "Tampilan biasa: 720p, semua efek aktif, dikunci 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
+    {"HIGH", "TINGGI", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.",
+     "Untuk HP yang lebih kuat: 1080p, filter 8x, dikunci 60 FPS.", 1, 1080, 1, true, true, true, 100, 1, 60,
+     true},
 };
 inline constexpr int kPanelPresetCount = int(std::size(kPanelPresets));
 
 struct PanelLanguage {
   const char* name;
+  const char* name_id;  // the language's name in Indonesian
   int id;
 };
-inline constexpr PanelLanguage kPanelLanguages[] = {{"AUTOMATIC", 0}, {"ENGLISH", 1}, {"GERMAN", 3},
-                                                    {"FRENCH", 4},    {"SPANISH", 5}, {"ITALIAN", 6},
-                                                    {"INDONESIAN", 16}};
+inline constexpr PanelLanguage kPanelLanguages[] = {{"AUTOMATIC", "OTOMATIS", 0},
+                                                    {"ENGLISH", "INGGRIS", 1},
+                                                    {"GERMAN", "JERMAN", 3},
+                                                    {"FRENCH", "PRANCIS", 4},
+                                                    {"SPANISH", "SPANYOL", 5},
+                                                    {"ITALIAN", "ITALIA", 6},
+                                                    {"INDONESIAN", "BAHASA INDONESIA", 16}};
 
 struct PanelFrameRate {
   const char* name;
+  const char* name_id;
   const char* note;
+  const char* note_id;
   int value;
 };
 inline constexpr PanelFrameRate kPanelFrameRates[] = {
-    {"STANDARD", "60 fps matches, 30 fps entrances", 0},
-    {"60FPS ENTRANCES", "60 fps everywhere", 1},
-    {"120FPS", "For stronger phones: the game runs at 120 fps while keeping real-time speed", 2},
-    {"30FPS (EXPERIMENTAL)", "For weaker phones: 30 fps everywhere, matches included", 3}};
+    {"STANDARD", "STANDAR", "60 fps matches, 30 fps entrances", "Match 60 fps, entrance 30 fps", 0},
+    {"60FPS ENTRANCES", "60FPS ENTRANCES", "60 fps everywhere", "60 fps di mana-mana", 1},
+    {"120FPS", "120FPS", "For stronger phones: the game runs at 120 fps while keeping real-time speed",
+     "Untuk HP yang lebih kuat: game berjalan 120 fps dengan kecepatan tetap real-time", 2},
+    {"30FPS (EXPERIMENTAL)", "30FPS (EKSPERIMENTAL)", "For weaker phones: 30 fps everywhere, matches included",
+     "Untuk HP yang lebih lemah: 30 fps di mana-mana, termasuk match", 3}};
 
 struct PanelFpsLock {
   const char* name;
+  const char* name_id;
   const char* note;
+  const char* note_id;
   int value;
 };
 inline constexpr PanelFpsLock kPanelFpsLocks[] = {
-    {"OFF", "No lock: FRAME RATE decides.", 0},
-    {"30 FPS", "Steadiest on a weak phone: 30 pictures a second.", 30},
-    {"60 FPS", "The usual 60.", 60},
-    {"120 FPS", "For 120 Hz screens: 120 pictures a second.", 120},
+    {"OFF", "MATI", "No lock: FRAME RATE decides.", "Tanpa kunci: FRAME RATE yang menentukan.", 0},
+    {"30 FPS", "30 FPS", "Matches run at 30 frames a second, even when the phone could run faster.",
+     "Match berjalan 30 frame per detik, walau HP sanggup lebih cepat.", 30},
+    {"60 FPS", "60 FPS", "Matches run at 60 frames a second.", "Match berjalan 60 frame per detik.", 60},
+    {"120 FPS", "120 FPS", "For 120 Hz screens: 120 pictures a second.",
+     "Untuk layar 120 Hz: 120 gambar per detik.", 120},
 };
 
 // The bundled drivers the launcher offers (mobile_settings.h kDrivers). Imported (user:) drivers are shown, not
 // switched, here: their folders live in the app's internal storage and are picked in the launcher.
 struct PanelDriver {
   const char* file;
-  const char* name;
+  const char* name;  // a product name: the same in both languages
   const char* note;
+  const char* note_id;
 };
 inline constexpr PanelDriver kPanelDrivers[] = {
     {"libvulkan_freedreno.so", "TURNIP (Mesa 26.2.5)",
-     "Snapdragon phones: Adreno 6xx, 7xx and 8xx."},
+     "Snapdragon phones: Adreno 6xx, 7xx and 8xx.",
+     "HP Snapdragon: Adreno 6xx, 7xx dan 8xx."},
     {"libvulkan_panfrost.so", "PANVK (Mesa 27, experimental)",
-     "Exynos, MediaTek and Tensor phones with a Mali GPU (G52 to G720), Android 12 or newer."},
+     "Exynos, MediaTek and Tensor phones with a Mali GPU (G52 to G720), Android 12 or newer.",
+     "HP Exynos, MediaTek dan Tensor dengan GPU Mali (G52 sampai G720), Android 12 atau lebih baru."},
 };
 
 inline int PanelResolutionIndex(int resolution, int draw_height) {
@@ -237,7 +282,7 @@ inline bool FpsLockShown(int preset_index, int lock_value) {
 // launcher_settings.json lives in the WWE 2K14 folder (GameActivity sets WWE2K14_FILES_DIR to it before SDL
 // starts; the launcher's FilesDir is the same folder since the storage move). A --wwe2k14_settings_file flag
 // (tests, dev builds) wins when set. The file is edited by text splice (gfxs::SetInt / SetString, the game's own
-// menu's way), so a save keeps every key the panel does not own — including keys the launcher adds later.
+// menu's way), so a save keeps every key the panel does not own - including keys the launcher adds later.
 inline std::filesystem::path LauncherSettingsPath() {
   // One shared helper (gfx_settings.h): the flag wins, then WWE2K14_FILES_DIR, then the default path.
   return gfxs::LauncherSettingsPath(rex::cvar::GetFlagByName("wwe2k14_settings_file"));
@@ -395,6 +440,7 @@ struct State {
   bool was_open = false;
   bool menu_touch_was_on = true;
   bool confirming_restart = false;
+  int tab = 0;  // the open tab: 0 GRAPHICS, 1 DRIVER, 2 LANGUAGE, 3 CONTROLS, 4 MODS, 5 STORAGE
   bool gate_installed = false;
   bool gate_draining = false;  // closed, but the gate stays in until what was held is let go (see OnClosed)
   void (*prev_pad_filter)(rex::input::X_INPUT_STATE*) = nullptr;
@@ -427,8 +473,8 @@ inline bool StickDeflected(const rex::input::X_INPUT_STATE* s) {
 // The pad gate, in the music picker's slot (input_script.h g_picker_pad_filter, run after every other pad
 // filter on player 1's reads). While the panel is open the game gets an idle pad: a button pressed to work the
 // panel must not also act in the match or the menu behind it. On close, what was held at the close stays hidden
-// until it is let go (the picker's release latch, S1), sticks included. The previous filter — the picker's, when
-// the panel opened over it — is given back at the close.
+// until it is let go (the picker's release latch, S1), sticks included. The previous filter - the picker's, when
+// the panel opened over it - is given back at the close.
 inline void PanelPadGate(rex::input::X_INPUT_STATE* s) {
   if (!s) return;
   if (PanelIsOpen()) {
@@ -460,7 +506,7 @@ inline void PanelPadGate(rex::input::X_INPUT_STATE* s) {
 
 // Leaving LOW the launcher's way (mobile_main.cpp LeaveLow): the crowd LOW moved is given back if it is
 // still LOW's own value (70% start or 50% preset), then the tier changes. Picking LOW itself remembers
-// nothing — the remember happens in the preset row, before ApplyPreset overwrites the crowd.
+// nothing - the remember happens in the preset row, before ApplyPreset overwrites the crowd.
 inline void LeaveLow(State& s, int tier) {
   Values& v = s.cur;
   if (v.quality_tier == 1 && s.low_prev_crowd >= 0 && (v.crowd_density == 70 || v.crowd_density == 50)) {
@@ -588,15 +634,76 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     ImGui::PopStyleColor(16);
   }
 
-  // A section title in all caps, with the tab dark-red rule under it.
+  // A section title: the launcher's GroupTitle (mobile_main.cpp) in panel coordinates - a full-width black
+  // plate with red rules top and bottom, white all-caps text with the 1 px black drop shadow, 12xscale of left
+  // padding, 10xscale of space above and 8xscale below. The same construction for every section, so every
+  // title sits on the same vertical edge. The old SectionTitle drew its rule only as wide as the text, so the
+  // rule's length changed with every title and the eye found no edge.
   static void SectionTitle(const char* text, float scale) {
-    ImGui::Spacing();
-    ImGui::Text("%s", text);
+    ImGui::Dummy(ImVec2(1, 10.0f * scale));
+    const float h = ImGui::GetFontSize() + 12.0f * scale;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-    dl->AddLine(ImVec2(a.x, b.y + 3.0f * scale), ImVec2(b.x, b.y + 3.0f * scale), IM_COL32(123, 12, 16, 255),
-                2.0f * scale);
-    ImGui::Spacing();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(0, 0, 0, 245));
+    dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + w, p.y), IM_COL32(214, 0, 0, 255), 2.0f * scale);
+    dl->AddLine(ImVec2(p.x, p.y + h), ImVec2(p.x + w, p.y + h), IM_COL32(214, 0, 0, 255), 2.0f * scale);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + 12.0f * scale + 1.0f, p.y + 6.0f * scale + 1.0f),
+                IM_COL32(0, 0, 0, 255), text);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + 12.0f * scale, p.y + 6.0f * scale),
+                IM_COL32(255, 255, 255, 255), text);
+    ImGui::Dummy(ImVec2(1, h + 8.0f * scale));
+  }
+
+  // A group label inside a section (PRESET, QUALITY, ...): Black's Section() translated to WWE colours - dim
+  // white text (white at 0.85 alpha, the game's way of dimming) with a full-width thin rule in tab dark red
+  // (#7B0C10) under it and 0.2 em of space below. One function, one look: this replaces the bare ImGui::Text
+  // labels, which were a second, unstyled title level with no rule and no spacing rule.
+  static void GroupLabel(const char* text, float scale) {
+    ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.3f));
+    ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "%s", text);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 a = ImGui::GetItemRectMin();
+    const float right = a.x + ImGui::GetContentRegionAvail().x;
+    dl->AddLine(ImVec2(a.x, ImGui::GetItemRectMax().y + 2.0f * scale),
+                ImVec2(right, ImGui::GetItemRectMax().y + 2.0f * scale), IM_COL32(123, 12, 16, 255),
+                1.0f * scale);
+    ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.2f));
+  }
+
+  // Drag the content to scroll it (Black-Android's menu.cpp DragScroll, with THPS4's mostly-vertical
+  // engagement so a sideways slider drag never becomes a scroll). Called once per frame right after
+  // BeginChild, before any row is drawn. The press must start inside the content rect (InnerRect excludes
+  // the scrollbar strip), so a press that starts on the scrollbar thumb never reaches this code and the
+  // scrollbar drags exactly as before. Past half an em the press is the scroll's, so the row or slider it
+  // came down on is not clicked: ClearActiveID releases it, and the glide carries on after the finger lifts.
+  static void DragScroll(float em) {
+    constexpr float kFriction = 6.0f;  // of the glide's speed lost a second
+    static bool dragging = false;
+    static float glide = 0;  // pixels a second
+    ImGuiIO& io = ImGui::GetIO();
+    // the rows, not the scrollbar beside them: that drags as it always did
+    bool inside = ImGui::GetCurrentWindow()->InnerRect.Contains(io.MouseClickedPos[0]);
+    if (ImGui::IsMouseClicked(0)) {
+      dragging = false;
+      glide = 0;
+    }
+    if (ImGui::IsMouseDown(0) && inside) {
+      const ImVec2 delta = ImGui::GetMouseDragDelta(0);
+      if (!dragging && std::fabs(delta.y) > em * 0.5f && std::fabs(delta.y) > std::fabs(delta.x)) dragging = true;
+      if (!dragging) return;
+      ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
+      if (io.DeltaTime > 0) glide = (glide - io.MouseDelta.y / io.DeltaTime) * 0.5f;  // smoothed over frames
+      ImGui::ClearActiveID();
+      return;
+    }
+    dragging = false;
+    if (std::fabs(glide) < em) {
+      glide = 0;
+      return;
+    }
+    ImGui::SetScrollY(ImGui::GetScrollY() + glide * io.DeltaTime);
+    glide *= std::max(0.0f, 1.0f - kFriction * io.DeltaTime);
   }
 
   // Dim helper text (white at low alpha, the game's way of dimming).
@@ -627,6 +734,36 @@ class Panel final : public rex::ui::ImGuiDialog { public:
   // One toggle row. Returns true when the player flipped it.
   static bool ToggleRow(const char* label, bool* value) { return ImGui::Checkbox(label, value); }
 
+  // The tab row across the top (the launcher drawer's pattern, not an ImGui tab bar): six equal full-width
+  // buttons, the open tab solid WWE red (#CB0100) with white text, the rest near-black (#121213) with white
+  // text at 0.85 alpha, thin dark-red rules in the gaps between them. No rounded corners anywhere.
+  void DrawTabs(State& s, float scale, bool ind) {
+    static const char* kTabEn[] = {"GRAPHICS", "DRIVER", "LANGUAGE", "CONTROLS", "MODS", "STORAGE"};
+    static const char* kTabId[] = {"GRAFIS", "DRIVER", "BAHASA", "KONTROL", "MOD", "PENYIMPANAN"};
+    const float gap = 2.0f * scale;
+    const float w = (ImGui::GetContentRegionAvail().x - gap * 5) / 6;
+    const float h = 44.0f * scale;
+    const ImVec2 row = ImGui::GetCursorScreenPos();
+    for (int i = 0; i < 6; ++i) {
+      if (i > 0) ImGui::SameLine(0.0f, gap);
+      const bool sel = s.tab == i;
+      ImGui::PushStyleColor(ImGuiCol_Button, sel ? IM_COL32(203, 1, 0, 255) : IM_COL32(18, 18, 19, 255));
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(203, 1, 0, 255));
+      ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(123, 12, 16, 255));
+      ImGui::PushStyleColor(ImGuiCol_Text,
+                            sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 217));
+      if (ImGui::Button(ind ? kTabId[i] : kTabEn[i], ImVec2(w, h))) s.tab = i;
+      ImGui::PopStyleColor(4);
+    }
+    // thin dark-red rules in the gaps between the tabs
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (int i = 1; i < 6; ++i) {
+      const float x = row.x + float(i) * (w + gap) - gap * 0.5f;
+      dl->AddLine(ImVec2(x, row.y), ImVec2(x, row.y + h), IM_COL32(123, 12, 16, 255), 1.0f * scale);
+    }
+    ImGui::Dummy(ImVec2(1, 8.0f * scale));
+  }
+
   void Draw(ImGuiIO& io, State& s) {
     Values& cur = s.cur;
     const float scale = std::max(1.0f, io.DisplaySize.y / 720.0f);
@@ -646,10 +783,22 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       return;
     }
     ImGui::SetWindowFontScale(1.0f * scale);
-    DrawHeader(scale);
+    const bool ind = cur.language == 16;  // the panel follows the picked language at once
+    DrawHeader(scale, ind ? "PENGATURAN" : "SETTINGS");
+    DrawTabs(s, scale, ind);
     const float footer_h = 92.0f * scale;
-    if (ImGui::BeginChild("##wwe2k14_settings_body", ImVec2(0, -footer_h), false)) DrawBody(s, scale);
+    // A thumb a finger can actually take (Black's menu.cpp): wider than the default, square, with a
+    // minimum grab size - pushed around the scrolling child only.
+    const float em = ImGui::GetFontSize();
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, em * 1.4f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, em * 2.5f);
+    if (ImGui::BeginChild("##wwe2k14_settings_body", ImVec2(0, -footer_h), false)) {
+      DragScroll(em);  // drag the content to scroll; the scrollbar still drags as before
+      DrawBody(s, scale);
+    }
     ImGui::EndChild();
+    ImGui::PopStyleVar(3);
     DrawFooter(s, scale);
     ImGui::End();
     PopPanelStyle();
@@ -657,7 +806,7 @@ class Panel final : public rex::ui::ImGuiDialog { public:
 
   // The header: a black plate with a red rule top and bottom and the title in white caps with the game's 1 px
   // black drop shadow. No logo: the WWE 2K14 lockup is the game's title art, not launcher chrome.
-  static void DrawHeader(float scale) {
+  static void DrawHeader(float scale, const char* title) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 mn = ImGui::GetWindowPos();
     const float width = ImGui::GetWindowWidth();
@@ -665,7 +814,6 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     dl->AddLine(ImVec2(mn.x, mn.y + 1.0f), ImVec2(mn.x + width, mn.y + 1.0f), IM_COL32(235, 10, 5, 255), rule);
     ImGui::SetWindowFontScale(1.35f * scale);
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const char* title = "SETTINGS";
     dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 255),
                 title);
     ImGui::Text("%s", title);
@@ -678,31 +826,39 @@ class Panel final : public rex::ui::ImGuiDialog { public:
   void DrawBody(State& s, float scale) {
     Values& cur = s.cur;
     const int preset = PresetMatch(cur);
+    switch (std::clamp(s.tab, 0, 5)) {
+      case 0:
+        DrawTextureFilter(s, scale);
+        DrawGraphics(s, scale, preset);
+        break;
+      case 1: DrawDriver(s, scale); break;
+      case 2: DrawLanguage(s, scale); break;
+      case 3: DrawTouch(s, scale); break;
+      case 4: DrawMods(s, scale); break;
+      default: DrawStorage(s, scale); break;
+    }
+  }
 
-    // The one live setting, first and on its own: texture filtering changes at once, no restart.
-    ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "APPLIES AT ONCE");
-    Note("Texture filtering changes right away — no restart.");
-    SectionTitle("TEXTURE FILTERING", scale);
+  // The one live setting, first and on its own: texture filtering changes at once, no restart.
+  void DrawTextureFilter(State& s, float scale) {
+    Values& cur = s.cur;
+    const bool ind = cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
+    ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "%s", T("APPLIES AT ONCE", "LANGSUNG BERLAKU"));
+    Note("%s", T("Texture filtering changes right away - no restart.",
+                 "Filter tekstur langsung berubah - tanpa restart."));
+    SectionTitle(T("TEXTURE FILTERING", "FILTER TEKSTUR"), scale);
     static const char* kFilterNames[] = {"STANDARD", "8X", "16X"};
+    static const char* kFilterNamesId[] = {"STANDAR", "8X", "16X"};
     for (int i = 0; i < 3; ++i) {
-      if (ChoiceRow(kFilterNames[i], cur.texture_filter == i, scale) && cur.texture_filter != i) {
+      const char* name = ind ? kFilterNamesId[i] : kFilterNames[i];
+      if (ChoiceRow(name, cur.texture_filter == i, scale) && cur.texture_filter != i) {
         cur.texture_filter = i;
         ApplyTextureFilterLive(i);
         SaveInt("texture_filter", i);
         REXLOG_INFO("[wwe2k14][panel] texture filtering %s (live)", kFilterNames[i]);
       }
     }
-
-    ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "APPLIES AFTER RESTART");
-    Note("Everything below takes effect when the game restarts.");
-    if (cur.render_percent != s.opened.render_percent || EffectiveDrawHeight(cur) != EffectiveDrawHeight(s.opened))
-      Note("The render scale changed: shaders prepare once before the game starts.");
-    DrawGraphics(s, scale, preset);
-    DrawDriver(s, scale);
-    DrawLanguage(s, scale);
-    DrawTouch(s, scale);
-    DrawMods(s, scale);
-    DrawStorage(s, scale);
   }
 
   // One per-meter toggle row: the bit in the saved selection, applied live (the overlay reads the
@@ -718,13 +874,23 @@ class Panel final : public rex::ui::ImGuiDialog { public:
 
   void DrawGraphics(State& s, float scale, int preset) {
     Values& cur = s.cur;
-    SectionTitle("GRAPHICS", scale);
+    const bool ind = cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
+    ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "%s",
+                       T("APPLIES AFTER RESTART", "BERLAKU SETELAH RESTART"));
+    Note("%s", T("Everything below takes effect when the game restarts.",
+                 "Semua di bawah ini berlaku saat game di-restart."));
+    if (cur.render_percent != s.opened.render_percent || EffectiveDrawHeight(cur) != EffectiveDrawHeight(s.opened))
+      Note("%s", T("The render scale changed: shaders prepare once before the game starts.",
+                   "Skala render berubah: shader disiapkan sekali sebelum game dimulai."));
+    SectionTitle(T("GRAPHICS", "GRAFIS"), scale);
 
-    ImGui::Text("PRESET");
+    GroupLabel(T("PRESET", "PRESET"), scale);
     for (int i = 0; i < kPanelPresetCount; ++i) {
       // The launcher highlights a preset only when a tier is chosen (AUTO shows instead); the match is the
       // same PresetMatch.
-      if (ChoiceRow(kPanelPresets[i].name, preset == i && cur.quality_tier != 0, scale)) {
+      if (ChoiceRow(ind ? kPanelPresets[i].name_id : kPanelPresets[i].name, preset == i && cur.quality_tier != 0,
+                    scale)) {
         if (i == 0) {  // LOW: the crowd it moves is given back on the way out if untouched
           if (cur.quality_tier != 1) s.low_prev_crowd = cur.crowd_density;
         } else {
@@ -737,18 +903,22 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       }
     }
     if (preset < 0 && cur.quality_tier != 0)
-      Note("CUSTOM: your settings don't match a preset. Pick one to apply it.");
+      Note("%s", T("CUSTOM: your settings don't match a preset. Pick one to apply it.",
+                   "KUSTOM: pengaturanmu tidak cocok dengan preset mana pun. Pilih satu untuk menerapkannya."));
     else if (preset >= 0)
-      Note("%s", kPanelPresets[preset].note);
+      Note("%s", ind ? kPanelPresets[preset].note_id : kPanelPresets[preset].note);
 
-    ImGui::Text("QUALITY");
+    GroupLabel(T("QUALITY", "KUALITAS"), scale);
     static const char* kTierNames[] = {"AUTO", "LOW", "STANDARD"};
+    static const char* kTierNamesId[] = {"OTOMATIS", "RENDAH", "STANDAR"};
     for (int i = 0; i < 3; ++i) {
-      if (ChoiceRow(kTierNames[i], cur.quality_tier == i, scale) && cur.quality_tier != i) LeaveLow(s, i);
+      if (ChoiceRow(ind ? kTierNamesId[i] : kTierNames[i], cur.quality_tier == i, scale) &&
+          cur.quality_tier != i)
+        LeaveLow(s, i);
     }
-    Note("AUTO is LOW on this phone for now.");
+    Note("%s", T("AUTO is LOW on this phone for now.", "OTOMATIS berarti RENDAH di HP ini untuk sekarang."));
 
-    ImGui::Text("RESOLUTION");
+    GroupLabel(T("RESOLUTION", "RESOLUSI"), scale);
     for (int i = 0; i < kPanelResolutionCount; ++i) {
       if (ChoiceRow(kPanelResolutions[i].name, cur.resolution == i, scale) && cur.resolution != i) {
         cur.resolution = i;
@@ -761,11 +931,12 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       }
     }
     if (cur.render_percent != 0)
-      Note("The render scale below overrides this row until a preset or a resolution is picked.");
+      Note("%s", T("The render scale below overrides this row until a preset or a resolution is picked.",
+                   "Skala render di bawah mengesampingkan baris ini sampai preset atau resolusi dipilih."));
 
     // The render-scale slider (work/graphics-slider-spec.md): 50-400%, 5% steps, 100% = 720 lines. Dragging it
     // writes the override, so the preset row above shows CUSTOM.
-    ImGui::Text("RENDER SCALE");
+    GroupLabel(T("RENDER SCALE", "SKALA RENDER"), scale);
     {
       int pct = s.slider_percent;
       char label[64];
@@ -782,54 +953,63 @@ class Panel final : public rex::ui::ImGuiDialog { public:
         }
       }
       if (ImGui::IsItemDeactivatedAfterEdit()) SaveInt("render_percent", cur.render_percent);
-      Note("One step is 64x36 px at 16:9 (80x36 on a 1080x2400 phone in fill).");
-      Note("Applies on restart; shaders prepare once before the game starts.");
+      Note("%s", T("One step is 64x36 px at 16:9 (80x36 on a 1080x2400 phone in fill).",
+                   "Satu langkah 64x36 px di 16:9 (80x36 di HP 1080x2400 saat fill)."));
+      Note("%s", T("Applies on restart; shaders prepare once before the game starts.",
+                   "Berlaku setelah restart; shader disiapkan sekali sebelum game dimulai."));
     }
 
-    ImGui::Text("FRAME RATE");
+    GroupLabel(T("FRAME RATE", "FRAME RATE"), scale);
     for (const PanelFrameRate& f : kPanelFrameRates) {
-      if (ChoiceRow(f.name, cur.frame_rate == f.value, scale) && cur.frame_rate != f.value) {
+      if (ChoiceRow(ind ? f.name_id : f.name, cur.frame_rate == f.value, scale) && cur.frame_rate != f.value) {
         cur.frame_rate = f.value;
         SaveInt("frame_rate", f.value);
       }
     }
     for (const PanelFrameRate& f : kPanelFrameRates)
-      if (cur.frame_rate == f.value) Note("%s", f.note);
+      if (cur.frame_rate == f.value) Note("%s", ind ? f.note_id : f.note);
 
-    ImGui::Text("FPS LOCK");
+    GroupLabel(T("FPS LOCK", "KUNCI FPS"), scale);
     for (const PanelFpsLock& l : kPanelFpsLocks) {
       if (!FpsLockShown(preset, l.value)) continue;
-      if (ChoiceRow(l.name, cur.fps_lock == l.value, scale) && cur.fps_lock != l.value) {
+      if (ChoiceRow(ind ? l.name_id : l.name, cur.fps_lock == l.value, scale) && cur.fps_lock != l.value) {
         cur.fps_lock = l.value;
         SaveInt("fps_lock", l.value);
       }
     }
     if (preset == 0 && !FpsLockShown(preset, cur.fps_lock))
-      Note("LOW offers 30 and 60 only: the lock stays %d until another preset is picked.", cur.fps_lock);
+      Note(T("LOW offers 30 and 60 only: the lock stays %d until another preset is picked.",
+             "RENDAH hanya menyediakan 30 dan 60: kunci tetap %d sampai preset lain dipilih."),
+           cur.fps_lock);
     else
       for (const PanelFpsLock& l : kPanelFpsLocks)
-        if (cur.fps_lock == l.value) Note("%s", l.note);
-    Note("Caps the frame rate so it holds steady instead of swinging. Takes effect when the game starts.");
+        if (cur.fps_lock == l.value) Note("%s", ind ? l.note_id : l.note);
+    Note("%s", T("Caps the frame rate so it holds steady instead of swinging. Takes effect when the game starts.",
+                 "Membatasi frame rate supaya stabil, tidak naik-turun. Berlaku saat game dimulai."));
 
-    if (ToggleRow("SGSR UPSCALING", &cur.sgsr)) SaveBool("sgsr", cur.sgsr);
-    Note("Upscales the rendered picture to the screen.");
+    if (ToggleRow(T("SGSR UPSCALING", "SGSR UPSCALING"), &cur.sgsr)) SaveBool("sgsr", cur.sgsr);
+    Note("%s", T("Upscales the rendered picture to the screen.", "Memperbesar gambar render ke layar."));
 
-    ImGui::Text("SCREEN SHAPE");
+    GroupLabel(T("SCREEN SHAPE", "BENTUK LAYAR"), scale);
     if (ChoiceRow("16:9", cur.aspect == 0, scale) && cur.aspect != 0) {
       cur.aspect = 0;
       SaveInt("aspect", 0);
     }
-    if (ChoiceRow("FILL THE SCREEN", cur.aspect == 1, scale) && cur.aspect != 1) {
+    if (ChoiceRow(T("FILL THE SCREEN", "ISI LAYAR"), cur.aspect == 1, scale) && cur.aspect != 1) {
       cur.aspect = 1;
       SaveInt("aspect", 1);
     }
-    Note("Fill widens the view without stretching it. Still new: watch the far edges for anything popping in and out. Menus stay 16:9.");
+    Note("%s", T("Fill widens the match view without stretching it. Menus fill the screen, stretched to fit. "
+                 "Still new: watch the far edges for anything popping in and out.",
+                 "Fill melebarkan tampilan match tanpa meregangkannya. Menu memenuhi layar, diregangkan "
+                 "mengikuti layar. Masih baru: perhatikan pinggir layar, mungkin ada yang muncul-hilang."));
 
-    ImGui::Text("EFFECTS");
-    if (ToggleRow("SHADOWS", &cur.shadows)) SaveBool("shadows", cur.shadows);
-    if (ToggleRow("DEPTH OF FIELD", &cur.depth_of_field)) SaveBool("depth_of_field", cur.depth_of_field);
-    if (ToggleRow("VINTAGE LOOK (RETRO ARENAS)", &cur.film_grain)) SaveBool("film_grain", cur.film_grain);
-    ImGui::Text("CROWD DENSITY");
+    GroupLabel(T("EFFECTS", "EFEK"), scale);
+    if (ToggleRow(T("SHADOWS", "BAYANGAN"), &cur.shadows)) SaveBool("shadows", cur.shadows);
+    if (ToggleRow(T("DEPTH OF FIELD", "DEPTH OF FIELD"), &cur.depth_of_field)) SaveBool("depth_of_field", cur.depth_of_field);
+    if (ToggleRow(T("VINTAGE LOOK (RETRO ARENAS)", "TAMPILAN VINTAGE (ARENA RETRO)"), &cur.film_grain))
+      SaveBool("film_grain", cur.film_grain);
+    GroupLabel(T("CROWD DENSITY", "KEPADATAN PENONTON"), scale);
     {
       int crowd = cur.crowd_density;
       if (ImGui::SliderInt("##crowd", &crowd, 0, 100, "%d%%")) {
@@ -838,43 +1018,54 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       }
       if (ImGui::IsItemDeactivatedAfterEdit()) SaveInt("crowd_density", cur.crowd_density);
     }
-    Note("100% is the normal look; 0% is an empty arena.");
+    // ("100%%": a bare % in a Note format string is a conversion - the old "100%" read a vararg that was
+    // never passed. Both languages escape it.)
+    Note("%s", T("100%% is the normal look; 0%% is an empty arena.",
+                 "100%% tampilan normal; 0%% arena kosong."));
 
     // The performance overlay, here with the graphics settings (next to the frame rate and the lock):
     // it applies at once, not on restart, so the rows say so. The mode is the master switch (OFF =
     // all off, LIGHT/VERBOSE = the saved meter selection); VERBOSE adds the frame-time graph.
-    ImGui::Text("PERFORMANCE OVERLAY");
-    Note("Applies at once — no restart. The bar sits over the game while you play.");
+    GroupLabel(T("PERFORMANCE OVERLAY", "OVERLAY PERFORMA"), scale);
+    Note("%s", T("Applies at once - no restart. The bar sits over the game while you play.",
+                 "Langsung berlaku - tanpa restart. Bar tampil di atas game saat kamu bermain."));
     static const char* kOverlayNames[] = {"OFF", "LIGHT", "VERBOSE"};
+    static const char* kOverlayNamesId[] = {"MATI", "RINGAN", "DETAIL"};
     for (int i = 0; i < 3; ++i) {
-      if (ChoiceRow(kOverlayNames[i], cur.perf_overlay == i, scale) && cur.perf_overlay != i) {
+      if (ChoiceRow(ind ? kOverlayNamesId[i] : kOverlayNames[i], cur.perf_overlay == i, scale) &&
+          cur.perf_overlay != i) {
         cur.perf_overlay = i;
         ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
         SaveInt("perf_overlay", i);
       }
     }
-    MeterRow(cur, "FPS", gfxs::kPerfMeterFps);
-    MeterRow(cur, "FRAME TIME", gfxs::kPerfMeterFrameMs);
-    MeterRow(cur, "GPU / DRIVER", gfxs::kPerfMeterGpuDriver);
-    MeterRow(cur, "GPU TIME", gfxs::kPerfMeterGpuMs);
-    MeterRow(cur, "CPU", gfxs::kPerfMeterCpu);
-    MeterRow(cur, "RAM", gfxs::kPerfMeterRam);
-    MeterRow(cur, "POWER", gfxs::kPerfMeterPower);
-    MeterRow(cur, "CPU TEMPERATURE", gfxs::kPerfMeterCpuTemp);
-    MeterRow(cur, "BATTERY TEMPERATURE", gfxs::kPerfMeterBatteryTemp);
-    Note("A meter the phone will not report shows \"--\" instead of a made-up number.");
-    if (ToggleRow("PIN THE BAR", &cur.perf_pinned)) {
+    MeterRow(cur, T("FPS", "FPS"), gfxs::kPerfMeterFps);
+    MeterRow(cur, T("FRAME TIME", "WAKTU FRAME"), gfxs::kPerfMeterFrameMs);
+    MeterRow(cur, T("GPU / DRIVER", "GPU / DRIVER"), gfxs::kPerfMeterGpuDriver);
+    MeterRow(cur, T("GPU TIME", "WAKTU GPU"), gfxs::kPerfMeterGpuMs);
+    MeterRow(cur, T("CPU", "CPU"), gfxs::kPerfMeterCpu);
+    MeterRow(cur, T("RAM", "RAM"), gfxs::kPerfMeterRam);
+    MeterRow(cur, T("POWER", "DAYA"), gfxs::kPerfMeterPower);
+    MeterRow(cur, T("CPU TEMPERATURE", "SUHU CPU"), gfxs::kPerfMeterCpuTemp);
+    MeterRow(cur, T("BATTERY TEMPERATURE", "SUHU BATERAI"), gfxs::kPerfMeterBatteryTemp);
+    Note("%s", T("A meter the phone will not report shows \"--\" instead of a made-up number.",
+                 "Meter yang tidak bisa dilaporkan HP tampil \"--\", bukan angka karangan."));
+    if (ToggleRow(T("PIN THE BAR", "KUNCI BAR"), &cur.perf_pinned)) {
       ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
       SaveBool("perf_pinned", cur.perf_pinned);
     }
-    Note("Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere.");
+    Note("%s", T("Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere.",
+                 "Dikunci: bar diam dan tidak menerima sentuhan. Tidak dikunci: seret ke mana saja."));
   }
 
   void DrawDriver(State& s, float scale) {
     Values& cur = s.cur;
-    SectionTitle("GRAPHICS DRIVER", scale);
-    Note("Now running: %s", RunningDriverName().c_str());
-    if (ChoiceRow("YOUR PHONE'S OWN DRIVER", cur.driver.empty(), scale) && !cur.driver.empty()) {
+    const bool ind = cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
+    SectionTitle(T("GRAPHICS DRIVER", "DRIVER GRAFIS"), scale);
+    Note(T("Now running: %s", "Sedang berjalan: %s"), RunningDriverName().c_str());
+    if (ChoiceRow(T("YOUR PHONE'S OWN DRIVER", "DRIVER BAWAAN HP"), cur.driver.empty(), scale) &&
+        !cur.driver.empty()) {
       cur.driver.clear();
       SaveString("driver", "");
     }
@@ -883,102 +1074,145 @@ class Panel final : public rex::ui::ImGuiDialog { public:
         cur.driver = d.file;
         SaveString("driver", d.file);
       }
-      if (cur.driver == d.file) Note("%s", d.note);
+      if (cur.driver == d.file) Note("%s", ind ? d.note_id : d.note);
     }
     if (cur.driver.rfind("user:", 0) == 0) {
-      Note("Imported driver: %s (picked in the launcher).", cur.driver.c_str() + 5);
-      Note("A game that does not start with a driver goes back to your phone's own driver next time.");
+      Note(T("Imported driver: %s (picked in the launcher).", "Driver impor: %s (dipilih di launcher)."),
+           cur.driver.c_str() + 5);
+      Note("%s", T("A game that does not start with a driver goes back to your phone's own driver next time.",
+                   "Game yang gagal jalan dengan sebuah driver akan kembali ke driver bawaan HP berikutnya."));
     }
-    Note("Driver packs are checked in the launcher (GRAPHICS — MORE DRIVERS).");
-    Note("Restart from below to go there, then press PLAY when you are done.");
+    Note("%s", T("Driver packs are checked in the launcher (GRAPHICS - MORE DRIVERS).",
+                 "Paket driver dicek di launcher (GRAFIS - DRIVER LAINNYA)."));
+    Note("%s", T("Restart from below to go there, then press PLAY when you are done.",
+                 "Restart dari bawah untuk ke sana, lalu tekan PLAY kalau sudah selesai."));
   }
 
   void DrawLanguage(State& s, float scale) {
     Values& cur = s.cur;
-    SectionTitle("LANGUAGE", scale);
+    const bool ind = cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
+    SectionTitle(T("LANGUAGE", "BAHASA"), scale);
     for (const PanelLanguage& l : kPanelLanguages) {
-      if (ChoiceRow(l.name, cur.language == l.id, scale) && cur.language != l.id) {
+      if (ChoiceRow(ind ? l.name_id : l.name, cur.language == l.id, scale) && cur.language != l.id) {
         cur.language = l.id;
         SaveInt("language", l.id);
       }
     }
+    // The panel switches at once (it reads cur.language every frame); the game does not - it keeps the
+    // language it started with until a restart, and the install itself happens at PLAY in the launcher.
+    // Saying so here, in plain words, is the fix for a pick that looked like it did nothing.
+    Note("%s", T("This panel switches at once. The game switches after a restart: press RESTART below, "
+                 "then PLAY in the launcher.",
+                 "Panel ini langsung berganti. Gamenya berganti setelah restart: tekan MULAI ULANG di bawah, "
+                 "lalu PLAY di launcher."));
     if (cur.language == 16)
-      Note("Bahasa Indonesia is installed into your game files when you press PLAY in the launcher.");
+      Note("%s", T("Bahasa Indonesia is installed into your game files when you press PLAY in the launcher.",
+                   "Bahasa Indonesia dipasang ke file game saat kamu menekan PLAY di launcher."));
   }
 
   void DrawTouch(State& s, float scale) {
     Values& cur = s.cur;
-    SectionTitle("TOUCH CONTROLS", scale);
-    ImGui::Text("SHOW TOUCH CONTROLS");
+    const bool ind = cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
+    SectionTitle(T("TOUCH CONTROLS", "KONTROL SENTUH"), scale);
+    GroupLabel(T("SHOW TOUCH CONTROLS", "TAMPILKAN KONTROL SENTUH"), scale);
     static const char* kTouchModes[] = {"AUTOMATIC", "ALWAYS", "OFF"};
+    static const char* kTouchModesId[] = {"OTOMATIS", "SELALU", "MATI"};
     for (int i = 0; i < 3; ++i) {
-      if (ChoiceRow(kTouchModes[i], cur.touch_mode == i, scale) && cur.touch_mode != i) {
+      if (ChoiceRow(ind ? kTouchModesId[i] : kTouchModes[i], cur.touch_mode == i, scale) &&
+          cur.touch_mode != i) {
         cur.touch_mode = i;
         SaveInt("touch_mode", i);
       }
     }
-    ImGui::Text("SIZE");
+    GroupLabel(T("SIZE", "UKURAN"), scale);
     {
       int v = cur.touch_size;
       if (ImGui::SliderInt("##touch_size", &v, 60, 150, "%d%%") && v != cur.touch_size) cur.touch_size = v;
       if (ImGui::IsItemDeactivatedAfterEdit()) SaveInt("touch_size", cur.touch_size);
     }
-    ImGui::Text("OPACITY");
+    GroupLabel(T("OPACITY", "OPASITAS"), scale);
     {
       int v = cur.touch_opacity;
       if (ImGui::SliderInt("##touch_opacity", &v, 20, 100, "%d%%") && v != cur.touch_opacity)
         cur.touch_opacity = v;
       if (ImGui::IsItemDeactivatedAfterEdit()) SaveInt("touch_opacity", cur.touch_opacity);
     }
-    if (ToggleRow("VIBRATE ON PRESS", &cur.touch_vibrate)) SaveBool("touch_vibrate", cur.touch_vibrate);
-    if (ToggleRow("MENU TOUCH", &cur.menu_touch)) SaveBool("menu_touch", cur.menu_touch);
-    Note("Tap a menu item to pick it, tap it again to go in. Off: the touch controls show on the menus too.");
+    if (ToggleRow(T("VIBRATE ON PRESS", "GETAR SAAT DITEKAN"), &cur.touch_vibrate))
+      SaveBool("touch_vibrate", cur.touch_vibrate);
+    if (ToggleRow(T("MENU TOUCH", "SENTUH MENU"), &cur.menu_touch)) SaveBool("menu_touch", cur.menu_touch);
+    Note("%s", T("Tap a menu item to pick it, tap it again to go in. Off: the touch controls show on the menus too.",
+                 "Ketuk item menu untuk memilihnya, ketuk lagi untuk masuk. Mati: kontrol sentuh tampil di menu juga."));
   }
 
   void DrawMods(State& s, float scale) {
     Values& cur = s.cur;
-    SectionTitle("MODS", scale);
-    if (ToggleRow("USE DLC", &cur.dlc)) SaveBool("dlc", cur.dlc);
-    if (ToggleRow("USE MY SUPERSTARS", &cur.superstars)) SaveBool("superstars", cur.superstars);
-    if (ToggleRow("USE MY MUSIC", &cur.music)) SaveBool("music", cur.music);
-    if (ToggleRow("PERMANENT BLOOD", &cur.permanent_blood)) SaveBool("permanent_blood", cur.permanent_blood);
-    Note("Installing packs, songs and videos stays in the launcher (MODS).");
+    const bool ind = cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
+    SectionTitle(T("MODS", "MOD"), scale);
+    if (ToggleRow(T("USE DLC", "PAKAI DLC"), &cur.dlc)) SaveBool("dlc", cur.dlc);
+    if (ToggleRow(T("USE MY SUPERSTARS", "PAKAI SUPERSTAR SAYA"), &cur.superstars))
+      SaveBool("superstars", cur.superstars);
+    if (ToggleRow(T("USE MY MUSIC", "PAKAI MUSIK SAYA"), &cur.music)) SaveBool("music", cur.music);
+    if (ToggleRow(T("PERMANENT BLOOD", "DARAH PERMANEN"), &cur.permanent_blood))
+      SaveBool("permanent_blood", cur.permanent_blood);
+    Note("%s", T("Installing packs, songs and videos stays in the launcher (MODS).",
+                 "Memasang paket, lagu, dan video tetap di launcher (MOD)."));
   }
 
   void DrawStorage(State& s, float scale) {
-    SectionTitle("STORAGE", scale);
-    Note("Your files live in: %s", s.storage_root.c_str());
-    if (s.storage_free_mb >= 0) Note("Free space: %lld MB", s.storage_free_mb);
-    if (s.storage_saves >= 0) Note("Saves: %d files", s.storage_saves);
-    Note("Saves, mods, DLC and the game folder are all here. This page only shows them; it changes nothing.");
+    const bool ind = s.cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
+    SectionTitle(T("STORAGE", "PENYIMPANAN"), scale);
+    Note(T("Your files live in: %s", "Filemu ada di: %s"), s.storage_root.c_str());
+    if (s.storage_free_mb >= 0) Note(T("Free space: %lld MB", "Ruang kosong: %lld MB"), s.storage_free_mb);
+    if (s.storage_saves >= 0) Note(T("Saves: %d files", "Save: %d file"), s.storage_saves);
+    Note("%s", T("Saves, mods, DLC and the game folder are all here. This page only shows them; it changes nothing.",
+                 "Save, mod, DLC, dan folder game semuanya di sini. Halaman ini hanya menampilkan; tidak mengubah apa-apa."));
   }
 
   void DrawFooter(State& s, float scale) {
     Values& cur = s.cur;
+    const bool ind = cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
     const bool dirty = RestartDirty(cur, s.opened);
     ImGui::Separator();
     if (s.confirming_restart) {
-      ImGui::TextWrapped("Restarting exits the current match. Saves and mods are kept on disk — nothing is lost.");
+      ImGui::TextWrapped("%s", T("Restarting exits the current match. Saves and mods are kept on disk - nothing is lost.",
+                                 "Restart keluar dari match saat ini. Save dan mod tetap tersimpan di disk - tidak ada yang hilang."));
       if (cur.render_percent != s.opened.render_percent || EffectiveDrawHeight(cur) != EffectiveDrawHeight(s.opened))
-        ImGui::TextWrapped("The render scale changed: shaders prepare once before the game starts.");
-      if (ImGui::Button("RESTART NOW", ImVec2(180.0f * scale, 44.0f * scale))) {
+        ImGui::TextWrapped("%s", T("The render scale changed: shaders prepare once before the game starts.",
+                                   "Skala render berubah: shader disiapkan sekali sebelum game dimulai."));
+      if (ImGui::Button(T("RESTART NOW", "MULAI ULANG SEKARANG"), ImVec2(180.0f * scale, 44.0f * scale))) {
         g_restart_requested.store(true, std::memory_order_release);
         REXLOG_INFO("[wwe2k14][panel] restart asked for (settings saved)");
         g_open.store(false, std::memory_order_release);
       }
       ImGui::SameLine();
-      if (ImGui::Button("KEEP PLAYING", ImVec2(180.0f * scale, 44.0f * scale))) s.confirming_restart = false;
+      if (ImGui::Button(T("KEEP PLAYING", "LANJUT MAIN"), ImVec2(180.0f * scale, 44.0f * scale)))
+        s.confirming_restart = false;
       return;
     }
     if (dirty) {
-      ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "CHANGES SAVED — RESTART TO APPLY THEM.");
-      if (ImGui::Button("RESTART", ImVec2(180.0f * scale, 44.0f * scale))) s.confirming_restart = true;
+      ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "%s",
+                         T("CHANGES SAVED - RESTART TO APPLY THEM.",
+                           "PERUBAHAN TERSIMPAN - MULAI ULANG UNTUK MENERAPKANNYA."));
+      // A language change is the one players misread as "nothing happened": the panel already switched,
+      // the game has not. Name it here, next to the restart button.
+      if (cur.language != s.opened.language)
+        Note("%s", T("Language changes after a restart.", "Bahasa berganti setelah restart."));
+      if (ImGui::Button(T("RESTART", "MULAI ULANG"), ImVec2(180.0f * scale, 44.0f * scale)))
+        s.confirming_restart = true;
     } else {
-      Note("Nothing to apply: the game is running these settings already.");
-      if (ImGui::Button("RESTART ANYWAY", ImVec2(180.0f * scale, 44.0f * scale))) s.confirming_restart = true;
+      Note("%s", T("Nothing to apply: the game is running these settings already.",
+                   "Tidak ada yang perlu diterapkan: game sudah berjalan dengan pengaturan ini."));
+      if (ImGui::Button(T("RESTART ANYWAY", "MULAI ULANG SAJA"), ImVec2(180.0f * scale, 44.0f * scale)))
+        s.confirming_restart = true;
     }
     ImGui::SameLine();
-    if (ImGui::Button("CLOSE", ImVec2(180.0f * scale, 44.0f * scale))) g_open.store(false, std::memory_order_release);
+    if (ImGui::Button(T("CLOSE", "TUTUP"), ImVec2(180.0f * scale, 44.0f * scale)))
+      g_open.store(false, std::memory_order_release);
   }
 
   // "150% (1920x1080)": the percent plus the render size. In fill mode the fill size, since that is what is

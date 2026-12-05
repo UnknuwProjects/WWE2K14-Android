@@ -39,7 +39,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -329,20 +328,29 @@ class PerfHint {
       if (session_) close_(session_);
       session_ = nullptr;
       tids_.clear();  // a failed create must not leave the old set: the next scan would see it unchanged and never retry
-      errno = 0;
+      // Perf fixes (v0.6.1): APerformanceHint_createSession returns only null on failure - it sets
+      // no errno, so the old "errno 0" told nothing and hid the real question (which threads, which
+      // target). Log those instead: they are what the next report zip needs. No code fix is known
+      // for the failure itself: the manager exists and the threads and target are valid (run 015:
+      // 4 live threads, then the GPU thread alone twice, all null), and the API returns no error.
       session_ = create_(manager_, tids.data(), tids.size(), target_ns);
       if (!session_) {
         // Session 95: a failed create is not final. Try again at the next scan (live threads twice, then the GPU thread alone);
-        // stop after CreateRetry::kMaxTries with the errno.
-        const int err = errno;
-        retry_.Failed(err);
+        // stop after CreateRetry::kMaxTries.
+        retry_.Failed(0);  // the API returns no error code
+        std::string tried;
+        for (int32_t tid : tids) {
+          const auto it = names.find(tid);
+          tried += fmt::format("{}{} (tid {})", tried.empty() ? "" : ", ",
+                               it == names.end() ? "?" : it->second, tid);
+        }
         if (retry_.Stopped()) {
-          REXLOG_WARN("[wwe2k14][perf_hint] createSession failed {} times ({} threads, errno {}): off", retry_.Failures(),
-                      tids.size(), err);
+          REXLOG_WARN("[wwe2k14][perf_hint] createSession failed {} times (target {:.2f} ms, tried: {}): off",
+                      retry_.Failures(), target_ns / 1e6, tried);
           state_ = State::kOff;
         } else {
-          REXLOG_WARN("[wwe2k14][perf_hint] createSession failed ({} threads, errno {}): try {} of {} at the next scan, {}",
-                      tids.size(), err, retry_.Failures() + 1, CreateRetry::kMaxTries,
+          REXLOG_WARN("[wwe2k14][perf_hint] createSession failed (target {:.2f} ms, tried: {}): try {} of {} at the next scan, {}",
+                      target_ns / 1e6, tried, retry_.Failures() + 1, CreateRetry::kMaxTries,
                       retry_.GpuAloneNext() ? "the GPU thread alone" : "the busy threads then");
         }
         return;

@@ -7,7 +7,8 @@
 // "VULKAN | TURNIP | CPU 85% | RAM 70% | PWR 2.0 W | CPU 41.9 C | BAT 35.0 C | 60 FPS | 16.6 MS | GPU 8.2 MS".
 // 1 = light (Jarrod: "more want just the numbers, and no box either, don't want it to be too noticeable"): the
 // numbers alone, small, with a soft shadow; 2 = verbose: a black plate with a red top rule, the numbers and the
-// last 2 seconds of frame times as a small graph, lines at 16.7 ms (60 fps) and 33.3 ms (30 fps). The frame times
+// last 2 seconds of frame times as a small graph at the right end of the line, GameHub style (as tall as the
+// text line, three line-heights wide), lines at 16.7 ms (60 fps) and 33.3 ms (30 fps). The frame times
 // are the game's own (its frames, FrameStats::OnSwap - as the frame log's frame_ms); the presented rate comes from
 // rdr::g_presented ("60/120 FPS" when the two differ by more than 3). The battery temperature is the battery's,
 // from Android's battery broadcast (GameActivity.java -> nativeBatteryTemperature, tenths of a degree): the one
@@ -415,6 +416,15 @@ class Overlay final : public rex::ui::ImGuiDialog {
 
     // Sized to the screen: the phone's 1440-row screen gets text as large as a 720p window's at its size.
     const float scale = std::max(1.0f, io.DisplaySize.y / 720.0f);
+    // One line per run, for the bar drag's coordinate check: the bar's rect is in these pixels, and the Java
+    // touch is in the panel's physical pixels - if the two ever disagree, HudHit never matches and the bar
+    // never drags. (The filter exemption above assumes they agree, as the whole hit test does.)
+    static bool said_size = false;
+    if (!said_size) {
+      said_size = true;
+      REXLOG_INFO("[wwe2k14][perf] DisplaySize {}x{}, framebuffer scale {}x{}", io.DisplaySize.x,
+                  io.DisplaySize.y, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+    }
     const bool verbose = mode >= 2;
     const bool pinned = REXCVAR_GET(wwe2k14_perf_pinned) != 0;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
@@ -500,15 +510,19 @@ class Overlay final : public rex::ui::ImGuiDialog {
           grab_ = ImVec2(m.x - win_pos.x, m.y - win_pos.y);
         }
       }
-      ImGui::Dummy(ImVec2(line_w, line_h));
       if (verbose) {
-        // The red top rule of the plate (the panel header's rule, 2 px); the graph below the line.
+        // The red top rule of the plate (the panel header's rule, 2 px); the graph sits at the
+        // right end of the line, GameHub style: as tall as the text line, just wide enough to
+        // read (three line-heights). It is the same frame-time graph as before, only smaller.
+        // One row only: the Dummy reserves the line plus the graph, so the plate stays one
+        // bar tall (the old code had a second Dummy below the line for the big graph).
         dl->AddLine(ImVec2(win_pos.x, win_pos.y + 1.0f * scale),
                     ImVec2(win_pos.x + win_size.x, win_pos.y + 1.0f * scale), IM_COL32(235, 10, 5, 255),
                     2.0f * scale);
         // The graph: 0..50 ms, newest on the right; lines at 60 and 30 fps.
-        const ImVec2 size(line_w, 34.0f * scale);
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const float gap = 8.0f * scale;
+        const ImVec2 size(3.0f * line_h, line_h);
+        const ImVec2 origin = ImVec2(at.x + line_w + gap, at.y);
         const float max_ms = 50.0f;
         const auto y_of = [&](float ms) { return origin.y + size.y * (1.0f - std::min(ms, max_ms) / max_ms); };
         dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(0, 0, 0, 90));
@@ -522,10 +536,12 @@ class Overlay final : public rex::ui::ImGuiDialog {
                             : graph[k] > 20.0f ? IM_COL32(255, 215, 80, 255)
                                                : IM_COL32(90, 255, 90, 255);
             dl->AddLine(ImVec2(x0 + step * float(k - 1), y_of(graph[k - 1])), ImVec2(x0 + step * float(k), y_of(graph[k])),
-                        c, 1.5f * scale);
+                        c, 1.5f);
           }
         }
-        ImGui::Dummy(size);
+        ImGui::Dummy(ImVec2(line_w + gap + size.x, line_h));
+      } else {
+        ImGui::Dummy(ImVec2(line_w, line_h));
       }
     }
     ImGui::End();

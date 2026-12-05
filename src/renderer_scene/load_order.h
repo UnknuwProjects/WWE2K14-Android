@@ -10,7 +10,8 @@
 namespace rdr_scene {
 
 // S105 SKB fix F3: the entry name of the evtobj.pac prewarm job (pac "pac\\evt\\evtobj.pac"): the loader opens the pac so the first entrance prop's ask is a cache hit (live_assets.cpp); the render thread never stores it (AdoptLoaded).
-// S105 SKB3: the disc pac is read by blocks now (assets::load_detail::OpenEvtRanged): the prewarm only builds the block index + directory (~25 ms, no longer the ~1.1-1.7 s whole unpack), so the comments below about a ~1.7 s job describe the whole-file FALLBACK.
+// S105 SKB3: the disc pac is read by blocks now (assets::load_detail::OpenEvtRanged): the prewarm only builds the block index + directory (no longer the ~1.1-1.7 s whole unpack) - but that build is
+// device-dependent: 1,079.7 ms on the user's phone (7,560 ranged reads for 1,241 blocks, run 015), not ~25 ms. The comments below about a ~1.7 s job describe the whole-file FALLBACK.
 inline constexpr const char* kEvtobjPrewarmEntry = "prewarm";
 
 // S105 SKB fix F3: which prop asks hold READY (a counted miss: the frame is not shown until the model is resident), by the game's own rule: it shows an entering wrestler WITH his event props, and the ring with its match structure.

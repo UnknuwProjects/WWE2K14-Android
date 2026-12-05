@@ -3,7 +3,7 @@
 // The game's frame is 1280x720. During play (sequence word 9, ultrawide.h FillNow) on a screen wider than 16:9 the host makes the scene and the final image F
 // round(1280 x k) x 720 (k = gpu_wide_factor = the screen's aspect / (16/9)); on a taller screen 1280 x round(720 x t) (t = gpu_tall_factor = (16/9) / aspect). The camera
 // is a view plus the game's vertical FOV, so rf::BuildFrame (record_frame.cpp) shows more at the sides (Hor+), or more above and below (Vert+: the game's horizontal view
-// is kept, `ys x min(1, aspect / (16/9))`). The picture is never stretched (present_fill stays false): the present fits F to the window, whose shape F now has.
+// is kept, `ys x min(1, aspect / (16/9))`). The present fits F to the window on play frames, whose shape F now has; on menu frames it stretches F to the window instead (the per-frame present_fill flag, set by the host from FillNow).
 // The 2D rows stay in the game's 1280x720 pixels: they are drawn into the centred 1280x720 box of F; a full-view flat rectangle (a fade / flash / tint) takes the whole F.
 // Outside play (menus, Create modes) the frame is the game's own 16:9 (fill_now = false), as before. At 16:9 (wide = tall = 1) every function here is the identity.
 #pragma once

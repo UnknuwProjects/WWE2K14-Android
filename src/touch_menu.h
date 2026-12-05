@@ -31,6 +31,7 @@
 #include "mouse_menu.h"
 #include "music_picker_ui.h"  // PickerIsOpen
 #include "launcher_mobile/ingame_panel.h"  // v0.6.0: PanelIsOpen
+#include "perf_overlay.h"  // HudHit: the FPS bar's rect, for the bar-drag exemption below
 #include "touch_menu_core.h"
 #include "touch_state.h"
 #include "touch_tap.h"
@@ -155,7 +156,13 @@ inline void OnFinger(const Finger& f) {
   std::vector<core::Action> out;
   switch (f.type) {
     case SDL_EVENT_FINGER_DOWN:
-      core::Down(g, f.id, x, y, touch_state::MenuTouchLive() && REXCVAR_GET(wwe2k14_mouse_menus));
+      // A finger that comes down on the draggable FPS bar is the bar's, not the menu's: starting it
+      // not-live keeps the menu ignoring the gesture to its lift (touch_menu_core.h Down), while the
+      // filter below lets the synthetic-mouse copy reach ImGui so the bar drags. The coords here are
+      // physical pixels, the same space the bar's rect is in (perf_overlay.h HudHit).
+      core::Down(g, f.id, x, y,
+                 touch_state::MenuTouchLive() && REXCVAR_GET(wwe2k14_mouse_menus) &&
+                     !perf_overlay::HudHit(x, y));
       break;
     case SDL_EVENT_FINGER_MOTION:
       core::Move(g, Cfg(w), f.id, x, y, g.kind == core::Kind::kPending && ColourPicking(), out);
@@ -204,6 +211,21 @@ inline bool SDLCALL Filter(void*, SDL_Event* e) {
       case SDL_EVENT_MOUSE_BUTTON_UP: which = e->button.which; break;
       case SDL_EVENT_MOUSE_WHEEL: which = e->wheel.which; break;
       default: mouse = false; break;
+    }
+    // The FPS bar's drag (perf_overlay.h): outside a live match the drop below deletes every synthetic-mouse
+    // event, so a finger on the unpinned bar never reaches ImGui and the bar never drags - even though the
+    // Java pad already let the touch through. A press that starts on the draggable bar passes, and the rest
+    // of that gesture (motion, release) passes with it; every other menu touch is still dropped exactly as
+    // before. The menu itself never acts on the gesture either (OnFinger starts it not-live, above).
+    static bool bar_gesture = false;  // (this filter runs on one thread: its own state)
+    if (mouse && which == SDL_TOUCH_MOUSEID) {
+      if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+        bar_gesture = perf_overlay::HudHit(float(e->button.x), float(e->button.y));
+      if (bar_gesture) {
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_UP) bar_gesture = false;
+        const Chain& p = Prev();
+        return p.filter ? p.filter(p.userdata, e) : true;
+      }
     }
     if (mouse && which == SDL_TOUCH_MOUSEID && touch_state::MenuTouchLive() && REXCVAR_GET(wwe2k14_mouse_menus) &&
         !music_picker::PickerIsOpen() && !ingame_panel::PanelIsOpen())

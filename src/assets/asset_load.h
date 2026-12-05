@@ -412,7 +412,7 @@ inline std::vector<std::pair<size_t, size_t>> EvtDirRows(const Bytes& b) {
   }
   return u;
 }
-// S105 SKB3: the ranged evtobj state, opened once (the block index + the directory: ~25 ms); nullptr = take the whole-file path (not XCTD / a read or decode surprise / the pac is missing). A failure is remembered (no retry loop).
+// S105 SKB3: the ranged evtobj state, opened once (the block index + the directory: device-dependent, 1,079.7 ms on the user's phone in run 015 - 7,560 ranged reads - not ~25 ms); nullptr = take the whole-file path (not XCTD / a read or decode surprise / the pac is missing). A failure is remembered (no retry loop).
 inline EvtRanged* OpenEvtRanged(launcher::GameFiles& files, std::string& err) {
   EvtRanged& s = DlcProps().evt;
   const std::string root_now = files.root().string();

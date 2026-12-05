@@ -300,6 +300,7 @@ struct Frame {
   uint32_t out_cap_h = 0;      // S102 G2 (b): this frame's output cap (0 = none), decided at record time (live.cpp, the S0-4 table); the render thread reads only this
   bool out_bilinear = false;   // S102 G2 (c): this frame's present is plain bilinear even when SGSR is on
   bool present_fetch = false;   // S102 R24-A: this frame's wwe2k14_rdr_present_fetch (output_switches.h), decided at record time; the render thread reads only this
+  bool present_fill = false;    // S105 A2 (menu stretch): this frame's present stretches to the window (a menu frame) or fits it (a play frame), decided at record time; the render thread reads only this
   bool arena_overdraw = false;     // S102 C4: this frame's wwe2k14_rdr_arena_overdraw (colour_cuts.h g_arena_overdraw): the prepass also takes draws with a texture-alpha proof
   bool half_transparents = false;  // S102 C4: this frame's wwe2k14_rdr_low_half_transparents (half_trans.h), only under LOW
   uint32_t arena_fragments = 0;  // S102 R18-B3: this frame's wwe2k14_rdr_arena_fragments bit mask (arena_fragments.h Bits), decided at record time; the render thread reads only this

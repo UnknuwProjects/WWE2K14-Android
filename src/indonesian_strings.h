@@ -23,6 +23,7 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +58,9 @@ inline void Load() {
   std::lock_guard<std::mutex> lock(g_load_mutex);
   if (g_loaded) return;
   g_loaded = true;
+  // One line per run: the language the game actually started with. If this is not 16, the hook is off
+  // by design and every later line is English - the first thing to check in a report, before the table.
+  REXLOG_INFO("[wwe2k14][indonesian] user_language={} (16 = Indonesian)", UserLanguage());
   // The whole file through the game's own file system (GAME:), like the other host readers
   // (discord_status.h): a folder or a disc image, never the host folder directly.
   std::vector<uint8_t> raw(24u << 20);
@@ -135,6 +139,12 @@ inline void Load() {
 inline const std::string* Lookup(uint32_t id) {
   Load();
   auto it = g_strings.find(id);
+  // One line per run: the first lookup proves the hook is being called at all, and whether the table has
+  // the id - a miss here with a full table means the game is not using the hook's answer.
+  static std::atomic<bool> logged{false};
+  if (!logged.exchange(true, std::memory_order_relaxed))
+    REXLOG_INFO("[wwe2k14][indonesian] first lookup id {}: {}", id,
+                it == g_strings.end() ? "miss (English)" : "hit");
   return it == g_strings.end() ? nullptr : &it->second;
 }
 

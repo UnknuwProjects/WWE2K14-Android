@@ -1006,6 +1006,11 @@ void SceneHost::Handle(Msg& m) {
   // The per-frame output switches the stream path sets here (live.cpp (rdr_adapter::LiveSink::Impl::Run): SetOutput / SetPresentFetch / SetColourCuts) are not read yet: the builder keeps what its Begin took from the
   // process-wide atomics (the defaults). Logged once at start (host_start.cpp), listed in BuildOptions.
   fb.Begin(j);
+  // S105 A2 (menu stretch): the present stretches this frame to the window on menu frames (fill_now false) and
+  // fits it on play frames - the same verdict Shape above already used, so no frame changes category and the
+  // match stays byte-identical. At 16:9 stretch == fit, so this is a no-op there. (Begin resets the per-frame
+  // members from the atomics, so the set comes after it, like live.cpp's SetPresentFetch.)
+  fb.SetPresentFill(!m.fill_now);
   first_pic_set_ = false;   // S105 A4 F8: the first row the picture resolver refuses in this handled frame (in-scene rows included)
   scene_serve_ = false;   // S105 A4: DrawLive below runs the in-scene 2D rows (same resolver) while `out` is the target being drawn: no scene-copy row may be served `last_out_` there (dropped `picture`, as before)
   fb.SetBlendTags(opts_.tween_wanted);   // the tween: the own draws carry blend keys (rdr_scene::TagOwnBlend)

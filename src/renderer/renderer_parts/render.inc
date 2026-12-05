@@ -251,6 +251,7 @@ void Renderer::Impl::Render(const Frame& frame, RenderMode mode) {
   readback_recorded.assign(readback_taking.size(), 0);
   out_cap_h_ = frame.out_cap_h, out_bilinear_ = frame.out_bilinear;  // S102 G2: this frame's output levers, decided at record time
   present_fetch_ = frame.present_fetch;  // S102 R24-A
+  present_fill_ = frame.present_fill;  // S105 A2 (menu stretch)
   if (frame.arena_overdraw) {  // S102 C4: the live census line (a Surface "no gain" is told apart from "took 0 frames"): every 600 frames while the switch is on
     const uint64_t n = ++colour_cuts::g_overdraw_frames;
     if (census_flush::Due(g_cf_overdraw) || n % 600 == 0)

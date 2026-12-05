@@ -113,6 +113,7 @@
 #include "scene_live/liquid_contrib.h"  // S103 SWF: RegisterLiquid (the wrestlers' liquid maps: sweat / blood items at the sweat node's entry), wired in OnPostSetup
 REXCVAR_DECLARE(bool, wwe2k14_rdr_liquid_map);
 #include "audio_capture.h"  // --wwe2k14_audio_capture (Session 18, sound for re-shoots, default off)
+#include "audio_underrun.h"  // perf fixes (v0.6.1): the audio producer stall log (always on)
 #include "precompile.h"     // --wwe2k14_precompile (Session 70: the launcher's precompile, default off)
 #include "native_frame.h"   // --wwe2k14_native_frame (Session 79: the HD 520 arc's switch, default off)
 #include "tron_export.h"    // --wwe2k14_tron_export (Session 17 launcher previews, default off)      // MP4 / MOV / MKV titantrons via Media Foundation (Session 17 item 1B; needs --wwe2k14_mods)
@@ -586,6 +587,25 @@ class Wwe2k14App : public rex::ReXApp {
                                std::pair{"vulkan_require_geometry_shader", "false"}}) {
       if (rex::cvar::GetFlagSource(name) == rex::cvar::Source::kDefault) rex::cvar::SetFlagByName(name, value);
     }
+    // Perf fixes (v0.6.1, audio stutter): the game's audio cushion. The SDK's audio_maxqframes
+    // (default 8) caps how many 256-sample frames (5.33 ms each) the game may hold ahead of the
+    // device: 8 frames = ~43 ms. Any producer stall longer than that plays silence (the SDL
+    // callback writes zeroes when its queue is empty, and logs it only at debug level). On a
+    // phone with 100+ threads and throttled big cores, 43 ms is thin: double it to 16 frames
+    // (~85 ms). The cost is ~43 ms more audio latency, which a game mix does not notice. Only
+    // if left at default: --audio_maxqframes still wins, and the xdet test profile keeps 8.
+    if (rex::cvar::GetFlagSource("audio_maxqframes") == rex::cvar::Source::kDefault)
+      rex::cvar::SetFlagByName("audio_maxqframes", "16");
+    // Perf fixes (v0.6.1, GPU breakdown): the per-step GPU timestamps. Off, the [rdr][gpu] lines
+    // are only the frame totals and the frames CSV's gpu_work_ms stays empty, so a report zip
+    // cannot say what the ~18 ms of GPU time is (colour, cards, shadow, post, output, ...). On,
+    // the "by role" line lands every 600 frames and the CSV column fills in - and the dynamic
+    // resolution's GPU trigger (dynamic_res.h) gets the readings it judges on. Cost is the
+    // timestamp queries themselves (~0.1 ms a frame on the PC, above its 0.05 bar; the phone's
+    // cost shows in the same log). Only if left at default: --wwe2k14_rdr_gpu_stamps=false
+    // still turns it off.
+    if (rex::cvar::GetFlagSource("wwe2k14_rdr_gpu_stamps") == rex::cvar::Source::kDefault)
+      rex::cvar::SetFlagByName("wwe2k14_rdr_gpu_stamps", "true");
     REXLOG_INFO("[wwe2k14][android] PC defaults built in: gpu_native={}, truth={}, truth_host_rt={}, resolution_scale={}",
                 rex::cvar::GetFlagByName("gpu_native"), rex::cvar::GetFlagByName("gpu_native_truth"),
                 rex::cvar::GetFlagByName("gpu_native_truth_host_rt"), rex::cvar::GetFlagByName("resolution_scale"));
@@ -1207,6 +1227,7 @@ class Wwe2k14App : public rex::ReXApp {
     wwe2k14::tron_export::Install();  // no-op unless --wwe2k14_tron_export      // Session 17: --wwe2k14_director (after runin: its handler runs run-ins)
     wwe2k14::precompile::Install();   // no-op unless --wwe2k14_precompile (Session 70: the launcher's precompile)
     wwe2k14::audio_capture::Install();  // no-op unless --wwe2k14_audio_capture (Session 18)
+    wwe2k14::audio_underrun::Install();  // perf fixes (v0.6.1): the audio stall log (always on; forwards to the capture above)
     wwe2k14::g_input_script.Init();
     wwe2k14::live::Install();  // no-op unless --wwe2k14_live (Session 29)
   }
@@ -1261,6 +1282,7 @@ class Wwe2k14App : public rex::ReXApp {
     wwe2k14::music_picker::Shutdown();  // lane 291
     wwe2k14::bookmark::Shutdown();   // Session 29
     wwe2k14::audio_capture::Shutdown();  // Session 18
+    wwe2k14::audio_underrun::Shutdown();  // perf fixes (v0.6.1): the audio stall log's final totals
   }
 
   // Session 8 task 15: ImGui live inspector (src/inspector.h). Returns at once unless --wwe2k14_inspector=true.

@@ -185,6 +185,7 @@ class FrameBuilder {
   // S102 G2: the output levers for this frame (live.cpp, read from the S0-4 table at record time).
   void SetOutput(uint32_t cap_h, bool bilinear) { out_cap_h_ = cap_h, out_bilinear_ = bilinear; }
   void SetPresentFetch(bool on) { present_fetch_ = on; }  // S102 R24-A
+  void SetPresentFill(bool on) { present_fill_ = on; }  // S105 A2 (menu stretch)
   void SetColourCuts(uint32_t cuts) { colour_cuts_ = cuts; }  // S102 G10
   void SetArenaOverdraw(bool on) { arena_overdraw_ = on; }  // S102 C4
   bool ArenaOverdraw() const { return arena_overdraw_; }  // S102 C4: the binder proves texture alpha only when on
@@ -214,6 +215,7 @@ class FrameBuilder {
     frame.dlss = dlss_;  // S10b
     frame.out_cap_h = out_cap_h_, frame.out_bilinear = out_bilinear_;  // S102 G2
     frame.present_fetch = present_fetch_;  // S102 R24-A
+    frame.present_fill = present_fill_;  // S105 A2 (menu stretch)
     frame.colour_cuts = colour_cuts_;  // S102 G10
     frame.arena_overdraw = arena_overdraw_, frame.half_transparents = half_transparents_;  // S102 C4
     frame.arena_fragments = arena_fragments_;  // S102 R18-B3
@@ -230,6 +232,7 @@ class FrameBuilder {
   uint32_t arena_fragments_ = 0;  // S102 R18-B3
   bool out_bilinear_ = false;
   bool present_fetch_ = false;  // S102 R24-A
+  bool present_fill_ = false;   // S105 A2 (menu stretch): this frame's present stretches to the window
   uint8_t group_min_run_ = 0, group_cur_ = kGrpOther;   // S102 R24-F
   std::vector<uint8_t> draw_groups_;
   // S102 T4: two ways to de-duplicate, chosen per frame in Begin (g_fb_fast). Ids are insertion order and equality is an exact memcmp in both, so

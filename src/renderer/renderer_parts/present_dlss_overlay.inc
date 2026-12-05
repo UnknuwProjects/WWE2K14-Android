@@ -11,8 +11,8 @@ bool Renderer::Impl::RecordPresent(VkCommandBuffer cmd, const PresentOp& present
     const float src_w0 = float(present.source_rect.width ? present.source_rect.width : source.desc.width);
     const float src_h0 = float(present.source_rect.height ? present.source_rect.height : source.desc.height);
     const float fit0 = std::min(shown_w0 / src_w0, shown_h0 / src_h0);
-    const uint32_t out_w = uint32_t(options.present_fill ? shown_w0 : std::floor(src_w0 * fit0 + 0.5f));
-    const uint32_t out_h = uint32_t(options.present_fill ? shown_h0 : std::floor(src_h0 * fit0 + 0.5f));
+    const uint32_t out_w = uint32_t(present_fill_ ? shown_w0 : std::floor(src_w0 * fit0 + 0.5f));
+    const uint32_t out_h = uint32_t(present_fill_ ? shown_h0 : std::floor(src_h0 * fit0 + 0.5f));
     dlss = RecordDlss(cmd, slot, ring_base, out_w, out_h);
   }
   dlss_had_history = dlss;
@@ -127,7 +127,7 @@ bool Renderer::Impl::RecordPresent(VkCommandBuffer cmd, const PresentOp& present
       const float s_w = float(present.source_rect.width ? present.source_rect.width : source.desc.width);
       const float s_h = float(present.source_rect.height ? present.source_rect.height : source.desc.height);
       const float s_fit = std::min(float(panel_w) / s_w, float(panel_h) / s_h);
-      const float v_w = options.present_fill ? float(panel_w) : std::floor(s_w * s_fit + 0.5f), v_h = options.present_fill ? float(panel_h) : std::floor(s_h * s_fit + 0.5f);
+      const float v_w = present_fill_ ? float(panel_w) : std::floor(s_w * s_fit + 0.5f), v_h = present_fill_ ? float(panel_h) : std::floor(s_h * s_fit + 0.5f);
       const bool whole = present.source_rect.x == 0 && present.source_rect.y == 0 && (present.source_rect.width == 0 || present.source_rect.width == int32_t(source.desc.width)) &&
                          (present.source_rect.height == 0 || present.source_rect.height == int32_t(source.desc.height));
       const bool plain = present.source.mip == 0 && present.source.layer == 0 && source.layers == 1 && source.desc.samples == 1 && source.desc.kind == ImageKind::Image2D;
@@ -159,8 +159,10 @@ bool Renderer::Impl::RecordPresent(VkCommandBuffer cmd, const PresentOp& present
   const float src_h = float(present.source_rect.height ? present.source_rect.height : source.desc.height);
   const float fit = std::min(shown_w / src_w, shown_h / src_h);
   // Settings parity S5: with the screen-shape setting the reader drew the scene anamorphic (squeezed by the window's factor): stretched back here.
-  const float view_shown_w = options.present_fill ? shown_w : std::floor(src_w * fit + 0.5f);
-  const float view_shown_h = options.present_fill ? shown_h : std::floor(src_h * fit + 0.5f);
+  // S105 A2 (menu stretch): on a menu frame the present stretches F to the window instead (present_fill_ is per-frame, set by the host from the
+  // same FillNow verdict that shapes F); on a play frame it fits, exactly as before.
+  const float view_shown_w = present_fill_ ? shown_w : std::floor(src_w * fit + 0.5f);
+  const float view_shown_h = present_fill_ ? shown_h : std::floor(src_h * fit + 0.5f);
   const float vw = turned ? view_shown_h : view_shown_w, vh = turned ? view_shown_w : view_shown_h;
   const float vx = std::floor((fb_w - vw) * 0.5f), vy = std::floor((fb_h - vh) * 0.5f);
   VkViewport viewport{vx, vy, vw, vh, 0, 1};

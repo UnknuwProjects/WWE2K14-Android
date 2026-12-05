@@ -24,6 +24,7 @@
 #include "stb_image.h"  // declarations only (the loader seam holds the implementation, PNG + JPEG)
 
 #include "../char_mods.h"
+#include "../mods_lookup.h"  // direct: this file calls assets::mods_lookup::Plat()
 #include "../id_names.h"
 #include "../../importer/importer_core.h"
 #include "../../importer/screen_text.h"  // S110 SEAT-C: the sentences about seats / the library / the game's status

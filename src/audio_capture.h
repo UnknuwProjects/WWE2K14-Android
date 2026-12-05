@@ -52,6 +52,10 @@ class Capture {
     return true;
   }
 
+  // Perf fixes (v0.6.1): the stall log (audio_underrun.h) owns the tap and forwards here while
+  // the capture is open, so Install/Shutdown no longer register it themselves.
+  bool IsOpen() const { return wav_ != nullptr; }
+
   void OnFrame(const void* frame_be, uint32_t samples, uint32_t channels, uint32_t frequency) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!wav_ || done_) return;
@@ -153,17 +157,13 @@ inline void Install() {
     REXLOG_ERROR("[wwe2k14][audio_capture] can't open {}", path);
     return;
   }
-  rex::perf::audio::SetTap(
-      [](void*, const void* frame, uint32_t samples, uint32_t channels, uint32_t frequency) {
-        g_capture.OnFrame(frame, samples, channels, frequency);
-      },
-      &g_capture);
+  // (Perf fixes v0.6.1: the tap is owned by audio_underrun.h, which forwards every frame
+  // here while this capture is open. No SetTap here.)
   REXLOG_INFO("[wwe2k14][audio_capture] armed: {} (until guest frame {})", path,
               REXCVAR_GET(wwe2k14_audio_capture_until));
 }
 
 inline void Shutdown() {
-  rex::perf::audio::SetTap(nullptr, &g_capture);
   g_capture.Finish();
 }
 

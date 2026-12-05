@@ -25,6 +25,7 @@
     theme_of_.clear();
     lg_checked_ = {};
     trons_checked_ = {};
+    mods_summary_checked_ = {};  // the MODS card's count, read again with the folders
     tp_read_ = false;  // S114 TRONSPHONE: MODS > TRONS (trons_page.inc TronsPageRead)
   }
 

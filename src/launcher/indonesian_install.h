@@ -293,6 +293,16 @@ inline bool BuildRepacked(importer::io::Pac stock, const Payload& payload, std::
                                    return false;
                                  }),
                   sdb->ents.end());
+  // The TIME row ends the directory: a reader stops there, so the new entries go before it, never after it.
+  // (Appending after TIME left the entries invisible to every reader that stops at TIME - the Python repacker
+  // inserts before TIME for the same reason, and its verifier flags TIME no longer being last. No TIME row
+  // means append at the end, the old behaviour.)
+  size_t at = sdb->ents.size();
+  for (size_t i = 0; i < sdb->ents.size(); ++i)
+    if (importer::io::Trim(sdb->ents[i].name) == "TIME") {
+      at = i;
+      break;
+    }
   for (const int g : kGroups) {
     const std::string src_name = GroupSlot(g, 0), dst_name = GroupSlot(g, 9);
     const importer::io::Entry* src = FindEntry(*sdb, src_name);
@@ -322,11 +332,24 @@ inline bool BuildRepacked(importer::io::Pac stock, const Payload& payload, std::
     importer::io::Entry ent;
     ent.name = dst_name;
     ent.blob = importer::io::WritePach(built);
-    sdb->ents.push_back(std::move(ent));
+    sdb->ents.insert(sdb->ents.begin() + ptrdiff_t(at), std::move(ent));
+    ++at;  // the next group goes after this one, TIME stays last
   }
   out = importer::io::WritePac(stock);
   if (out.empty()) return error = "the directory grew past its room", false;
   return true;
+}
+
+// A decoded table's record ids in order, the shape the loader reads: u32 0, u32 count, then count records of
+// (u32 offset, u32 length, u32 id). Empty when the bytes are not a table.
+inline std::vector<uint32_t> TableIds(const importer::io::Bytes& d) {
+  uint32_t count = 0;
+  if (!IsTable(d, count)) return {};
+  std::vector<uint32_t> ids;
+  ids.reserve(count);
+  for (uint32_t i = 0; i < count; ++i)
+    ids.push_back(importer::io::L32(d.data() + 8 + 12 * size_t(i) + 8));
+  return ids;
 }
 
 // The repacked bytes checked before they touch the game folder: they parse, every shipped entry is byte-identical
@@ -342,6 +365,50 @@ inline bool VerifyRepacked(const importer::io::Pac& stock, const std::vector<uin
     if (d.tag == "SDB ") sdb_out = d.ents.size();
   if (sdb_out != sdb_stock + std::size(kGroups)) return error = "the rebuilt directory lost entries", false;
   if (!HasSlot09(out)) return error = "a slot-09 entry is missing or unreadable in the rebuild", false;
+  // TIME ends the directory: a reader stops there, so TIME must stay the last row and every slot-09 entry must
+  // sit before it. (A build that appended the entries after TIME passed HasSlot09 - this reader counts rows -
+  // while staying invisible to every reader that stops at TIME.)
+  const importer::io::Dir* out_sdb = nullptr;
+  for (const auto& d : out.dirs)
+    if (d.tag == "SDB ") out_sdb = &d;
+  if (!out_sdb) return error = "the rebuilt file lost its SDB directory", false;
+  if (out_sdb->ents.empty() || importer::io::Trim(out_sdb->ents.back().name) != "TIME")
+    return error = "TIME is no longer the last directory row in the rebuild", false;
+  // Every rebuilt leaf must decode the way the loader accepts it: a table leaf of slot 00 must come back as a
+  // table with the same record ids, a leaf the builder kept as it is must be byte-identical to its source.
+  // (The stock slot-00 leaves are all tables - 41 of them, none copied - so this cannot false-fail on the
+  // stock file; a non-table leaf on another game version still passes when copied untouched.)
+  const importer::io::Dir* stock_sdb = nullptr;
+  for (const auto& d : stock.dirs)
+    if (d.tag == "SDB ") stock_sdb = &d;
+  if (!stock_sdb) return error = "the stock file lost its SDB directory", false;
+  for (const int g : kGroups) {
+    const importer::io::Entry* src = nullptr;
+    const importer::io::Entry* dst = nullptr;
+    for (const auto& e : stock_sdb->ents)
+      if (importer::io::Trim(e.name) == GroupSlot(g, 0)) src = &e;
+    for (const auto& e : out_sdb->ents)
+      if (importer::io::Trim(e.name) == GroupSlot(g, 9)) dst = &e;
+    if (!src || !dst) return error = "a slot-09 entry is missing in the rebuild", false;
+    std::vector<importer::io::Leaf> src_leaves, dst_leaves;
+    if (!importer::io::ReadPach(importer::io::Blob(*stock_sdb, *src), src_leaves) ||
+        !importer::io::ReadPach(importer::io::Blob(*out_sdb, *dst), dst_leaves) ||
+        src_leaves.size() != dst_leaves.size())
+      return error = "a slot-09 entry does not mirror its slot-00 entry", false;
+    for (size_t i = 0; i < src_leaves.size(); ++i) {
+      if (src_leaves[i].id != dst_leaves[i].id)
+        return error = "a slot-09 entry does not mirror its slot-00 entry", false;
+      const importer::io::Bytes dec_src = importer::io::Decode(src_leaves[i].raw);
+      const importer::io::Bytes dec_dst = importer::io::Decode(dst_leaves[i].raw);
+      uint32_t count = 0;
+      if (IsTable(dec_src, count)) {
+        if (TableIds(dec_dst) != TableIds(dec_src))
+          return error = "a rebuilt string table lost records", false;
+      } else if (dst_leaves[i].raw != src_leaves[i].raw) {
+        return error = "a copied leaf changed in the rebuild", false;
+      }
+    }
+  }
   return true;
 }
 

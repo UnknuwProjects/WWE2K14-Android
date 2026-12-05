@@ -110,10 +110,23 @@ void LiveSceneDraw::LoaderLoop() {
     Job job;
     {
       std::unique_lock<std::mutex> lock(mu_);
-      cv_.wait(lock, [&] { return stop_ || (!loader_root_.empty() && PickJob(want_, bulk_ok_) != kNoJob); });   // S105 SKB2: a bulk job waits for the roster (bulk_ok_)
+      // Perf fixes (v0.6.1, issue #498): a bulk job (the evtobj prewarm, the only one) may also
+      // run while a start is held behind the loading card, not only after the first clean frame
+      // (bulk_ok_). The card is up, so a body asked after the prewarm starts only waits behind
+      // it on the card, never over a picture the player sees; and the prewarm's evtobj index
+      // build (~1.1 s on the phone, not the ~25 ms the old comments claim) then lands in the
+      // hidden window instead of after the first event props, which paid for it one by one.
+      // Once the card drops, bulk_ok_ governs again. StartPending is two atomic loads, so the
+      // predicate re-reads it on every wake; the pick re-reads it too, and a spent arm between
+      // the two (kNoJob) waits again instead of indexing past the queue.
+      cv_.wait(lock, [&] {
+        return stop_ || (!loader_root_.empty() &&
+                        PickJob(want_, bulk_ok_ || startwait::StartPending()) != kNoJob);
+      });  // S105 SKB2: a bulk job waits for the roster (bulk_ok_) or a held start
       if (stop_) return;
       if (loader_root_ != have_root) have_root = loader_root_, src.SetRoot(have_root);
-      const size_t at = PickJob(want_, bulk_ok_);   // S105 SKB: gating jobs first (load_order.h)
+      const size_t at = PickJob(want_, bulk_ok_ || startwait::StartPending());  // S105 SKB: gating jobs first (load_order.h)
+      if (at == kNoJob) continue;  // the arm was spent between the wake and the pick: wait again
       job = std::move(want_[at]);
       want_.erase(want_.begin() + std::ptrdiff_t(at));
       if (!job.m.bulk) ++in_flight_;   // S110 ENTRWAIT2: a load the game's scene start waits for is running
@@ -247,7 +260,7 @@ void LiveSceneDraw::QueueMisses() {
 #endif
   for (const rf::ModelCache::Missed& m : missed)   // S103 OFFT: name each asset the first time it is asked for (render thread; the loader thread never touches this)
     NoteLoadLine(true, std::string("pac ") + m.pac + " entry " + m.entry + " variant " + std::to_string(m.variant) + (m.gates ? " (gates)" : " (prop)"), m.key, -1);
-  if (!arenas.empty() && !prewarm_queued_) NoteLoadLine(true, std::string("pac pac\\evt\\evtobj.pac entry ") + kEvtobjPrewarmEntry + " (bulk: the entrance's block index, started at match load; S105 SKB3: ~25 ms, the pac is read by blocks)", "evtobj-prewarm", -1);
+  if (!arenas.empty() && !prewarm_queued_) NoteLoadLine(true, std::string("pac pac\\evt\\evtobj.pac entry ") + kEvtobjPrewarmEntry + " (bulk: the entrance's block index, started at match load; S105 SKB3: ~1.1 s on the phone, the pac is read by blocks)", "evtobj-prewarm", -1);
   for (int a : arenas) NoteLoadLine(true, "arena pac\\bg\\bg" + std::string(a < 10 ? "0" : "") + std::to_string(a) + ".pac", "arena " + std::to_string(a), a);
   {
     std::lock_guard<std::mutex> lock(mu_);

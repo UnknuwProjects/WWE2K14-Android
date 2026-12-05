@@ -15,6 +15,9 @@
 // the game paced by its vblank, so it never stepped back up): a probe step up after 10 s on time; one that runs over
 // comes back down, and the next probe waits twice as long (up to 2 min).
 // Session 95 (PACE): heat does not step; the GPU time judges steps (see OnFrame / OnThermal).
+// Perf fixes (v0.6.1): sustained heat DOES step down, but only after a full minute hot with the GPU
+// near its budget (see Window) - never on the headroom reading alone, which on some phones reads
+// hot from the first seconds while nothing throttles.
 // Session 94: under TRUE NATIVE (wwe2k14_d3d_owned) and --wwe2k14_dynamic_res_owned=true (on since Session 94 M2b, Jarrod; the launcher's DYNAMIC RESOLUTION toggle still decides) the steps are the ratio of the owned frame's scene pass (gpu_native_owned_draw_ratio); the Android
 // thermal step-down (android_thermal.h -> OnThermal) already calls this controller, so it drives the ratio too.
 // Logs [wwe2k14][dynres] lines. --wwe2k14_dynamic_res=true turns it on (the phone launcher's switch, on by default).
@@ -73,9 +76,11 @@ class Controller {
   }
 
   // Session 93 (android_thermal.h, --wwe2k14_android_thermal): the phone says it is hot or cool again.
-  // Session 95 (PACE): heat no longer steps the picture down (r048 read 0.93-0.95 from second 3 and went to 60% with frames on
+  // Session 95 (PACE): heat no longer steps the picture down on its own (r048 read 0.93-0.95 from second 3 and went to 60% with frames on
   // time). Hot only holds the picture from probing back up, for at most kHotHoldWindows seconds after the last step; only late
-  // frames (the normal over-target path in Window) step down. Never called with the switch off.
+  // frames (the normal over-target path in Window) step down. Perf fixes (v0.6.1, issue #501): sustained heat steps down
+  // again, but only after kHotStepSeconds of it with the GPU near its budget (Window counts the hot windows) - one step per
+  // minute, judged like any other step. Never called with the switch off.
   void OnThermal(bool hot, float headroom) {
     if (hot != thermal_hot_) {
       REXLOG_INFO("[wwe2k14][dynres] phone {} (headroom {:.2f}): {}", hot ? "hot" : "cool again", headroom,
@@ -168,11 +173,19 @@ class Controller {
         return;
       }
     }
-    over_ = avg > target * 1.12 ? over_ + 1 : 0;
+    // Perf fixes (v0.6.1): a window counts as over when the frames run over OR the GPU does. The frame
+    // average is vblank-quantised - a paced 60 fps game shows ~17 ms frames even with the GPU saturated -
+    // so a GPU over its frame budget is the same overload with the frames hiding it. Without a GPU
+    // reading (stamps off) this is exactly the old frames-only rule.
+    const bool gpu_over = avg_gpu > target;
+    over_ = (avg > target * 1.12 || gpu_over) ? over_ + 1 : 0;
     // On time. (Frames cannot come faster than the target: the game waits for its vblank, so time to spare never shows
     // in frame times. A step up is a probe instead: after probe_wait_ windows on time, one step up; a probe that runs
     // over within kProbeWindows windows comes back down and the next waits twice as long, up to kProbeWaitMax.)
-    under_ = avg <= target * 1.03 ? under_ + 1 : 0;
+    // Perf fixes (v0.6.1): on time means the frames AND the GPU (a GPU over its budget must not be probed
+    // back up while it is still over - that would only pump the resolution down and up again). No GPU
+    // reading (avg_gpu < 0): frames decide, as before.
+    under_ = (avg <= target * 1.03 && avg_gpu <= target) ? under_ + 1 : 0;
     if (probe_left_ > 0) --probe_left_;
     // Session 95: with a GPU reading far under the frame budget the GPU is not what is late: no step down (the check above
     // would only undo it; on-time frames never start a step anyway, late frames do).
@@ -184,6 +197,12 @@ class Controller {
     } else if (!gpu_light) {
       light_logged_ = false;
     }
+    // Perf fixes (v0.6.1, issue #501): count sustained heat in whole windows (~1 s each). Hot means the
+    // thermal reader said so (it already debounces: 3 s over 0.85); a cool window restarts the count. The
+    // step needs a full minute hot AND the GPU near its budget - headroom alone never steps (Session 95: this
+    // phone reads 1.03-1.16 from second 3 while nothing throttles), and a GPU with room never steps.
+    if (thermal_hot_) ++hot_windows_; else hot_windows_ = 0;
+    const bool thermal_step_down = hot_windows_ >= kHotStepSeconds && avg_gpu >= target * kGpuNearFraction;
     if (over_ >= 2 && step_ < lowest_ && hold_ == 0 && !gpu_light) {
       if (probe_left_ > 0) {
         probe_wait_ = std::min(probe_wait_ * 2, kProbeWaitMax);
@@ -193,6 +212,19 @@ class Controller {
       before_down_ms_ = avg;
       before_down_gpu_ms_ = avg_gpu;
       check_after_down_ = true;
+      Apply(step_ + 1, avg);
+      cooldown_ = 1;
+      over_ = under_ = 0;
+    } else if (thermal_step_down && step_ < lowest_ && hold_ == 0 && probe_left_ == 0) {
+      // Perf fixes (v0.6.1, issue #501): sustained heat steps down - one step, then the counter restarts,
+      // so the next step needs another full minute hot. Judged like any other step (check_after_down undoes
+      // it when it does not make things >= 5% faster). Not a second step in the same window as a normal one.
+      hot_windows_ = 0;
+      before_down_ms_ = avg;
+      before_down_gpu_ms_ = avg_gpu;
+      check_after_down_ = true;
+      REXLOG_INFO("[wwe2k14][dynres] hot for {} s and the GPU needs {:.1f} ms of {:.1f}: one step down",
+                  kHotStepSeconds, avg_gpu, target);
       Apply(step_ + 1, avg);
       cooldown_ = 1;
       over_ = under_ = 0;
@@ -207,6 +239,7 @@ class Controller {
   }
 
   static constexpr int kProbeWaitStart = 10, kProbeWaitMax = 120, kProbeWindows = 4;
+  static constexpr int kHotStepSeconds = 60;  // Perf fixes (v0.6.1, issue #501): heat must hold this long before it steps down
   static constexpr uint64_t kHotHoldWindows = 120;  // Session 95: windows are ~1 s
   static constexpr double kGpuNearFraction = 0.8;  // Session 95: GPU at or over 80% of the budget before a step = GPU time judges it
   static constexpr double kGpuLightFraction = 0.5;  // Session 95: GPU under half the frame budget = not GPU-bound
@@ -247,7 +280,7 @@ class Controller {
   uint64_t last_step_window_ = 0;
   double before_down_gpu_ms_ = 0.0;
   bool light_logged_ = false;
-  int over_ = 0, under_ = 0, cooldown_ = 0, hold_ = 0;
+  int over_ = 0, under_ = 0, cooldown_ = 0, hold_ = 0, hot_windows_ = 0;  // hot_windows_: perf fixes (v0.6.1) - consecutive hot windows
   int probe_wait_ = kProbeWaitStart, probe_left_ = 0;
   bool check_after_down_ = false;
   bool thermal_hot_ = false;  // Session 93: android_thermal.h

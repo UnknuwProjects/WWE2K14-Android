@@ -208,8 +208,8 @@ HostOptions BuildOptions() {
   ro.exclusive_fullscreen = applied.exclusive_fullscreen;
   ro.present_noclear = applied.present_noclear;   // SP2 M4: LOW's present lever
   o.present_direct = applied.present_direct;   // S103 CHS C6: a frame with no 2D row presents the 3D picture itself (scene_host.h HostOptions::present_direct)
-  // S105 A2: the picture is never stretched (the stream path's anamorphic squeeze + present_fill is gone with the stream): during play the scene and F take the screen's shape (a Hor+ / Vert+ camera
-  // with the game's vertical FOV, wide_frame.h), the 2D layer stays a centred 16:9, and the present fits F to the window.
+  // S105 A2: the static present_fill stays false (the stream path's anamorphic squeeze is gone with the stream): during play the scene and F take the screen's shape (a Hor+ / Vert+ camera
+  // with the game's vertical FOV, wide_frame.h), the 2D layer stays a centred 16:9, and the present fits F to the window. Menu frames stretch instead, through the per-frame flag (scene_host.cpp).
   ro.present_fill = false;
   o.wide = applied.wide, o.tall = applied.tall;
   const wwe2k14::scene_host::wide_frame::FrameShape play = wwe2k14::scene_host::wide_frame::Shape(1280, 720, o.wide, o.tall, true);

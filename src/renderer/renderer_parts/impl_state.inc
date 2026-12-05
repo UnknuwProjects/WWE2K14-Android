@@ -215,6 +215,7 @@ struct Renderer::Impl {
   uint16_t present_sgsr_program = 0;  // settings parity S10a
   uint16_t present_fetch_program = 0;  // S102 R24-A: rdr_present_fetch (the 1:1 present: one texelFetch, no filter)
   bool present_fetch_ = false;        // S102 R24-A: this frame's wwe2k14_rdr_present_fetch, from the Frame (record time)
+  bool present_fill_ = false;         // S105 A2: this frame's menu stretch, from the Frame (record time)
   // Settings parity S11: the app's overlay.
   uint16_t overlay_program = 0, overlay_layout = 0;
   std::unordered_map<uint32_t, ImageId> overlay_textures;

@@ -13,7 +13,10 @@
 // 60 fps), so it runs well on that class and LOW is for weaker phones.
 //
 //   LOW     the "potato" phone: 480p, no shadows / depth of field / film
-//           grain, half the crowd, 30 FPS mode, locked to 30 FPS.
+//           grain, half the crowd, 30 fps entrances, locked to 60 FPS.
+//           The 60 lock (v0.6.1) keeps the match smooth instead of choppy:
+//           dynamic resolution drops the picture on its own when the GPU
+//           is heavy, so the lock does not have to hide the load at 30.
 //   MEDIUM  the usual look: 720p, all effects on, full crowd, 60 FPS
 //           everywhere, locked to 60 FPS.
 //   HIGH    for stronger phones: 1080p, 8x filtering, all effects on, full
@@ -77,7 +80,7 @@ struct Preset {
 };
 
 inline constexpr Preset kPresets[] = {
-    {"LOW", "For weaker phones: the lightest settings, locked to 30 FPS.", 0, 480, 0, false, false, false, 50, 3, 30, true},
+    {"LOW", "For weaker phones: the lightest settings, locked to 60 FPS.", 0, 480, 0, false, false, false, 50, 3, 60, true},
     {"MEDIUM", "The usual look: 720p, all effects on, locked to 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
     {"HIGH", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.", 1, 1080, 1, true, true, true, 100, 1, 60, true},
 };

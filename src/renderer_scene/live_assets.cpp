@@ -315,7 +315,7 @@ bool GameFilesSource::Load(const std::string& pac, const std::string& entry, uin
     int pid = 0, k = 0;
     if (norm == "pac\\evt\\evtobj.pac" && entry == kEvtobjPrewarmEntry) {   // S105 SKB fix F3: the 160 MB unpack, started when the match loads (LiveSceneDraw::QueueMisses), not at the first entrance prop's ask; a cache hit when already open
       MarkEvtobjReleasable();
-      // S105 SKB3: the disc pac is read BY BLOCKS now (assets::load_detail::OpenEvtRanged: the block index by ranged reads + the directory, ~25 ms, never the 160 MB unpack); the whole-file open stays the fallback when a ranged read fails
+      // S105 SKB3: the disc pac is read BY BLOCKS now (assets::load_detail::OpenEvtRanged: the block index by ranged reads + the directory, ~1.1 s on the phone - run 015: 1,079.7 ms - never the 160 MB unpack); the whole-file open stays the fallback when a ranged read fails
       std::string rerr;
       if (assets::load_detail::EvtRanged* rg = assets::load_detail::OpenEvtRanged(impl_->files, rerr)) {
         static bool told = false;
