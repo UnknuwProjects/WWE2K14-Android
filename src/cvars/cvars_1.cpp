@@ -375,7 +375,22 @@ REXCVAR_DEFINE_BOOL(wwe2k14_perf_mem, true, "wwe2k14",
 REXCVAR_DEFINE_INT32(wwe2k14_perf_overlay, 0, "wwe2k14",
                      "Session 80: the frame rate, frame time and (Android) the phone's temperature in the top-left "
                      "corner: 1 = light (the numbers only), 2 = verbose (in a box, with a graph of the last 2 seconds "
-                     "of frame times). The phone launcher's LOGS AND UPDATES -> PERFORMANCE OVERLAY. Read at start");
+                     "of frame times). The phone launcher's LOGS AND UPDATES -> PERFORMANCE OVERLAY, and the in-game "
+                     "panel's GRAPHICS section. Read every present, so the panel can switch it live (no restart).");
+REXCVAR_DEFINE_INT32(wwe2k14_perf_meters, 511, "wwe2k14",
+                     "The performance overlay's meters, one bit each (src\\perf_overlay.h: FPS, frame time, GPU / "
+                     "driver, GPU time, CPU, RAM, power, CPU temperature, battery temperature); 511 = all nine on. "
+                     "OFF = all off, LIGHT/VERBOSE = the saved selection. Read every present, live from the panel.");
+REXCVAR_DEFINE_INT32(wwe2k14_perf_pinned, 1, "wwe2k14",
+                     "The performance overlay's bar, pinned (1) or draggable (0). Pinned it cannot be grabbed or "
+                     "tapped at all, so touches pass through to the game; unpinned, drag it by the bar itself. "
+                     "Read every present, live from the panel.");
+REXCVAR_DEFINE_INT32(wwe2k14_perf_x, -1, "wwe2k14",
+                     "The performance overlay's bar, its left edge in display pixels; -1 = the top-left default. "
+                     "Written by the overlay when a drag ends (launcher_settings.json), read at the first draw.");
+REXCVAR_DEFINE_INT32(wwe2k14_perf_y, -1, "wwe2k14",
+                     "The performance overlay's bar, its top edge in display pixels; -1 = the top-left default. "
+                     "Written by the overlay when a drag ends (launcher_settings.json), read at the first draw.");
 
 //@ src/photo_mode.h | - | -
 REXCVAR_DEFINE_STRING(wwe2k14_photo_dir, "", "wwe2k14",

@@ -48,12 +48,23 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     // standalone editor) never hides and never toggles.
     static native boolean nativePanelOpen();
     static native void nativePanelToggle();
+    // The performance overlay (src/perf_overlay.h): true when this touch starts on the bar while it is
+    // draggable (unpinned), so the pad lets it fall through to the game surface and the bar can be dragged.
+    static native boolean nativeHudHit(float x, float y);
 
     static boolean panelOpen() {
         try {
             return nativePanelOpen();
         } catch (UnsatisfiedLinkError e) {
             return false;  // a library without the panel (and the standalone editor): never hides
+        }
+    }
+
+    static boolean hudHit(float x, float y) {
+        try {
+            return nativeHudHit(x, y);
+        } catch (UnsatisfiedLinkError e) {
+            return false;  // a library without the overlay: never lets a touch through
         }
     }
 
@@ -364,6 +375,10 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (!shown || portrait) return false;
+        // The performance overlay's bar (src/perf_overlay.h): a touch that starts on it while it is draggable
+        // is not the pad's — let it fall through to the game surface, where the bar drags it. The first
+        // finger only: a second finger's DOWN cannot un-consume a gesture the pad already owns.
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && hudHit(e.getX(), e.getY())) return false;
         if (pad.editing()) return onEditTouch(e);
         int before = pad.buttons();
         boolean changed = false;

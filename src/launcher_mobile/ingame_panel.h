@@ -14,7 +14,8 @@
 // so writing to the game's own settings file instead would be silently discarded at the next launch. Every change
 // is saved at once, the launcher's way (no Apply step); what the change needs is written next to it:
 //
-//   APPLIES AT ONCE     texture filtering only (the SDK's anisotropic_override is read per draw).
+//   APPLIES AT ONCE     texture filtering (the SDK's anisotropic_override is read per draw) and the
+//     performance overlay in GRAPHICS (the bar over the game: mode, meters, pin; read every present).
 //   APPLIES AFTER RESTART  everything else, including the render-scale slider (which also triggers the
 //     "Preparing shaders" precompile before the next PLAY, since the draw scale is in the precompile key).
 //
@@ -119,6 +120,8 @@ struct Values {
   bool touch_vibrate = false;
   bool menu_touch = true;
   int perf_overlay = 0;  // 0 off, 1 light, 2 verbose
+  int perf_meters = 511;  // one bit per meter (gfx_settings.h kPerfMeter*); 511 = all nine on
+  bool perf_pinned = true;  // the bar pinned (no touch at all) or draggable
   bool dlc = true;
   bool superstars = false;
   bool music = false;
@@ -236,11 +239,8 @@ inline bool FpsLockShown(int preset_index, int lock_value) {
 // (tests, dev builds) wins when set. The file is edited by text splice (gfxs::SetInt / SetString, the game's own
 // menu's way), so a save keeps every key the panel does not own — including keys the launcher adds later.
 inline std::filesystem::path LauncherSettingsPath() {
-  const std::string f = rex::cvar::GetFlagByName("wwe2k14_settings_file");
-  if (!f.empty()) return std::filesystem::path(f);
-  if (const char* d = std::getenv("WWE2K14_FILES_DIR"); d && *d)
-    return std::filesystem::path(d) / "launcher_settings.json";
-  return gfxs::DefaultSettingsPath();
+  // One shared helper (gfx_settings.h): the flag wins, then WWE2K14_FILES_DIR, then the default path.
+  return gfxs::LauncherSettingsPath(rex::cvar::GetFlagByName("wwe2k14_settings_file"));
 }
 
 // Sets (or adds) a boolean key in the JSON text, leaving the rest as it was (gfxs::SetInt's shape; the launcher
@@ -299,6 +299,8 @@ inline void Load(Values& v) {
   if (gfxs::GetBool(json, "touch_vibrate", b)) v.touch_vibrate = b;
   if (gfxs::GetBool(json, "menu_touch", b)) v.menu_touch = b;
   if (gfxs::GetInt(json, "perf_overlay", n)) v.perf_overlay = std::clamp(n, 0, 2);
+  if (gfxs::GetInt(json, "perf_meters", n)) v.perf_meters = std::clamp(n, 0, gfxs::kPerfMetersAll);
+  if (gfxs::GetBool(json, "perf_pinned", b)) v.perf_pinned = b;
   if (gfxs::GetBool(json, "dlc", b)) v.dlc = b;
   if (gfxs::GetBool(json, "superstars", b)) v.superstars = b;
   if (gfxs::GetBool(json, "music", b)) v.music = b;
@@ -339,8 +341,8 @@ inline void ApplyPreset(Values& v, int preset) {
   v.sgsr = p.sgsr;
 }
 
-// True when a setting that needs a restart differs from what this run started with. Texture filtering is the
-// only live one, so it is the only field left out here.
+// True when a setting that needs a restart differs from what this run started with. Texture filtering
+// and the performance overlay are the live ones, so they are the fields left out here.
 inline bool RestartDirty(const Values& cur, const Values& opened) {
   return cur.quality_tier != opened.quality_tier || cur.resolution != opened.resolution ||
          cur.render_percent != opened.render_percent || cur.frame_rate != opened.frame_rate ||
@@ -350,7 +352,7 @@ inline bool RestartDirty(const Values& cur, const Values& opened) {
          cur.language != opened.language || cur.driver != opened.driver || cur.touch_mode != opened.touch_mode ||
          cur.touch_size != opened.touch_size || cur.touch_opacity != opened.touch_opacity ||
          cur.touch_vibrate != opened.touch_vibrate || cur.menu_touch != opened.menu_touch ||
-         cur.perf_overlay != opened.perf_overlay || cur.dlc != opened.dlc || cur.superstars != opened.superstars ||
+         cur.dlc != opened.dlc || cur.superstars != opened.superstars ||
          cur.music != opened.music || cur.permanent_blood != opened.permanent_blood;
 }
 
@@ -363,6 +365,14 @@ inline void ApplyTextureFilterLive(int filter) {
   rex::cvar::SetFlagByName("anisotropic_override", AnisoForFilter(x));
   rdr_scene::sampler_table::g_aniso_override.store(
       std::atoi(rex::cvar::GetFlagByName("anisotropic_override").c_str()), std::memory_order_relaxed);
+}
+
+// The performance overlay applies at once, the way texture filtering does: the flags, read by the
+// overlay every present (src\perf_overlay.h), so the bar switches on/off/verbose live.
+inline void ApplyOverlayLive(int overlay, int meters, bool pinned) {
+  rex::cvar::SetFlagByName("wwe2k14_perf_overlay", std::to_string(overlay));
+  rex::cvar::SetFlagByName("wwe2k14_perf_meters", std::to_string(meters));
+  rex::cvar::SetFlagByName("wwe2k14_perf_pinned", pinned ? "1" : "0");
 }
 
 // The driver this run is using, for the "NOW RUNNING" line (the --wwe2k14_android_driver flag; the file's value
@@ -692,8 +702,18 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     DrawLanguage(s, scale);
     DrawTouch(s, scale);
     DrawMods(s, scale);
-    DrawOverlayRow(s, scale);
     DrawStorage(s, scale);
+  }
+
+  // One per-meter toggle row: the bit in the saved selection, applied live (the overlay reads the
+  // flags every present) and saved at once.
+  void MeterRow(Values& cur, const char* label, int bit) {
+    bool on = (cur.perf_meters & bit) != 0;
+    if (ToggleRow(label, &on)) {
+      cur.perf_meters = on ? (cur.perf_meters | bit) : (cur.perf_meters & ~bit);
+      ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
+      SaveInt("perf_meters", cur.perf_meters);
+    }
   }
 
   void DrawGraphics(State& s, float scale, int preset) {
@@ -819,6 +839,35 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       if (ImGui::IsItemDeactivatedAfterEdit()) SaveInt("crowd_density", cur.crowd_density);
     }
     Note("100% is the normal look; 0% is an empty arena.");
+
+    // The performance overlay, here with the graphics settings (next to the frame rate and the lock):
+    // it applies at once, not on restart, so the rows say so. The mode is the master switch (OFF =
+    // all off, LIGHT/VERBOSE = the saved meter selection); VERBOSE adds the frame-time graph.
+    ImGui::Text("PERFORMANCE OVERLAY");
+    Note("Applies at once — no restart. The bar sits over the game while you play.");
+    static const char* kOverlayNames[] = {"OFF", "LIGHT", "VERBOSE"};
+    for (int i = 0; i < 3; ++i) {
+      if (ChoiceRow(kOverlayNames[i], cur.perf_overlay == i, scale) && cur.perf_overlay != i) {
+        cur.perf_overlay = i;
+        ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
+        SaveInt("perf_overlay", i);
+      }
+    }
+    MeterRow(cur, "FPS", gfxs::kPerfMeterFps);
+    MeterRow(cur, "FRAME TIME", gfxs::kPerfMeterFrameMs);
+    MeterRow(cur, "GPU / DRIVER", gfxs::kPerfMeterGpuDriver);
+    MeterRow(cur, "GPU TIME", gfxs::kPerfMeterGpuMs);
+    MeterRow(cur, "CPU", gfxs::kPerfMeterCpu);
+    MeterRow(cur, "RAM", gfxs::kPerfMeterRam);
+    MeterRow(cur, "POWER", gfxs::kPerfMeterPower);
+    MeterRow(cur, "CPU TEMPERATURE", gfxs::kPerfMeterCpuTemp);
+    MeterRow(cur, "BATTERY TEMPERATURE", gfxs::kPerfMeterBatteryTemp);
+    Note("A meter the phone will not report shows \"--\" instead of a made-up number.");
+    if (ToggleRow("PIN THE BAR", &cur.perf_pinned)) {
+      ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
+      SaveBool("perf_pinned", cur.perf_pinned);
+    }
+    Note("Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere.");
   }
 
   void DrawDriver(State& s, float scale) {
@@ -894,19 +943,6 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     if (ToggleRow("USE MY MUSIC", &cur.music)) SaveBool("music", cur.music);
     if (ToggleRow("PERMANENT BLOOD", &cur.permanent_blood)) SaveBool("permanent_blood", cur.permanent_blood);
     Note("Installing packs, songs and videos stays in the launcher (MODS).");
-  }
-
-  void DrawOverlayRow(State& s, float scale) {
-    Values& cur = s.cur;
-    SectionTitle("PERFORMANCE OVERLAY", scale);
-    static const char* kOverlayNames[] = {"OFF", "LIGHT", "VERBOSE"};
-    for (int i = 0; i < 3; ++i) {
-      if (ChoiceRow(kOverlayNames[i], cur.perf_overlay == i, scale) && cur.perf_overlay != i) {
-        cur.perf_overlay = i;
-        SaveInt("perf_overlay", i);
-      }
-    }
-    Note("Shows the frame rate, the frame time and the phone's temperature in a corner while you play.");
   }
 
   void DrawStorage(State& s, float scale) {

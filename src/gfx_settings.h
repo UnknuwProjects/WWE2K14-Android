@@ -108,6 +108,32 @@ inline fs::path DefaultSettingsPath() {
   return dir / "wwe2k14-launcher" / "settings.json";
 }
 
+// The performance overlay's meters (src\perf_overlay.h): one bit each in the perf_meters key; the
+// mode choice (perf_overlay 0/1/2) is the master switch, the bits are the saved per-meter selection
+// (OFF = all off, LIGHT/VERBOSE = the saved selection). The graph is not a bit: VERBOSE is the graph.
+inline constexpr int kPerfMeterFps = 1 << 0;
+inline constexpr int kPerfMeterFrameMs = 1 << 1;
+inline constexpr int kPerfMeterGpuDriver = 1 << 2;
+inline constexpr int kPerfMeterGpuMs = 1 << 3;
+inline constexpr int kPerfMeterCpu = 1 << 4;
+inline constexpr int kPerfMeterRam = 1 << 5;
+inline constexpr int kPerfMeterPower = 1 << 6;
+inline constexpr int kPerfMeterCpuTemp = 1 << 7;
+inline constexpr int kPerfMeterBatteryTemp = 1 << 8;
+inline constexpr int kPerfMetersAll = (1 << 9) - 1;  // 511: all nine on
+
+// The launcher's settings file, from the game process (the panel and the performance overlay share
+// it): a --wwe2k14_settings_file flag (tests, dev builds) wins; else WWE2K14_FILES_DIR (GameActivity
+// sets it before SDL starts; the launcher's FilesDir is the same folder since the storage move); else
+// the default path. The caller passes the flag's value: this header has no cvar include, so it cannot
+// read the flag itself.
+inline fs::path LauncherSettingsPath(const std::string& settings_file_flag) {
+  if (!settings_file_flag.empty()) return fs::path(settings_file_flag);
+  if (const char* d = std::getenv("WWE2K14_FILES_DIR"); d && *d)
+    return fs::path(d) / "launcher_settings.json";
+  return DefaultSettingsPath();
+}
+
 inline std::string ReadFile(const fs::path& p) {
   std::ifstream f(p, std::ios::binary);
   if (!f) return {};

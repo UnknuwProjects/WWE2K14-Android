@@ -885,8 +885,8 @@ class App {
   }
 
   // A restart-required setting changed since this launch started (work/ui-inventory.md §9: everything the launcher
-  // passes as a start flag and nothing re-reads). The texture filter is not in the list: it applies live, so
-  // changing it alone never asks for a restart.
+  // passes as a start flag and nothing re-reads). The texture filter and the performance overlay are not in the
+  // list: they apply live, so changing them alone never asks for a restart.
   bool RestartSettingsChanged() const {
     const Settings& a = launch_settings_;
     const Settings& b = s_;
@@ -895,7 +895,7 @@ class App {
            a.shadows != b.shadows || a.depth_of_field != b.depth_of_field || a.film_grain != b.film_grain ||
            a.crowd_density != b.crowd_density || a.sgsr != b.sgsr || a.quality_tier != b.quality_tier ||
            a.dlc != b.dlc || a.dlc_off != b.dlc_off || a.superstars != b.superstars || a.music != b.music ||
-           a.permanent_blood != b.permanent_blood || a.menu_touch != b.menu_touch || a.perf_overlay != b.perf_overlay ||
+           a.permanent_blood != b.permanent_blood || a.menu_touch != b.menu_touch ||
            a.touch_mode != b.touch_mode || a.touch_size != b.touch_size || a.touch_opacity != b.touch_opacity ||
            a.touch_vibrate != b.touch_vibrate || a.check_updates != b.check_updates;
   }
@@ -3020,7 +3020,32 @@ class App {
     static constexpr const char* kOverlay[] = {"OFF", "LIGHT (just the numbers)", "VERBOSE (with a frame-time graph)"};
     for (int i = 0; i < 3; ++i)
       if (Choice(kOverlay[i], s_.perf_overlay == i)) s_.perf_overlay = i, Save();
-    Note("The frame rate, the frame time and the phone's temperature in a corner while you play.");
+    Note("A bar over the game while you play: the renderer and driver, the CPU and RAM, the power, the "
+         "temperatures, the frame rate and the frame time. VERBOSE adds the frame-time graph.");
+    // One toggle per meter (the saved selection: OFF shows none of them, LIGHT/VERBOSE shows the ones on).
+    // The bits are gfx_settings.h kPerfMeter*, mirrored (the launcher cannot include the game's header).
+    static constexpr int kFps = 1, kFrameMs = 2, kGpuDriver = 4, kGpuMs = 8, kCpu = 16, kRam = 32, kPower = 64,
+                         kCpuTemp = 128, kBatteryTemp = 256;
+    auto meter = [&](const char* label, int bit, const char* note = nullptr) {
+      bool on = (s_.perf_meters & bit) != 0;
+      if (Toggle(label, on, note)) {
+        s_.perf_meters = on ? (s_.perf_meters | bit) : (s_.perf_meters & ~bit);
+        Save();
+      }
+    };
+    meter("FPS", kFps);
+    meter("Frame time", kFrameMs);
+    meter("GPU / driver", kGpuDriver, "Vulkan and the driver this run uses");
+    meter("GPU time", kGpuMs, "The GPU's own frame cost, from the renderer's timestamps");
+    meter("CPU", kCpu);
+    meter("RAM", kRam);
+    meter("Power", kPower);
+    meter("CPU temperature", kCpuTemp);
+    meter("Battery temperature", kBatteryTemp);
+    Note("A meter the phone will not report shows \"--\" instead of a made-up number.");
+    if (Toggle("Pin the bar", s_.perf_pinned,
+               "Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere."))
+      Save();
     GroupTitle("UPDATES");
     if (Toggle("Check for updates", s_.check_updates, "Asks GitHub when the app opens")) {
       Save();

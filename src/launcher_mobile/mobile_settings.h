@@ -162,6 +162,10 @@ struct Settings {
   // could have both as options, light and verbose"): the game's performance overlay (src\perf_overlay.h): 0 off,
   // 1 light (the numbers only), 2 verbose (a box with the numbers and a frame-time graph).
   int perf_overlay = 0;
+  // The bar's meters (src\perf_overlay.h, one bit each; gfx_settings.h kPerfMeter*): 511 = all nine on.
+  int perf_meters = 511;
+  bool perf_pinned = true;  // the bar pinned (no touch at all) or draggable
+  int perf_x = -1, perf_y = -1;  // the bar's top-left in display pixels; -1 = the top-left default
   // Session 72 (Android drivers, src\android_driver.h): a bundled custom Vulkan driver's file name, or (part 8) one the
   // player imported: kUserDriverPrefix + its folder under platform::DriversDir(); empty = the phone's own driver.
   std::string driver;
@@ -235,6 +239,9 @@ inline Settings LoadSettings(const fs::path& p) {
     Get(j, "dynamic_res", s.dynamic_res);
     Get(j, "sgsr", s.sgsr), Get(j, "fast_shaders", s.fast_shaders);
     Get(j, "perf_overlay", s.perf_overlay);
+    Get(j, "perf_meters", s.perf_meters);
+    Get(j, "perf_pinned", s.perf_pinned);
+    Get(j, "perf_x", s.perf_x), Get(j, "perf_y", s.perf_y);
     Get(j, "shadows", s.shadows), Get(j, "depth_of_field", s.depth_of_field), Get(j, "crowd_density", s.crowd_density);
     Get(j, "film_grain", s.film_grain);  // Session 100 (a missing key = on)
     Get(j, "true_native", s.true_native);  // Session 90
@@ -256,6 +263,9 @@ inline Settings LoadSettings(const fs::path& p) {
   s.touch_size = std::clamp(s.touch_size, 60, 150);
   s.touch_opacity = std::clamp(s.touch_opacity, 20, 100);
   s.perf_overlay = std::clamp(s.perf_overlay, 0, 2);
+  s.perf_meters = std::clamp(s.perf_meters, 0, 511);  // all nine bits (gfx_settings.h kPerfMetersAll)
+  if (s.perf_x < -1) s.perf_x = -1;
+  if (s.perf_y < -1) s.perf_y = -1;
   s.logo_slots = launcher::LogoSlotsSetting(s.logo_slots);
   return s;
 }
@@ -319,7 +329,9 @@ inline bool SaveSettings(const fs::path& p, const Settings& s) {
                             {"dynamic_res", s.dynamic_res},     {"sgsr", s.sgsr},
                             {"fast_shaders", s.fast_shaders},
                             {"drivers_ok", s.drivers_ok},       {"drivers_bad", s.drivers_bad},
-                            {"perf_overlay", s.perf_overlay},   {"shadows", s.shadows},
+                            {"perf_overlay", s.perf_overlay},   {"perf_meters", s.perf_meters}, {"perf_pinned", s.perf_pinned},
+                            {"perf_x", s.perf_x},                 {"perf_y", s.perf_y},
+                            {"shadows", s.shadows},
                             {"depth_of_field", s.depth_of_field}, {"crowd_density", s.crowd_density}, {"film_grain", s.film_grain},
                             {"quality_tier", s.quality_tier},       {"tier_defaults_applied", s.tier_defaults_applied},
                             {"true_native", s.true_native},     {"settings_version", s.settings_version}};
@@ -485,6 +497,13 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
   // Session 73's dynamic resolution: removed (Session 100, Jarrod 2026-11-11 08:1x: "I'm honestly not the biggest fan of our dynamic
   // resolution either, should be removed"); the key is still read from older files and ignored.
   if (s.perf_overlay) f.push_back("--wwe2k14_perf_overlay=" + std::to_string(s.perf_overlay));  // Session 80
+  // The bar's meters, pin and position (src\perf_overlay.h): only what differs from the defaults is sent.
+  if (s.perf_meters != 511) f.push_back("--wwe2k14_perf_meters=" + std::to_string(s.perf_meters));
+  if (!s.perf_pinned) f.push_back("--wwe2k14_perf_pinned=0");
+  if (s.perf_x >= 0 && s.perf_y >= 0) {
+    f.push_back("--wwe2k14_perf_x=" + std::to_string(s.perf_x));
+    f.push_back("--wwe2k14_perf_y=" + std::to_string(s.perf_y));
+  }
   // DLC (launcher_core.h DlcFlags).
   if (s.dlc && !c.dlc_dir.empty()) {
     f.push_back("--wwe2k14_dlc=true");
