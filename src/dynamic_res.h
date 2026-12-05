@@ -80,8 +80,10 @@ class Controller {
   // time). Hot only holds the picture from probing back up, for at most kHotHoldWindows seconds after the last step; only late
   // frames (the normal over-target path in Window) step down. Perf fixes (v0.6.1, issue #501): sustained heat steps down
   // again, but only after kHotStepSeconds of it with the GPU near its budget (Window counts the hot windows) - one step per
-  // minute, judged like any other step. Never called with the switch off.
+  // minute, judged like any other step. Only heard when the switch is on: android_thermal.h gates the call, and this
+  // method guards itself the same way OnFrame does, so a caller that forgets still changes nothing.
   void OnThermal(bool hot, float headroom) {
+    if (!REXCVAR_GET(wwe2k14_dynamic_res)) return;
     if (hot != thermal_hot_) {
       REXLOG_INFO("[wwe2k14][dynres] phone {} (headroom {:.2f}): {}", hot ? "hot" : "cool again", headroom,
                   hot ? "no probe back up for up to 120 s after a step; frames decide steps"

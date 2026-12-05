@@ -1036,7 +1036,8 @@ class App {
     return a.resolution != b.resolution || a.render_percent != b.render_percent || a.frame_rate != b.frame_rate ||
            a.fps_lock != b.fps_lock || a.aspect != b.aspect || a.language != b.language || a.driver != b.driver ||
            a.shadows != b.shadows || a.depth_of_field != b.depth_of_field || a.film_grain != b.film_grain ||
-           a.crowd_density != b.crowd_density || a.sgsr != b.sgsr || a.quality_tier != b.quality_tier ||
+           a.crowd_density != b.crowd_density || a.sgsr != b.sgsr || a.dynamic_res != b.dynamic_res ||
+           a.quality_tier != b.quality_tier ||
            a.dlc != b.dlc || a.dlc_off != b.dlc_off || a.superstars != b.superstars || a.music != b.music ||
            a.permanent_blood != b.permanent_blood || a.menu_touch != b.menu_touch ||
            a.touch_mode != b.touch_mode || a.touch_size != b.touch_size || a.touch_opacity != b.touch_opacity ||
@@ -1551,6 +1552,12 @@ class App {
         [&] {
           GroupTitle(T("UPSCALING", "UPSCALING"));
           if (Toggle(T("SGSR Upscaling", "SGSR Upscaling"), s_.sgsr)) Save();
+          // Dynamic resolution (src\dynamic_res.h): a step smaller while the phone cannot keep up, back up
+          // when it can. Read once at start, so it is restart-required like the other rows here.
+          if (Toggle(T("Dynamic Resolution", "Resolusi Dinamis"), s_.dynamic_res,
+                     T("Lowers the resolution a step while the phone cannot keep up, then steps back up when it can. Takes effect when the game starts.",
+                       "Menurunkan resolusi selangkah saat HP tidak sanggup, lalu naik lagi saat sudah bisa. Berlaku saat game dimulai.")))
+            Save();
         });
     Pair(
         [&] {

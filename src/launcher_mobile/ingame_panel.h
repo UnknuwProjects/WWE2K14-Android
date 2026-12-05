@@ -130,6 +130,7 @@ struct Values {
   int texture_filter = 0;  // 0 standard, 1 8x, 2 16x
   int aspect = 0;          // 0 16:9, 1 fill the screen
   bool sgsr = true;
+  bool dynamic_res = true;  // dynamic resolution: step down while the phone cannot keep up (Session 73)
   bool shadows = true;
   bool depth_of_field = true;
   bool film_grain = true;
@@ -332,6 +333,7 @@ inline void Load(Values& v) {
   if (gfxs::GetInt(json, "texture_filter", n)) v.texture_filter = std::clamp(n, 0, 2);
   if (gfxs::GetInt(json, "aspect", n)) v.aspect = std::clamp(n, 0, 1);
   if (gfxs::GetBool(json, "sgsr", b)) v.sgsr = b;
+  if (gfxs::GetBool(json, "dynamic_res", b)) v.dynamic_res = b;
   if (gfxs::GetBool(json, "shadows", b)) v.shadows = b;
   if (gfxs::GetBool(json, "depth_of_field", b)) v.depth_of_field = b;
   if (gfxs::GetBool(json, "film_grain", b)) v.film_grain = b;
@@ -392,9 +394,10 @@ inline bool RestartDirty(const Values& cur, const Values& opened) {
   return cur.quality_tier != opened.quality_tier || cur.resolution != opened.resolution ||
          cur.render_percent != opened.render_percent || cur.frame_rate != opened.frame_rate ||
          cur.fps_lock != opened.fps_lock || cur.aspect != opened.aspect || cur.sgsr != opened.sgsr ||
-         cur.shadows != opened.shadows || cur.depth_of_field != opened.depth_of_field ||
-         cur.film_grain != opened.film_grain || cur.crowd_density != opened.crowd_density ||
-         cur.language != opened.language || cur.driver != opened.driver || cur.touch_mode != opened.touch_mode ||
+         cur.dynamic_res != opened.dynamic_res || cur.shadows != opened.shadows ||
+         cur.depth_of_field != opened.depth_of_field || cur.film_grain != opened.film_grain ||
+         cur.crowd_density != opened.crowd_density || cur.language != opened.language ||
+         cur.driver != opened.driver || cur.touch_mode != opened.touch_mode ||
          cur.touch_size != opened.touch_size || cur.touch_opacity != opened.touch_opacity ||
          cur.touch_vibrate != opened.touch_vibrate || cur.menu_touch != opened.menu_touch ||
          cur.dlc != opened.dlc || cur.superstars != opened.superstars ||
@@ -1002,6 +1005,13 @@ class Panel final : public rex::ui::ImGuiDialog { public:
 
     if (ToggleRow(T("SGSR UPSCALING", "SGSR UPSCALING"), &cur.sgsr)) SaveBool("sgsr", cur.sgsr);
     Note("%s", T("Upscales the rendered picture to the screen.", "Memperbesar gambar render ke layar."));
+
+    // Dynamic resolution is a safeguard outside the presets: picking a preset never flips it, and
+    // flipping it never breaks a preset match. It reads at start, so it lives here in APPLIES AFTER
+    // RESTART, next to SGSR.
+    if (ToggleRow(T("DYNAMIC RESOLUTION", "RESOLUSI DINAMIS"), &cur.dynamic_res)) SaveBool("dynamic_res", cur.dynamic_res);
+    Note("%s", T("Lowers the resolution a step while the phone cannot keep up, then steps back up when it can. Takes effect when the game starts.",
+                 "Menurunkan resolusi selangkah saat HP tidak sanggup, lalu naik lagi saat sudah bisa. Berlaku saat game dimulai."));
 
     GroupLabel(T("SCREEN SHAPE", "BENTUK LAYAR"), scale);
     if (ChoiceRow("16:9", cur.aspect == 0, scale) && cur.aspect != 0) {

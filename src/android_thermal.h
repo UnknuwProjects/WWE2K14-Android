@@ -99,11 +99,13 @@ class Reader {
     if (!hot_ && above_ >= kHotSeconds) {
       hot_ = true;
       REXLOG_INFO("[pace][thermal] hot: headroom above {:.2f} for {} s", kHot, kHotSeconds);
-      dynres::g_controller.OnThermal(true, headroom);
+      // Dynamic resolution only hears about heat when its switch is on (the launcher's DYNAMIC RESOLUTION):
+      // with it off the controller never runs, so there is nothing to hold back or step down.
+      if (REXCVAR_GET(wwe2k14_dynamic_res)) dynres::g_controller.OnThermal(true, headroom);
     } else if (hot_ && headroom < kCool) {
       hot_ = false;
       REXLOG_INFO("[pace][thermal] cool again: headroom {:.2f}", headroom);
-      dynres::g_controller.OnThermal(false, headroom);
+      if (REXCVAR_GET(wwe2k14_dynamic_res)) dynres::g_controller.OnThermal(false, headroom);
     }
   }
 

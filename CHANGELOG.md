@@ -1,0 +1,88 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- Dynamic resolution is back. The launcher's DYNAMIC RESOLUTION setting is wired to the game again, so the picture steps down a notch on its own while the phone cannot keep up, and steps back up when it can. The trigger counts GPU overload as well as late frames, and sustained heat steps the picture down one step a minute.
+- A DYNAMIC RESOLUTION row in the launcher (GRAPHICS → UPSCALING) and in the in-game panel (GRAPHICS), on by default, applying after restart. Picking a preset never forces it back on.
+
+### Changed
+
+- Every release now publishes as a full release (Latest), not a pre-release. The release notes come from this changelog, so the what's-new is written for players, not copied from commit subjects.
+
+## [v0.6.2] - 2026-12-05
+
+### Added
+
+- Indonesian in the game, without extracting. The game now loads the Indonesian translation straight from the app, so it works from the disc image (ISO) too — no repack, no game-folder copy.
+- The launcher is in Indonesian too. All 973 launcher strings follow the LANGUAGE setting, and switch back to English when you pick another language.
+- Better diagnostics. The game log now records the picked language, so the next report shows whether Indonesian was really on.
+
+### Fixed
+
+- The panel's DRIVER tab is honest now. Turnip and PanVK no longer appear when the app doesn't actually bundle them, and "Your phone's own driver" is translated.
+- The FPS bar drags with the panel closed. In a match and in the menus — and dragging it no longer moves the camera.
+
+## [v0.6.1] - 2026-12-05
+
+### Added
+
+- Launcher rebuilt: a bottom tab bar (HOME / GRAPHICS / CONTROLS / LIBRARY / HELP), a home dashboard with GAME FILES, MODS and UPDATES status cards, a LIBRARY hub, an in-app launcher log viewer, and the driver picker with your GPU shown next to the choices. The hero now reads "MOD BY UNKNUW".
+- In-game panel rebuilt in the game's own style — black, red and gold, ALL CAPS, sharp corners, no arrows, tap rows directly — with six tabs, drag scrolling by text or scrollbar, and all 83 panel strings in Indonesian.
+- Menus now fill the screen with a stretch; the match stays undistorted Hor+.
+- Small inline frame-time graph at the right end of the FPS bar, GameHub-style.
+- GPU breakdown logging: a "by role" line every 600 frames and a filled gpu_work_ms column, so a report shows what the GPU time actually is.
+- Shader seed plumbing: the launcher now copies a shipped shader_list.txt into the game folder before a play. No seed file exists yet, so it does nothing until one is harvested on PC — then first-effect compile stalls get prewarmed.
+
+### Changed
+
+- The LOW preset now locks to 60 FPS instead of 30: with dynamic resolution the game holds a smooth 60 by dropping resolution when heavy, instead of chopping at 30.
+
+### Fixed
+
+- The Indonesian repack hid its own entries behind the TIME row, so readers stopping at TIME saw zero Indonesian strings. Entries are written before TIME now, and the repack is verified.
+- The FPS bar can be dragged again: the touch filter no longer swallows a drag that starts on the bar.
+- Audio stutter: the audio queue cushion doubled (8 to 16 frames, about 85 ms), and a stall log now records every gap over 16 ms, warns at once over the cushion, and prints a 60-second summary.
+- Match-start preload: the evtobj prewarm may now run while the loading card is up, instead of waiting until after the first event props.
+- The ADPF failure log no longer prints a meaningless errno 0; it shows the target and the threads tried.
+
+## [v0.6.0] - 2026-12-05
+
+### Added
+
+- Indonesian in the game: 11,303 menu and message strings plus 1,981 cutscene captions, installed into the game folder by the launcher.
+- All app data now lives in 0/WWE2K14 (logs in 0/WWE2K14/logs), with a one-time migration for existing installs.
+- Mods are moved, not copied: installing a mod moves the file you picked into the mods folder, so it never takes double space.
+- Performance presets LOW / MEDIUM / HIGH plus an FPS lock (OFF / 30 / 60 / 120).
+- GPU driver packs in the launcher: Turnip, MaliSX2, PanVK and more, per GPU family, with a recommended pick for your phone.
+- Launcher and in-game menu rebuilt to match the game, with a graphics slider (50–400%) and a restart button that plays again by itself.
+- FPS HUD: a Winlator-style bar with nine meters, each on or off, draggable and pinnable.
+- Widescreen fill without stretching the picture, and the picture no longer snaps when a match starts.
+
+### Changed
+
+- The project is now licensed under GPL-3.0-or-later.
+
+## [v0.5.2.1] - 2026-12-04
+
+### Added
+
+- Four-part versions: v0.5.2.1 ships as versionCode 5021, so it installs as an update over v0.5.2 and v0.5.1.
+
+### Fixed
+
+- Merged upstream v0.5.2 and v0.5.2.1: black screen from boot on Mali phones (including older graphics drivers); stage screens black on frame-skipping phones; own music in the Jukebox (CUSTOM MUSIC tab); 256×256 logos no longer limited to two; rename extra attires; LT/RT on the letter strip; stuck loading after a match when the winner uses your own music; Macho Man fringe; Create an Arena Edit Parts logo drop; mini-tron copy on the stage floor; cutscene stutter at camera cuts; invisible wrestler after Superstar Threads / Create a Superstar; fewer entrance hitches; phone keyboard coming up by itself; faster tron preview building; report zips naming undrawn cloth; invisible alternate attires fixed.
+
+## [v0.5.1] - 2026-12-04
+
+### Added
+
+- First release. Our own Android port: package com.unknuw.wwe2k14.unofficial, self-update pointed at this repo, and the GitHub Actions build that produces the APK from a tag.
+- Tron video plays at the right frame rate and rotation.
+- Custom music: new songs play in replays and re-shoots, songs loop, and the preview plays dry.
+- Official signing: v1, v2 and v3, with the release keystore, so the APK is signed like a proper release build.

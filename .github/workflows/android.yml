@@ -4,11 +4,15 @@
 #   - Manual (Actions > Android > Run workflow): dev build, the APK becomes
 #     an artifact. No release.
 #   - New tag android-vX.Y.Z (e.g. android-v0.5.1): release build (-Release)
-#     then automatically creates a GitHub Release (pre-release) holding the APK,
-#     with release notes listing the changes from the commits since the previous
-#     release. The tag MUST match android/VERSION. The Android launcher checks
-#     releases with android-v* tags and wwe2k14-android-*.apk assets, so releases
-#     from these tags are what it offers as updates on the phone.
+#     then automatically creates a GitHub Release holding the APK — a full
+#     release, the Latest one — with release notes whose what's-new comes
+#     from the CHANGELOG.md section for that version. The tag MUST match
+#     android/VERSION. The Android launcher checks releases with android-v*
+#     tags and wwe2k14-android-*.apk assets, so releases from these tags are
+#     what it offers as updates on the phone. Note: releases/latest now
+#     points at the Android build, so the PC launcher (which also reads
+#     releases/latest) may offer it to PC players too — accepted when v0.6.0
+#     was flipped to a full release.
 #     Re-running a tag workflow after its release was created re-uses that
 #     release; if the release step fails on the existing asset, delete the
 #     release and re-run the tag.
@@ -425,76 +429,80 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # The change list since the previous release, from the commits (like Black).
-      # Commits without a 'type:' prefix go under 'Other'. The first release (no
-      # previous tag) lists every commit in this tag.
-      - name: Changelog
+      # The release version, without the tag prefix: android-v0.6.3 -> v0.6.3.
+      # The tag was already checked against android/VERSION by the Build
+      # Android step, so this is the same version the APK is named after.
+      - name: Release version
+        id: version
         if: startsWith(github.ref, 'refs/tags/android-v')
         shell: bash
         run: |
-          # A failed fetch must not fail the run after the APK is already
-          # built: without the full history the changelog just lists every
-          # commit in this tag.
-          git fetch --unshallow --tags --quiet || echo "::warning::could not fetch the full history; the changelog lists all commits in this tag"
-          prev=$(git describe --tags --abbrev=0 --match 'android-v*' --exclude "$GITHUB_REF_NAME" HEAD 2>/dev/null || true)
-          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          echo "Changes in $range"
-          subjects="$RUNNER_TEMP/subjects.txt"
-          git log "$range" --no-merges --pretty=format:'%s' | tr -d '\r' > "$subjects"
-          echo >> "$subjects"
-          emit() {
-            local items
-            items=$(grep -E "^($2)(\([^)]*\))?!?: " "$subjects" \
-              | sed -E 's/^[a-z0-9]+(\([^)]*\))?!?: //' \
-              | awk '{ print "* " toupper(substr($0,1,1)) substr($0,2) }' || true)
-            if [ -n "$items" ]; then printf '**%s**\n\n%s\n\n' "$1" "$items"; fi
-          }
-          {
-            emit "New" 'feat'
-            emit "Fixes" 'fix'
-            emit "Improvements" 'perf|refactor|ui'
-            emit "Translations" 'i18n|l10n'
-            other=$(grep -vE '^[a-z0-9]+(\([^)]*\))?!?: ' "$subjects" | grep -v '^$' \
-              | awk '{ print "* " toupper(substr($0,1,1)) substr($0,2) }' || true)
-            if [ -n "$other" ]; then printf '**Other**\n\n%s\n\n' "$other"; fi
-          } > "$RUNNER_TEMP/changes.md"
-          if [ ! -s "$RUNNER_TEMP/changes.md" ]; then echo "* Internal fixes and improvements." > "$RUNNER_TEMP/changes.md"; fi
+          ver="${GITHUB_REF_NAME#android-}"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "Release version: $ver"
+
+      # The what's-new for this release, from the CHANGELOG.md section for
+      # this version (the text between "## [vX.Y.Z]" and the next "## "
+      # heading). It fails loudly when that section is missing or empty: a
+      # release must never ship with an empty what's-new, and a missing
+      # section means the version was tagged before the changelog was
+      # written. The commit-subject changelog this step replaces produced
+      # raw subjects under "Other" (v0.6.2 proved it) and is gone.
+      - name: Release changes
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        shell: bash
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          if [ ! -f CHANGELOG.md ]; then echo "::error::CHANGELOG.md is missing from the repo"; exit 1; fi
+          awk -v ver="$version" '
+            /^## / {
+              if (found) exit
+              if (index($0, "## [" ver "]") == 1) { found = 1; next }
+              next
+            }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/changes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/changes.md"; then echo "::error::CHANGELOG.md has no section for $version (expected a '## [$version]' heading with content)"; exit 1; fi
           cat "$RUNNER_TEMP/changes.md"
 
-      # Release notes: the ci/release-notes.md template filled with the change
-      # list above + the APK's name/size/SHA-256.
+      # Release notes: the ci/release-notes.md template filled with the
+      # CHANGELOG.md section for this version (from the Release changes step)
+      # + the APK's name/size/SHA-256.
       - name: Release notes
         if: startsWith(github.ref, 'refs/tags/android-v')
         shell: bash
         env:
           CHANGES_FILE: ${{ runner.temp }}/changes.md
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           # The changes file must exist: without it the {{CHANGES}} section
           # would silently vanish from the release notes.
-          if [ ! -s "$CHANGES_FILE" ]; then echo "::error::changes file $CHANGES_FILE is missing or empty (the Changelog step did not produce it)"; exit 1; fi
+          if [ ! -s "$CHANGES_FILE" ]; then echo "::error::changes file $CHANGES_FILE is missing or empty (the Release changes step did not produce it)"; exit 1; fi
           apk="${{ steps.apk.outputs.apk_name }}"
           size=$(awk -v b="$(stat -c %s "out/android/apk/$apk")" 'BEGIN { printf "%.1f MB", b / 1048576 }')
           sha=$(sha256sum "out/android/apk/$apk" | cut -d' ' -f1)
           awk 'index($0, "{{CHANGES}}") { f = ENVIRON["CHANGES_FILE"]; while ((getline l < f) > 0) print l; close(f); next } { print }' \
               ci/release-notes.md > "$RUNNER_TEMP/notes-stage.md"
-          sed -e "s|{{VERSION}}|$GITHUB_REF_NAME|g" -e "s|{{TAG}}|$GITHUB_REF_NAME|g" -e "s|{{APK}}|$apk|g" \
+          sed -e "s|{{VERSION}}|$VERSION|g" -e "s|{{TAG}}|$GITHUB_REF_NAME|g" -e "s|{{APK}}|$apk|g" \
               -e "s|{{SIZE}}|$size|g" -e "s|{{SHA256}}|$sha|g" "$RUNNER_TEMP/notes-stage.md" > "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md"
 
-      # The release itself: a pre-release with the APK as an asset. It must
-      # stay a pre-release: the PC launcher checks releases/latest, and a
-      # latest Android build would be offered to PC players as an update.
+      # The release itself: a full release (Latest) with the APK as an asset.
+      # prerelease: false + make_latest: true. The PC launcher also reads
+      # releases/latest, so it may offer this Android build to PC players —
+      # accepted when v0.6.0 was flipped to a full release the same way.
       # The Android launcher checks android-v* tags + wwe2k14-android-*.apk
       # assets, so this is the release it offers as an update on the phone.
       - name: GitHub Release
         if: startsWith(github.ref, 'refs/tags/android-v')
         uses: softprops/action-gh-release@v3
         with:
-          name: WWE 2K14 Android ${{ github.ref_name }}
+          name: WWE 2K14 Android ${{ steps.version.outputs.version }}
           body_path: ${{ runner.temp }}/release-notes.md
           files: ${{ steps.apk.outputs.apk_path }}
           generate_release_notes: false
-          prerelease: true
+          prerelease: false
+          make_latest: true
 
       # When any step fails, keep the build logs: the step logs only show
       # the last error lines, and twice now the detailed log (sdk_build,

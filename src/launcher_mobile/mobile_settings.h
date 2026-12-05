@@ -506,8 +506,10 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
   // The Indonesian translation file (IndonesianPayloadPath in mobile_main.cpp): the game reads its Indonesian
   // from this host path, so the game files stay untouched and a disc image works too.
   if (!c.indonesian_strings.empty()) f.push_back("--wwe2k14_indonesian_strings=" + c.indonesian_strings);
-  // Session 73's dynamic resolution: removed (Session 100, Jarrod 2026-11-11 08:1x: "I'm honestly not the biggest fan of our dynamic
-  // resolution either, should be removed"); the key is still read from older files and ignored.
+  // Session 73's dynamic resolution (src\dynamic_res.h): a step smaller while the phone cannot keep up.
+  // Restored in v0.6.2 at the player's request: Session 100 removed it (Jarrod 2026-11-11: "should be removed"),
+  // but the GPU stretches in the match logs get no relief without it. On = the flag, off = not sent (the game's default is off).
+  if (s.dynamic_res) f.push_back("--wwe2k14_dynamic_res=true");
   if (s.perf_overlay) f.push_back("--wwe2k14_perf_overlay=" + std::to_string(s.perf_overlay));  // Session 80
   // The bar's meters, pin and position (src\perf_overlay.h): only what differs from the defaults is sent.
   if (s.perf_meters != 511) f.push_back("--wwe2k14_perf_meters=" + std::to_string(s.perf_meters));

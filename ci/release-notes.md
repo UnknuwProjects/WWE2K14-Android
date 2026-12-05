@@ -1,6 +1,6 @@
 <p align="center">
   <code><b>[ W W E 2 K 1 4 : A N D R O I D ]</b></code><br>
-  <code>REL-{{VERSION}} // PLAYTEST BUILD</code>
+  <code>REL-{{VERSION}}</code>
 </p>
 
 <p align="center">
