@@ -1,3 +1,5 @@
+// Copyright (c) 2026 UnknuwProjects
+// SPDX-License-Identifier: GPL-3.0-or-later
 // wwe2k14 launcher - the Indonesian string pack's install (Phase 2, distribution).
 //
 // The GetString hook (src\indonesian_strings.h) serves Indonesian from the player's own pac\string.pac, but only

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 UnknuwProjects
+// SPDX-License-Identifier: GPL-3.0-or-later
 // v0.6.0: the graphics presets and the FPS lock (src\launcher_mobile\presets.h).
 // Pure: the preset values, the lock choices, and the step mapping (ResolveStep)
 // that the launcher's flag building uses. Each case is a planted twin where

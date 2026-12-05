@@ -1,3 +1,5 @@
+# Copyright (c) 2026 UnknuwProjects
+# SPDX-License-Identifier: GPL-3.0-or-later
 #!/usr/bin/env python3
 """Repack evtdata.pac for the WWE 2K14 Indonesian CSDT captions (Phase 2).
 

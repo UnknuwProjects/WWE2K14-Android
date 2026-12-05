@@ -1,3 +1,5 @@
+// Copyright (c) 2026 UnknuwProjects
+// SPDX-License-Identifier: GPL-3.0-or-later
 // wwe2k14 Android port (v0.6.0): offered GPU driver packs, the way ARMSX2 does it. The launcher fetches the driver
 // projects' GitHub releases, filtered to the phone's own GPU family, and installs the pack the player picks through
 // the existing DriverImport path (a .zip with meta.json + the .so, into getFilesDir()/drivers/). Nothing here downloads

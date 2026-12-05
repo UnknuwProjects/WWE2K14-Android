@@ -1,3 +1,5 @@
+// Copyright (c) 2026 UnknuwProjects
+// SPDX-License-Identifier: GPL-3.0-or-later
 // wwe2k14 Android port: removing a picked file after its mod install (the move system).
 // A mod install copies the picked file into the game first and only deletes the picked
 // original once the installed copy is verified in place, so a failed or cancelled install

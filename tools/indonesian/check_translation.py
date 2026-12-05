@@ -1,3 +1,5 @@
+# Copyright (c) 2026 UnknuwProjects
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Machine-check the Indonesian translation CSVs (Phase 2).
 
 Checks the merged string.pac CSV (work/indonesian-translation.csv) and the

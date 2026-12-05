@@ -1,3 +1,5 @@
+# Copyright (c) 2026 UnknuwProjects
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build the Indonesian translation payload the launcher installs from.
 
 Reads a translation CSV with columns (id, Indonesian) - the same CSV the

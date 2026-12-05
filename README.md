@@ -74,9 +74,12 @@ To build on a Windows PC instead:
 
 ## Licence
 
-This project's own code is under the [BSD 3-Clause License](LICENSE). It does not cover the game (WWE 2K14 and the
+This project's own code is under the [GNU General Public License v3.0 or later](LICENSE) (GPL-3.0-or-later). Anyone
+who shares a changed version must share its source under the same licence. It does not cover the game (WWE 2K14 and the
 code recompiled from it belong to their owners), the WWE 2K14 logo and icon art, or third-party libraries (their
-own licences: [THIRD_PARTY_NOTICES.md](docs/release/THIRD_PARTY_NOTICES.md)).
+own licences: [THIRD_PARTY_NOTICES.md](docs/release/THIRD_PARTY_NOTICES.md)). The upstream wwe2k14-recomp code this
+port is based on stays under its BSD 3-Clause License, with Jarrod's copyright notice kept in place; BSD is
+GPL-compatible, so the project as a whole is GPL.
 
 ## Disclaimer
 

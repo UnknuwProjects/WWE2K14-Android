@@ -1,3 +1,5 @@
+// Copyright (c) 2026 UnknuwProjects
+// SPDX-License-Identifier: GPL-3.0-or-later
 // wwe2k14 phone launcher - the graphics presets and the FPS lock (v0.6.0).
 //
 // Pure (no includes beyond the standard library) so a host test can pin it:

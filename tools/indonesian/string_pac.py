@@ -1,3 +1,5 @@
+# Copyright (c) 2026 UnknuwProjects
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Independent reader for WWE 2K14 string.pac (and repacked variants).
 
 Written from the on-disk format, cross-checked against the repo's own

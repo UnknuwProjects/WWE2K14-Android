@@ -1,3 +1,5 @@
+// Copyright (c) 2026 UnknuwProjects
+// SPDX-License-Identifier: GPL-3.0-or-later
 // wwe2k14 - Indonesian text (Phase 1): the host-served sixth language.
 //
 // Why a host table, and why id 16: the game only maps five user_language ids to its own string slots

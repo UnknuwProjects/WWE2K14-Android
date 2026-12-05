@@ -1,3 +1,5 @@
+// Copyright (c) 2026 UnknuwProjects
+// SPDX-License-Identifier: GPL-3.0-or-later
 // wwe2k14 - the in-game settings panel (v0.6.0).
 //
 // A Dear ImGui dialog on the game's own overlay (the perf overlay / check banner pattern: a rex::ui::ImGuiDialog

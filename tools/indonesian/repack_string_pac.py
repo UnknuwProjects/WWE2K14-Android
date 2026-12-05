@@ -1,3 +1,5 @@
+# Copyright (c) 2026 UnknuwProjects
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build a slot-09 (Indonesian) string.pac from a translation CSV.
 
 Reads a string.pac and a CSV with columns (id, Indonesian), and writes a

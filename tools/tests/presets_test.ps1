@@ -1,3 +1,5 @@
+# Copyright (c) 2026 UnknuwProjects
+# SPDX-License-Identifier: GPL-3.0-or-later
 # v0.6.0: builds and runs tools\tests\presets_test.cpp (the graphics presets and the FPS lock, src\launcher_mobile\presets.h).
 # 0 game runs.
 #   pwsh -NoProfile -File tools\tests\presets_test.ps1
