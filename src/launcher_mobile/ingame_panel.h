@@ -507,7 +507,11 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     s.gate_draining = false;
     // The storage lines for this open.
     const std::filesystem::path root = LauncherSettingsPath().parent_path();
-    s.storage_root = root.u8string();
+    // u8string() is a std::u8string (char8_t), not a std::string: assigning it
+    // to storage_root does not compile on the NDK's libc++ (run #16). Convert
+    // the UTF-8 bytes explicitly, the same way render_job.cpp's U8() does.
+    const auto u8root = root.u8string();
+    s.storage_root = std::string(u8root.begin(), u8root.end());
     std::error_code ec;
     const auto space = std::filesystem::space(root, ec);
     s.storage_free_mb = ec ? -1 : int64_t(space.available / (1024 * 1024));
