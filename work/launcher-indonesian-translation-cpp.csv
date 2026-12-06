@@ -592,7 +592,7 @@ STANDARD,src/launcher_mobile/mobile_settings.h,58,STANDAR,
 60 fps everywhere,src/launcher_mobile/mobile_settings.h,59,60 fps di mana-mana,
 120FPS,src/launcher_mobile/mobile_settings.h,60,120FPS,"Frame-rate label, same in Indonesian"
 For stronger phones: the game runs at 120 fps while keeping real-time speed,src/launcher_mobile/mobile_settings.h,60,Untuk HP yang lebih kuat: game berjalan 120 fps dengan kecepatan tetap real-time,
-30FPS (EXPERIMENTAL),src/launcher_mobile/mobile_settings.h,62,30FPS (EKSPERIMENTAL),
+30FPS,src/launcher_mobile/mobile_settings.h,62,30FPS,
 "For weaker phones: 30 fps everywhere, matches included",src/launcher_mobile/mobile_settings.h,62,"Untuk HP yang lebih lemah: 30 fps di mana-mana, termasuk match",
 AUTOMATIC,src/launcher_mobile/mobile_settings.h,73,OTOMATIS,
 ENGLISH,src/launcher_mobile/mobile_settings.h,73,INGGRIS,

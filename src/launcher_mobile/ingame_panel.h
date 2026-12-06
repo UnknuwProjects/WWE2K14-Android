@@ -214,7 +214,7 @@ inline constexpr PanelFrameRate kPanelFrameRates[] = {
     {"60FPS ENTRANCES", "60FPS ENTRANCES", "60 fps everywhere", "60 fps di mana-mana", 1},
     {"120FPS", "120FPS", "For stronger phones: the game runs at 120 fps while keeping real-time speed",
      "Untuk HP yang lebih kuat: game berjalan 120 fps dengan kecepatan tetap real-time", 2},
-    {"30FPS (EXPERIMENTAL)", "30FPS (EKSPERIMENTAL)", "For weaker phones: 30 fps everywhere, matches included",
+    {"30FPS", "30FPS", "For weaker phones: 30 fps everywhere, matches included",
      "Untuk HP yang lebih lemah: 30 fps di mana-mana, termasuk match", 3}};
 
 struct PanelFpsLock {

@@ -4,7 +4,7 @@
 
 Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
 (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
-sub_82655818 / sub_825370C8 / sub_82537040 in src/*.h, in src/reversal_probe.h; every hook calls the original;
+sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 in src/*.h, in src/reversal_probe.h; every hook calls the original;
 situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
 """
 import os
@@ -27,6 +27,8 @@ PLANTS = [
     ('move_filter_any', r'return move == kReversalMove;', 'return true;'),
     ('test_note_always', r'return seen\.insert\(lr\)\.second;', 'return true;'),
     ('move_note_always', r'return seen\.emplace\(std::string\(fn\), move\)\.second;', 'return true;'),
+    ('nonzero_text', r'"82655818 NONZERO from ', '"82655818 NONZERO frm '),
+    ('pair_text', r'"pair assign 824EEAB8: ', '"pair assign 824EEAB9: '),
 ]
 
 
@@ -90,12 +92,13 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 3, 'three hooks total in reversal_probe.h')
-        # the interaction-test hook calls the original by name; the two move-start hooks pass it to OnMoveStart, which calls it
-        for fn in ('sub_82655818',):
+        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 4, 'four hooks total in reversal_probe.h')
+        # the interaction-test hook calls the original by name; the two move-start hooks pass it to OnMoveStart, which calls it;
+        # the pair-assign hook calls the original by name inside OnPairAssign
+        for fn in ('sub_82655818', 'sub_824EEAB8'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
         for fn in ('sub_825370C8', 'sub_82537040'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,

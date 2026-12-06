@@ -58,6 +58,21 @@ int main() {
   Check(first_move == "move 2101 first seen by 825370C8: char 0x10000000 target 0x20000000 variant 0x00000000 caller 0x826BA078",
         "the move first-seen line");
 
+  // the refined probe (round 5): every nonzero test return, and every paired-move assignment (work/auto-reverse-round2-report.md).
+  // The nonzero site is 0x825517B0 (the return address after the bl at 0x825517AC); the pair-assign caller is 0x825517F8
+  // (the return address after the bl to sub_824EEAB8 at 0x825517F4, in the same site's nonzero path).
+  const std::string nonzero = NonzeroTestText(0x825517B0u, 0x10000000u, 0x20000000u, 0x3u, 0x4u, 0x5u, 1);
+  Check(nonzero == "82655818 NONZERO from 0x825517B0: a=0x10000000 b=0x20000000 c=0x00000003 d=0x00000004 e=0x00000005 -> 1",
+        "the nonzero test-return line");
+  Check(Has(NonzeroTestText(0x825541A8u, 0, 0, 0, 0, 0, 2), "0x825541A8") && Has(NonzeroTestText(0x825541A8u, 0, 0, 0, 0, 0, 2), "-> 2"),
+        "the nonzero line names the site and shows a 2 result");
+  const std::string pair = PairAssignText(0x10000000u, 0x20000000u, 362, 772, 0x825517F8u);
+  Check(pair == "pair assign 824EEAB8: a=0x10000000 b=0x20000000 moves 362/772 caller 0x825517F8",
+        "the paired-move assignment line (moves 362/772, the leading reversal candidate)");
+  Check(Has(PairAssignText(0x10000000u, 0x20000000u, 332, 333, 0x82554134u), "moves 332/333") &&
+            Has(PairAssignText(0x10000000u, 0x20000000u, 332, 333, 0x82554134u), "caller 0x82554134"),
+        "the pair line shows another pair and its caller");
+
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;
 }

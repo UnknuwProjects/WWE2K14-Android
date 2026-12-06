@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.6.9] - 2026-12-06
+
+### Added
+
+- Two read-only diagnostic probes, for the hunts the v0.6.8 phone run left open. The loading-screen probe now watches the versus page — its setup plus slots 5-8 — and logs each method's first run with its caller and frame, so the next phone run names the method that draws the tip. The reversal probe now logs every nonzero interaction-test return and every paired-move assignment, so one match pins both the triggering site and the pair (the leading candidate is 362/772). Neither probe changes gameplay or adds a setting. The loading tip is still English in this release, and Auto Reverse is not here yet — both fixes follow once the traces name their targets. To run the traces, turn on "Lacak teks game" (LOG DAN UPDATE → DIAGNOSTIK), play one match, and send the log; for the reversal trace, reverse at least three times and note the times.
+
+### Changed
+
+- The LOW frame-rate choice no longer says EXPERIMENTAL. The v0.6.8 phone run held 30 fps steady through a six-minute match (30.0 fps on average, 28.1 fps in the match window), so the label has served its purpose. The 30 fps choice itself is unchanged, and 60 stays pickable.
+- The signing fingerprint file now records the release key instead of the old debug key, so the APK check compares against the key that actually signs the releases.
+
 ## [v0.6.8] - 2026-12-06
 
 ### Added

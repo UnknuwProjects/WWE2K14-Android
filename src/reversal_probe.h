@@ -1,4 +1,4 @@
-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): three read-only hooks that name the game's reversal decision from
+// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): four read-only hooks that name the game's reversal decision from
 // a phone match. Included once, from src/situation_director.h, next to the OMG hook. Every hook calls the original and only reads
 // and logs; nothing is written to the game, so a match with the probe plays exactly like a match without it. Each log fires only
 // when a reversal is actually happening (the executor's two calls, a move-1250 start), so an ordinary match stays
@@ -14,6 +14,16 @@
 // cases never ran (work/reversal-probe-dead-report.md). The hooks below therefore also record first-seen notes — every test
 // site that ever calls and every move that ever starts — so one phone match shows what actually runs instead. The executor
 // and move-1250 lines are unchanged and still log every hit; the first-seen lines are one per distinct site or move.
+// Round 5 (the refined probe): the executor model is dead in live play — run 023 logged zero executor-site lines and zero
+// move-1250 lines although the user reversed several times (work/auto-reverse-round2-report.md). The live path is the
+// paired-move assignment: sub_824EEAB8 assigns a move to each of two wrestlers through sub_82670268, bypassing the two
+// single-char starters, so the moves it assigns were invisible to the probe. The fourth hook below logs every paired-move
+// assignment, and the interaction-test hook now also logs every nonzero return (any site, every hit), so one phone match
+// pins both the triggering site and the pair. The new hook needs no manifest entry: codegen already emits the thunk for
+// sub_824EEAB8 (159 direct `bl` callers), and the emitted code is the real function, not a fragment
+// (work/auto-reverse-round2-report.md). The follow-up dispatcher sub_82602588 stays unhooked on purpose: its body spans
+// past its .pdata entry's end, the exact pattern that crashed the game with the state match, and its switch value is not
+// needed to pin the reversal — the pair log and the nonzero log do that.
 //
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
@@ -27,9 +37,10 @@
 
 #include "reversal_probe_core.h"
 
-REX_EXTERN(__imp__sub_82655818);  // the interaction test: (A, ?, ?, ?, ?) -> 0 / 1 / 2; the executor's reversal sites call it (47 callers)
+REX_EXTERN(__imp__sub_82655818);  // the interaction test: (A, ?, ?, ?, ?) -> 0 / 1 / 2; the executor's reversal sites call it (46 callers)
 REX_EXTERN(__imp__sub_825370C8);  // start a move: (char, ?, move in r5) -> the move
 REX_EXTERN(__imp__sub_82537040);  // start a move, variant byte in r6: (char, ?, move in r5, variant in r6) -> the move
+REX_EXTERN(__imp__sub_824EEAB8);  // assign a paired move: (first char, second char, move in r5, move in r6) -> the pair
 
 namespace wwe2k14::reversal_probe {
 
@@ -41,9 +52,21 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
   const uint32_t result = ctx.r3.u32;
   if (IsExecutorReversalSite(lr)) {
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", ExecutorSiteText(lr, a, b, c, d, e, result));
-  } else if (NoteTestSite(lr)) {
-    REXLOG_INFO("[wwe2k14][reversal-probe] {}", TestSiteFirstSeenText(lr, a, b, c, d, e, result));
+  } else {
+    const bool first = NoteTestSite(lr);
+    if (result != 0) {
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", NonzeroTestText(lr, a, b, c, d, e, result));
+    } else if (first) {
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", TestSiteFirstSeenText(lr, a, b, c, d, e, result));
+    }
   }
+}
+
+inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
+  const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64), move_x = uint32_t(ctx.r5.u64),
+                 move_y = uint32_t(ctx.r6.u64), lr = uint32_t(ctx.lr);
+  __imp__sub_824EEAB8(ctx, base);
+  REXLOG_INFO("[wwe2k14][reversal-probe] {}", PairAssignText(a, b, move_x, move_y, lr));
 }
 
 inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), const char* fn, bool has_variant) {
@@ -69,3 +92,4 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
 REX_HOOK_RAW(sub_82655818) { wwe2k14::reversal_probe::OnInteractionTest(ctx, base); }
 REX_HOOK_RAW(sub_825370C8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_825370C8, "825370C8", false); }
 REX_HOOK_RAW(sub_82537040) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537040, "82537040", true); }
+REX_HOOK_RAW(sub_824EEAB8) { wwe2k14::reversal_probe::OnPairAssign(ctx, base); }

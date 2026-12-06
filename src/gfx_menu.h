@@ -1208,6 +1208,90 @@ REX_HOOK_RAW(sub_82803080) {
   REXLOG_INFO("[wwe2k14][tiprobe] load screen load 82803080 (vtable slot 14) lr={:08X} frame={}", lr, Frame());
 }
 
+// Round 4: the round-3 probe named the page that actually runs during the match loading screen, and it is not
+// the GN class. Run 023 (v0.6.8) showed the GN setup function sub_82807D68 and the GN function sub_828079A0
+// never run at all, while the versus setup sub_8284D098 runs during sequence 75 and sets the wrestler names
+// and "VS." through GetString. The GN page (/LOAD/GN%02d) is simply never built in a Quick Match flow: pages
+// are built by calling vtable slot 4 on the page object, the GN page's slot 4 is sub_82807D68 (vtable
+// 0x82034A20), and the versus page's slot 4 is sub_8284D098 (vtable 0x82037F68, duplicated at 0x82061808).
+// The tip itself is still not pinned: the tip leaf lives only in LoadHD.pac/LoadSD.pac (leaf 10), LoadHD.pac
+// is first opened ~15 frames before the match starts (frame 3492 in run 023), and the tip text is set without
+// GetString, so the reader sits downstream of that PAC load. These five read-only probes cover the versus
+// page's whole vtable range that can run during the loading window (slot 4 setup plus slots 5-8) and log each
+// one's first run with its caller and frame, so the next phone run shows which method fires in the tip window
+// (frames 3492-3507 in run 023) and that method becomes the round-5 target. All five are .pdata STARTs in the
+// codegen graph (DEFINE_REX_FUNC exists for each), so no CONFIG entry is needed and none is added. All five
+// call the original and change nothing; they only log, and only while the "Lacak teks game" toggle is on
+// (the same two cvars as the round-3 probe). The tag stays [tiprobe].
+inline std::mutex g_tiprobe_mutex;
+inline std::set<uint32_t> g_tiprobe_seen;
+
+REX_EXTERN(__imp__sub_8284D098);
+REX_EXTERN(__imp__sub_82847E70);
+REX_EXTERN(__imp__sub_8284CB30);
+REX_EXTERN(__imp__sub_8284B1B0);
+REX_EXTERN(__imp__sub_8284B490);
+
+REX_HOOK_RAW(sub_8284D098) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_8284D098(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  {
+    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
+    if (!g_tiprobe_seen.insert(0x8284D098).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][tiprobe] versus slot4 8284D098 first seen lr={:08X} frame={}", lr, Frame());
+}
+
+REX_HOOK_RAW(sub_82847E70) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_82847E70(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  {
+    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
+    if (!g_tiprobe_seen.insert(0x82847E70).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][tiprobe] versus slot5 82847E70 first seen lr={:08X} frame={}", lr, Frame());
+}
+
+REX_HOOK_RAW(sub_8284CB30) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_8284CB30(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  {
+    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
+    if (!g_tiprobe_seen.insert(0x8284CB30).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][tiprobe] versus slot6 8284CB30 first seen lr={:08X} frame={}", lr, Frame());
+}
+
+REX_HOOK_RAW(sub_8284B1B0) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_8284B1B0(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  {
+    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
+    if (!g_tiprobe_seen.insert(0x8284B1B0).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][tiprobe] versus slot7 8284B1B0 first seen lr={:08X} frame={}", lr, Frame());
+}
+
+REX_HOOK_RAW(sub_8284B490) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_8284B490(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  {
+    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
+    if (!g_tiprobe_seen.insert(0x8284B490).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][tiprobe] versus slot8 8284B490 first seen lr={:08X} frame={}", lr, Frame());
+}
+
 // The frame's constructor: a frame made for a GRAPHICS visit gets its rows set to ours at once.
 REX_HOOK_RAW(sub_82B1B0C0) {
   using namespace wwe2k14::gfx_menu;
