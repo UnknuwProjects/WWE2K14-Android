@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.6.8] - 2026-12-06
+
+### Added
+
+- The LOW tier now starts at 30 fps. One phone run held 60 fps for about 85 seconds, then fell to 25-58 fps with dynamic resolution already at its floor; a second run held 47.9-59.1 fps, so the drop is not deterministic. 30 fps is the steadier default for weaker phones, and a stabilizer rather than the only way out. This is a default, not a lock: 60 stays pickable, and a frame rate the player already picked is never overwritten. The move runs once, on the first start after the update, for LOW files whose rate is still the untouched default.
+- The reversal probe now records more than the executor's two sites: every test site that ever calls the interaction test, and every move that ever starts, is logged once. The executor path the old probe watched never ran in two phone matches even though a reversal happened, so this wider trace is what names the real reversal path. It is a diagnostic probe, not an Auto Reverse fix.
+- A trace probe for the loading-screen tip: three read-only hooks on the loading screen's own class, logging when it runs. The tip is still English in this release — the probe only traces where the tip is drawn, and the fix follows once the trace names the site. Turn on "Lacak teks game" (LOG DAN UPDATE → DIAGNOSTIK), play one match, and send the log.
+
 ## [v0.6.7] - 2026-12-06
 
 ### Fixed

@@ -9,6 +9,11 @@
 // v0.6.7 re-addressing: the three hook addresses below are codegen VAs (flat mapping: VA = image base + file offset).
 // The hunt read them off the disc image through its PE section table, which is 0x4E00 too high for .text, so each
 // address here is the hunt's address minus 0x4E00 (work/v067-readdress-report.md).
+// Round 4 (the widened probe): the executor model did not fire on the phone — runs 020 and 021 logged zero reversal lines
+// although the user reversed once, and the test call inside each executor case is unconditional, so the silence proves those
+// cases never ran (work/reversal-probe-dead-report.md). The hooks below therefore also record first-seen notes — every test
+// site that ever calls and every move that ever starts — so one phone match shows what actually runs instead. The executor
+// and move-1250 lines are unchanged and still log every hit; the first-seen lines are one per distinct site or move.
 //
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
@@ -33,14 +38,23 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
   const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64), c = uint32_t(ctx.r5.u64), d = uint32_t(ctx.r6.u64),
                  e = uint32_t(ctx.r7.u64);
   __imp__sub_82655818(ctx, base);
+  const uint32_t result = ctx.r3.u32;
   if (IsExecutorReversalSite(lr)) {
-    REXLOG_INFO("[wwe2k14][reversal-probe] {}", ExecutorSiteText(lr, a, b, c, d, e, ctx.r3.u32));
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", ExecutorSiteText(lr, a, b, c, d, e, result));
+  } else if (NoteTestSite(lr)) {
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", TestSiteFirstSeenText(lr, a, b, c, d, e, result));
   }
 }
 
 inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), const char* fn, bool has_variant) {
-  if (!IsReversalMove(ctx.r5.u32)) {
+  const uint32_t move = ctx.r5.u32;
+  if (!IsReversalMove(move)) {
+    const uint32_t ch = uint32_t(ctx.r3.u64), target = uint32_t(ctx.r4.u64), variant = has_variant ? uint32_t(ctx.r6.u64) : 0,
+                   lr = uint32_t(ctx.lr);
     original(ctx, base);
+    if (NoteMoveStart(fn, move)) {
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveFirstSeenText(fn, move, ch, target, variant, lr));
+    }
     return;
   }
   const uint32_t ch = uint32_t(ctx.r3.u64), target = uint32_t(ctx.r4.u64), variant = has_variant ? uint32_t(ctx.r6.u64) : 0,

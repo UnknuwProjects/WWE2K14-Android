@@ -43,6 +43,21 @@ int main() {
             Has(MoveStartText("825370C8", 0x10000000u, 0x20000000u, 0, 0x826BA078u), "variant 0x00000000"),
         "the 825370C8 line names it and shows variant 0");
 
+  // the widened probe (round 4): first-seen notes for every test site and every move, so one phone match shows what
+  // runs at all (the hunt's executor model did not fire: work/reversal-probe-dead-report.md). A site or a move is
+  // noted once; the same site through the other entry, or the same move with another value, is a new note.
+  Check(NoteTestSite(0x82600928u) && !NoteTestSite(0x82600928u) && NoteTestSite(0x825FFBE4u),
+        "a test site is noted once (the executor site included)");
+  Check(NoteMoveStart("82537040", 2101) && !NoteMoveStart("82537040", 2101) && NoteMoveStart("825370C8", 2101) &&
+            NoteMoveStart("82537040", 1250),
+        "a move start is noted once per (entry, move)");
+  const std::string first_site = TestSiteFirstSeenText(0x82600928u, 0x10000000u, 0x20000000u, 0x3u, 0x4u, 0x5u, 0);
+  Check(first_site == "82655818 first seen from 0x82600928: a=0x10000000 b=0x20000000 c=0x00000003 d=0x00000004 e=0x00000005 -> 0",
+        "the test-site first-seen line");
+  const std::string first_move = MoveFirstSeenText("825370C8", 2101, 0x10000000u, 0x20000000u, 0, 0x826BA078u);
+  Check(first_move == "move 2101 first seen by 825370C8: char 0x10000000 target 0x20000000 variant 0x00000000 caller 0x826BA078",
+        "the move first-seen line");
+
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;
 }

@@ -1172,6 +1172,42 @@ REX_HOOK_RAW(sub_822567F8) {
               GuestStr(base, ctx.r3.u32), lr, Frame());
 }
 
+// Round 3: the loading tip does not go through any of the four string getters (the probe was silent through the
+// whole loading window, frames 2700-2858, while the tip showed English), so the tip is read straight from the
+// PACH leaf (pac\menu\LoadHD.pac, leaf 10, 747 records {str_off, str_len, str_id}). The display site is not
+// pinned yet: the loading screen itself is the GN class (vtable 0x82034578; the builder sub_827E5938 picks it
+// for the /LOAD/GN%02d page), and these three read-only probes log when that class runs, so the next phone run
+// shows whether it runs in the tip window and what calls it. All three call the original and change nothing;
+// they only log, and only while the "Lacak teks game" toggle is on (the same two cvars as the getter probe).
+// The tag is [tiprobe], distinct from the getter probe's [gfxmenu], so the two are easy to separate in a log.
+REX_EXTERN(__imp__sub_82807D68);
+REX_EXTERN(__imp__sub_828079A0);
+REX_EXTERN(__imp__sub_82803080);
+
+REX_HOOK_RAW(sub_82807D68) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_82807D68(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  REXLOG_INFO("[wwe2k14][tiprobe] load screen ctor 82807D68 lr={:08X} frame={}", lr, Frame());
+}
+
+REX_HOOK_RAW(sub_828079A0) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_828079A0(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  REXLOG_INFO("[wwe2k14][tiprobe] load screen GN 828079A0 (/LOAD/GN%02d) lr={:08X} frame={}", lr, Frame());
+}
+
+REX_HOOK_RAW(sub_82803080) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_82803080(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  REXLOG_INFO("[wwe2k14][tiprobe] load screen load 82803080 (vtable slot 14) lr={:08X} frame={}", lr, Frame());
+}
+
 // The frame's constructor: a frame made for a GRAPHICS visit gets its rows set to ours at once.
 REX_HOOK_RAW(sub_82B1B0C0) {
   using namespace wwe2k14::gfx_menu;

@@ -25,6 +25,8 @@ PLANTS = [
     ('site2_wrong', r'kExecutorSite2 = 0x825FFD1Cu;', 'kExecutorSite2 = 0x825FFD18u;'),
     ('site_filter_any', r'return lr == kExecutorSite1 \|\| lr == kExecutorSite2;', 'return true;'),
     ('move_filter_any', r'return move == kReversalMove;', 'return true;'),
+    ('test_note_always', r'return seen\.insert\(lr\)\.second;', 'return true;'),
+    ('move_note_always', r'return seen\.emplace\(std::string\(fn\), move\)\.second;', 'return true;'),
 ]
 
 

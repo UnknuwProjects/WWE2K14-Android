@@ -28,11 +28,23 @@
 //                   reversed flag [cand+0x28] = 1 at +0x3B4, but only in the ring-break follow-up's pass, not in a normal reversal.
 // What the phone trace must answer: when a reversal fires, which of these sites runs, with which characters — that names the
 // function the Auto Reverse cheat hooks. The exact procedure is work/auto-reverse-report.md.
+//
+// Round 4 (the widened probe): the hunt's executor model did not fire on the phone — runs 020 and 021 logged zero
+// reversal lines although the user reversed once (work/reversal-probe-dead-report.md). The executor's test sites live in
+// switch cases of sub_82602588, selected by [struct+228] == 3 or 4, and the test call inside each case is unconditional,
+// so the silence proves those cases never ran: the reversal went through a different case, a different move, or a different
+// dispatcher. The filters above stay (they name the reversal when it runs through the executor), and the probe also records
+// first-seen notes — every test site that ever calls sub_82655818 and every move that ever starts — so one phone match shows
+// what actually runs instead. The notes are first-seen only (a mutex-guarded set, the same shape as the text probe's
+// g_text_seen), so the added log volume is bounded by the number of distinct sites and moves.
 #pragma once
 
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
+#include <set>
 #include <string>
+#include <utility>
 
 namespace wwe2k14::reversal_probe {
 
@@ -63,6 +75,32 @@ inline std::string ExecutorSiteText(uint32_t lr, uint32_t a, uint32_t b, uint32_
 inline std::string MoveStartText(const char* fn, uint32_t ch, uint32_t target, uint32_t variant, uint32_t lr) {
   return std::string("move 1250 started by ") + fn + ": char " + Hex(ch) + " target " + Hex(target) + " variant " + Hex(variant) +
          " caller " + Hex(lr);
+}
+
+// First-seen notes for the widened probe (round 4): true the first time a test site or a move start is seen, false after.
+// The sets are function-local statics, so the notes survive for the whole match and cost one line per distinct site/move.
+inline bool NoteTestSite(uint32_t lr) {
+  static std::mutex mutex;
+  static std::set<uint32_t> seen;
+  const std::lock_guard<std::mutex> lock(mutex);
+  return seen.insert(lr).second;
+}
+inline bool NoteMoveStart(const char* fn, uint32_t move) {
+  static std::mutex mutex;
+  static std::set<std::pair<std::string, uint32_t>> seen;
+  const std::lock_guard<std::mutex> lock(mutex);
+  return seen.emplace(std::string(fn), move).second;
+}
+
+// A test call from a site that is not one of the executor's two: the site, the call's r3..r7 and the result.
+inline std::string TestSiteFirstSeenText(uint32_t lr, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t result) {
+  return "82655818 first seen from " + Hex(lr) + ": a=" + Hex(a) + " b=" + Hex(b) + " c=" + Hex(c) + " d=" + Hex(d) + " e=" + Hex(e) +
+         " -> " + std::to_string(result);
+}
+// A move start that is not move 1250: the move, the entry that started it, and the caller.
+inline std::string MoveFirstSeenText(const char* fn, uint32_t move, uint32_t ch, uint32_t target, uint32_t variant, uint32_t lr) {
+  return "move " + std::to_string(move) + " first seen by " + fn + ": char " + Hex(ch) + " target " + Hex(target) + " variant " +
+         Hex(variant) + " caller " + Hex(lr);
 }
 
 }  // namespace wwe2k14::reversal_probe

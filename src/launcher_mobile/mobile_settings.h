@@ -134,6 +134,9 @@ struct Settings {
   // key) writes LOW's starting crowd (70%) into the slider once (ApplyLowStart; mobile_main.cpp Start) and saves this flag.
   // After that the slider is the player's.
   bool tier_defaults_applied = false;
+  // v0.6.8 (LOW 30 fps default): the one-time move to 30 fps for LOW files
+  // has run (ApplyLow30; mobile_main.cpp Start). A missing key = not run.
+  bool low30_applied = false;
   // Session 90 (Jarrod: "put the true native one on my phone"): the PC launcher's Advanced TRUE NATIVE
   // (--wwe2k14_d3d_owned, src\d3d_owned.h). Session 93 (Jarrod, 2026-11-06 01:1x: "True native should become the
   // default, even retroactively ... we'll still have the toggle"): on by default; a file from before settings_version 1
@@ -269,6 +272,7 @@ inline Settings LoadSettings(const fs::path& p) {
     Get(j, "true_native", s.true_native);  // Session 90
     Get(j, "quality_tier", s.quality_tier);  // Session 93
     Get(j, "tier_defaults_applied", s.tier_defaults_applied);
+    Get(j, "low30_applied", s.low30_applied);  // v0.6.8 (LOW 30 fps default; a missing key = not run)
     int version = 0;  // Session 93: files from before it move to TRUE NATIVE once (the next save writes version 1)
     Get(j, "settings_version", version);
     s.true_native = true;  // S101 (Jarrod 2026-11-13: "hide true native"): always on; the toggle is hidden
@@ -299,6 +303,19 @@ inline constexpr int kLowStartCrowd = 70;
 inline bool ApplyLowStart(Settings& s) {
   if (s.crowd_density < 100) return false;
   s.crowd_density = kLowStartCrowd;
+  return true;
+}
+
+// v0.6.8 (LOW 30 fps default): LOW (every phone's AUTO) starts at 30 fps.
+// A file whose rate is still the untouched default (frame_rate 1, fps_lock 0)
+// moves to frame_rate 3 + fps_lock 30 once (mobile_main.cpp Start, next to
+// the tier-defaults block). A rate the player picked — a preset, a row, a hand
+// edit — stays, and STANDARD never moves. Returns true when the default was
+// written.
+inline bool ApplyLow30(Settings& s) {
+  if (!Low30Applies(s.quality_tier, s.frame_rate, s.fps_lock)) return false;
+  s.frame_rate = 3;
+  s.fps_lock = 30;
   return true;
 }
 
@@ -360,7 +377,7 @@ inline bool SaveSettings(const fs::path& p, const Settings& s) {
                             {"shadows", s.shadows},
                             {"depth_of_field", s.depth_of_field}, {"crowd_density", s.crowd_density}, {"film_grain", s.film_grain},
                             {"quality_tier", s.quality_tier},       {"tier_defaults_applied", s.tier_defaults_applied},
-                            {"true_native", s.true_native},     {"settings_version", s.settings_version}};
+                            {"low30_applied", s.low30_applied},     {"true_native", s.true_native},     {"settings_version", s.settings_version}};
   std::error_code ec;
   fs::create_directories(p.parent_path(), ec);
   const fs::path tmp = p.string() + ".tmp";

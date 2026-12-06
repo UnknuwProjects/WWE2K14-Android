@@ -1,0 +1,187 @@
+diff --git a/src/launcher_mobile/ingame_panel.h b/src/launcher_mobile/ingame_panel.h
+index b27b9e5..06d17b0 100644
+--- a/src/launcher_mobile/ingame_panel.h
++++ b/src/launcher_mobile/ingame_panel.h
+@@ -178,9 +178,9 @@ struct PanelPreset {
+   bool sgsr;
+ };
+ inline constexpr PanelPreset kPanelPresets[] = {
+-    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 60 FPS.",
+-     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 60 FPS.", 0, 480, 0, false, false, false, 50,
+-     3, 60, true},
++    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 30 FPS.",
++     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 30 FPS.", 0, 480, 0, false, false, false, 50,
++     3, 30, true},
+     {"MEDIUM", "SEDANG", "The usual look: 720p, all effects on, locked to 60 FPS.",
+      "Tampilan biasa: 720p, semua efek aktif, dikunci 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
+     {"HIGH", "TINGGI", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.",
+diff --git a/src/launcher_mobile/mobile_main.cpp b/src/launcher_mobile/mobile_main.cpp
+index 458851a..b6af073 100644
+--- a/src/launcher_mobile/mobile_main.cpp
++++ b/src/launcher_mobile/mobile_main.cpp
+@@ -235,6 +235,13 @@ class App {
+           moved ? "moved from 100%" : "unchanged");
+       Save();
+     }
++    if (!s_.low30_applied && s_.quality_tier != 2) {  // v0.6.8: once per LOW file (a first run, or a file from before the key): LOW starts at 30 fps (run 020: 60 holds ~85 s, then 25-58 fps with dynamic resolution at its floor). A rate the player picked stays (ApplyLow30); STANDARD never consumes the flag, so a later switch to LOW still gets the default.
++      s_.low30_applied = true;
++      const bool moved = ApplyLow30(s_);
++      Log("settings: LOW 30 fps default applied once: frame_rate %d fps_lock %d (%s)", s_.frame_rate, s_.fps_lock,
++          moved ? "moved from 60/unlocked" : "unchanged");
++      Save();
++    }
+     ScanDrivers();
+     CheckDriver();
+     for (const auto& d : kDrivers) driver_bundled_.push_back(DriverBundled(d.file));
+diff --git a/src/launcher_mobile/mobile_settings.h b/src/launcher_mobile/mobile_settings.h
+index 57105db..1176d36 100644
+--- a/src/launcher_mobile/mobile_settings.h
++++ b/src/launcher_mobile/mobile_settings.h
+@@ -134,6 +134,9 @@ struct Settings {
+   // key) writes LOW's starting crowd (70%) into the slider once (ApplyLowStart; mobile_main.cpp Start) and saves this flag.
+   // After that the slider is the player's.
+   bool tier_defaults_applied = false;
++  // v0.6.8 (LOW 30 fps default): the one-time move to 30 fps for LOW files
++  // has run (ApplyLow30; mobile_main.cpp Start). A missing key = not run.
++  bool low30_applied = false;
+   // Session 90 (Jarrod: "put the true native one on my phone"): the PC launcher's Advanced TRUE NATIVE
+   // (--wwe2k14_d3d_owned, src\d3d_owned.h). Session 93 (Jarrod, 2026-11-06 01:1x: "True native should become the
+   // default, even retroactively ... we'll still have the toggle"): on by default; a file from before settings_version 1
+@@ -269,6 +272,7 @@ inline Settings LoadSettings(const fs::path& p) {
+     Get(j, "true_native", s.true_native);  // Session 90
+     Get(j, "quality_tier", s.quality_tier);  // Session 93
+     Get(j, "tier_defaults_applied", s.tier_defaults_applied);
++    Get(j, "low30_applied", s.low30_applied);  // v0.6.8 (LOW 30 fps default; a missing key = not run)
+     int version = 0;  // Session 93: files from before it move to TRUE NATIVE once (the next save writes version 1)
+     Get(j, "settings_version", version);
+     s.true_native = true;  // S101 (Jarrod 2026-11-13: "hide true native"): always on; the toggle is hidden
+@@ -302,6 +306,19 @@ inline bool ApplyLowStart(Settings& s) {
+   return true;
+ }
+ 
++// v0.6.8 (LOW 30 fps default): LOW (every phone's AUTO) starts at 30 fps.
++// A file whose rate is still the untouched default (frame_rate 1, fps_lock 0)
++// moves to frame_rate 3 + fps_lock 30 once (mobile_main.cpp Start, next to
++// the tier-defaults block). A rate the player picked — a preset, a row, a hand
++// edit — stays, and STANDARD never moves. Returns true when the default was
++// written.
++inline bool ApplyLow30(Settings& s) {
++  if (!Low30Applies(s.quality_tier, s.frame_rate, s.fps_lock)) return false;
++  s.frame_rate = 3;
++  s.fps_lock = 30;
++  return true;
++}
++
+ // v0.6.0 (PRESETS): a preset writes the full graphics config at once (the sliders then show it; the player can still tweak
+ // after, and the row shows CUSTOM when the settings no longer match a preset).
+ inline void ApplyPreset(Settings& s, int preset) {
+@@ -360,7 +377,7 @@ inline bool SaveSettings(const fs::path& p, const Settings& s) {
+                             {"shadows", s.shadows},
+                             {"depth_of_field", s.depth_of_field}, {"crowd_density", s.crowd_density}, {"film_grain", s.film_grain},
+                             {"quality_tier", s.quality_tier},       {"tier_defaults_applied", s.tier_defaults_applied},
+-                            {"true_native", s.true_native},     {"settings_version", s.settings_version}};
++                            {"low30_applied", s.low30_applied},     {"true_native", s.true_native},     {"settings_version", s.settings_version}};
+   std::error_code ec;
+   fs::create_directories(p.parent_path(), ec);
+   const fs::path tmp = p.string() + ".tmp";
+diff --git a/src/launcher_mobile/presets.h b/src/launcher_mobile/presets.h
+index 66cb21a..30083ee 100644
+--- a/src/launcher_mobile/presets.h
++++ b/src/launcher_mobile/presets.h
+@@ -13,10 +13,11 @@
+ // 60 fps), so it runs well on that class and LOW is for weaker phones.
+ //
+ //   LOW     the "potato" phone: 480p, no shadows / depth of field / film
+-//           grain, half the crowd, 30 fps entrances, locked to 60 FPS.
+-//           The 60 lock (v0.6.1) keeps the match smooth instead of choppy:
+-//           dynamic resolution drops the picture on its own when the GPU
+-//           is heavy, so the lock does not have to hide the load at 30.
++//           grain, half the crowd, 30 fps entrances, locked to 30 FPS.
++//           The 30 lock (v0.6.8, run 020): a Mali-G68 phone held 60 fps
++//           for ~85 s, then fell to 25-58 fps with dynamic resolution
++//           already at its floor, so the 60 lock (v0.6.1) does not hold
++//           on a weak phone. 60 stays pickable on the row.
+ //   MEDIUM  the usual look: 720p, all effects on, full crowd, 60 FPS
+ //           everywhere, locked to 60 FPS.
+ //   HIGH    for stronger phones: 1080p, 8x filtering, all effects on, full
+@@ -82,8 +83,8 @@ struct Preset {
+ };
+ 
+ inline constexpr Preset kPresets[] = {
+-    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 60 FPS.",
+-     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 60 FPS.", 0, 480, 0, false, false, false, 50, 3, 60, true},
++    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 30 FPS.",
++     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 30 FPS.", 0, 480, 0, false, false, false, 50, 3, 30, true},
+     {"MEDIUM", "SEDANG", "The usual look: 720p, all effects on, locked to 60 FPS.",
+      "Tampilan biasa: 720p, semua efek aktif, dikunci 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
+     {"HIGH", "TINGGI", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.",
+@@ -128,6 +129,14 @@ inline bool FpsLockShown(int preset_index, int lock_value) {
+ // A lock from a hand-edited file that is not one of the choices reads as off.
+ inline int ClampFpsLock(int v) { return v == 30 || v == 60 || v == 120 ? v : 0; }
+ 
++// v0.6.8 (LOW 30 fps default): the one-time move for a LOW tier file whose
++// rate is still the untouched default. quality_tier is mobile_settings.h's:
++// 0 AUTO, 1 LOW, 2 STANDARD; AUTO is LOW on every phone. STANDARD keeps
++// its 60, and a rate the player picked (a preset, a row, a hand edit) stays.
++inline bool Low30Applies(int quality_tier, int frame_rate, int fps_lock) {
++  return quality_tier != 2 && frame_rate == 1 && fps_lock == 0;
++}
++
+ // What the launcher emits for the step rate. step_hz 60 is the default
+ // (no flag); step_hz_entrance 0 means unset (the default 60).
+ struct StepFlags {
+diff --git a/tools/tests/presets_test.cpp b/tools/tests/presets_test.cpp
+index e68e4e0..3f38fe4 100644
+--- a/tools/tests/presets_test.cpp
++++ b/tools/tests/presets_test.cpp
+@@ -35,12 +35,12 @@ int main() {
+   Check(std::strcmp(kPresets[0].name, "LOW") == 0 && std::strcmp(kPresets[1].name, "MEDIUM") == 0 &&
+             std::strcmp(kPresets[2].name, "HIGH") == 0,
+         "preset names LOW / MEDIUM / HIGH");
+-  // LOW ("potato"): 480p, no effects, half the crowd, 30 fps entrances, locked to 60
++  // LOW ("potato"): 480p, no effects, half the crowd, 30 fps entrances, locked to 30
+   {
+     const Preset& p = kPresets[0];
+     Check(p.resolution == 0 && p.draw_height == 480 && p.texture_filter == 0 && !p.shadows && !p.depth_of_field &&
+-              !p.film_grain && p.crowd_density == 50 && p.frame_rate == 3 && p.fps_lock == 60 && p.sgsr,
+-          "LOW: 480p, standard filter, no shadows / DoF / film grain, crowd 50, frame_rate 3, lock 60, SGSR");
++              !p.film_grain && p.crowd_density == 50 && p.frame_rate == 3 && p.fps_lock == 30 && p.sgsr,
++          "LOW: 480p, standard filter, no shadows / DoF / film grain, crowd 50, frame_rate 3, lock 30, SGSR");
+   }
+   // MEDIUM: 720p at the whole size, all effects on, full crowd, 60 everywhere, locked to 60
+   {
+@@ -83,6 +83,21 @@ int main() {
+         "HIGH offers all four lock choices");
+   Check(FpsLockShown(-1, 0) && FpsLockShown(-1, 30) && FpsLockShown(-1, 60) && FpsLockShown(-1, 120),
+         "CUSTOM (no preset match) offers all four lock choices");
++  // ---- v0.6.8: LOW starts at 30 fps; MEDIUM / HIGH keep 60
++  CheckStep(kPresets[0].frame_rate, kPresets[0].fps_lock, 0, 30, 60, false, false, true,
++            "LOW preset resolves to 30 steps, stock entrances, direct loads");
++  CheckStep(kPresets[1].frame_rate, kPresets[1].fps_lock, 0, 60, 0, true, false, false,
++            "MEDIUM preset still resolves to 60 everywhere");
++  CheckStep(kPresets[2].frame_rate, kPresets[2].fps_lock, 0, 60, 0, true, false, false,
++            "HIGH preset still resolves to 60 everywhere");
++  // ---- v0.6.8: the one-time LOW 30 fps move (Low30Applies): only a LOW tier
++  // file whose rate is still the untouched default moves.
++  Check(Low30Applies(0, 1, 0) && Low30Applies(1, 1, 0),
++        "LOW 30 applies: AUTO and LOW tiers with the untouched default rate");
++  Check(!Low30Applies(2, 1, 0), "LOW 30 does not apply: STANDARD keeps its 60");
++  Check(!Low30Applies(0, 3, 30) && !Low30Applies(0, 3, 60) && !Low30Applies(0, 1, 60) &&
++            !Low30Applies(0, 1, 30) && !Low30Applies(0, 2, 0) && !Low30Applies(0, 0, 0),
++        "LOW 30 does not apply: a rate the player picked stays");
+   // ---- the step mapping with no lock: FRAME RATE alone, as before
+   CheckStep(0, 0, 0, 60, 0, false, false, false, "STANDARD, no lock: 60, 30 fps entrances");
+   CheckStep(1, 0, 0, 60, 0, true, false, false, "60FPS ENTRANCES, no lock: 60 everywhere");
+diff --git a/work/launcher-indonesian-translation-cpp.csv b/work/launcher-indonesian-translation-cpp.csv
+index ffbbdbe..ecd4ea2 100644
+--- a/work/launcher-indonesian-translation-cpp.csv
++++ b/work/launcher-indonesian-translation-cpp.csv
+@@ -573,7 +573,7 @@ Custom tron,src/launcher_mobile/trons_page.inc,662,Tron kustom,
+ None yet: ADD A VIDEO.,src/launcher_mobile/trons_page.inc,665,Belum ada: TAMBAH VIDEO.,
+ new tron(s). DELETE removes the video; its number goes to a new one only when all 116 are used.,src/launcher_mobile/trons_page.inc,666,tron baru. HAPUS menghilangkan video; nomornya dipakai tron baru hanya saat semua 116 terpakai.,
+ LOW,src/launcher_mobile/presets.h,85,RENDAH,
+-"For weaker phones: the lightest settings, locked to 60 FPS.",src/launcher_mobile/presets.h,85,"Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 60 FPS.",
++"For weaker phones: the lightest settings, locked to 30 FPS.",src/launcher_mobile/presets.h,85,"Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 30 FPS.",
+ MEDIUM,src/launcher_mobile/presets.h,87,SEDANG,
+ "The usual look: 720p, all effects on, locked to 60 FPS.",src/launcher_mobile/presets.h,87,"Tampilan biasa: 720p, semua efek aktif, dikunci 60 FPS.",
+ HIGH,src/launcher_mobile/presets.h,89,TINGGI,

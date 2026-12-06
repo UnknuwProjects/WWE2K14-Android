@@ -178,9 +178,9 @@ struct PanelPreset {
   bool sgsr;
 };
 inline constexpr PanelPreset kPanelPresets[] = {
-    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 60 FPS.",
-     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 60 FPS.", 0, 480, 0, false, false, false, 50,
-     3, 60, true},
+    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 30 FPS.",
+     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 30 FPS.", 0, 480, 0, false, false, false, 50,
+     3, 30, true},
     {"MEDIUM", "SEDANG", "The usual look: 720p, all effects on, locked to 60 FPS.",
      "Tampilan biasa: 720p, semua efek aktif, dikunci 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
     {"HIGH", "TINGGI", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.",

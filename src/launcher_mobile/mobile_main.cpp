@@ -235,6 +235,13 @@ class App {
           moved ? "moved from 100%" : "unchanged");
       Save();
     }
+    if (!s_.low30_applied && s_.quality_tier != 2) {  // v0.6.8: once per LOW file (a first run, or a file from before the key): LOW starts at 30 fps (run 020: 60 holds ~85 s, then 25-58 fps with dynamic resolution at its floor). A rate the player picked stays (ApplyLow30); STANDARD never consumes the flag, so a later switch to LOW still gets the default.
+      s_.low30_applied = true;
+      const bool moved = ApplyLow30(s_);
+      Log("settings: LOW 30 fps default applied once: frame_rate %d fps_lock %d (%s)", s_.frame_rate, s_.fps_lock,
+          moved ? "moved from 60/unlocked" : "unchanged");
+      Save();
+    }
     ScanDrivers();
     CheckDriver();
     for (const auto& d : kDrivers) driver_bundled_.push_back(DriverBundled(d.file));

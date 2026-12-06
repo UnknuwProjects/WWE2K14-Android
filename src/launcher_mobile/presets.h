@@ -13,10 +13,11 @@
 // 60 fps), so it runs well on that class and LOW is for weaker phones.
 //
 //   LOW     the "potato" phone: 480p, no shadows / depth of field / film
-//           grain, half the crowd, 30 fps entrances, locked to 60 FPS.
-//           The 60 lock (v0.6.1) keeps the match smooth instead of choppy:
-//           dynamic resolution drops the picture on its own when the GPU
-//           is heavy, so the lock does not have to hide the load at 30.
+//           grain, half the crowd, 30 fps entrances, locked to 30 FPS.
+//           The 30 lock (v0.6.8, run 020): a Mali-G68 phone held 60 fps
+//           for ~85 s, then fell to 25-58 fps with dynamic resolution
+//           already at its floor, so the 60 lock (v0.6.1) does not hold
+//           on a weak phone. 60 stays pickable on the row.
 //   MEDIUM  the usual look: 720p, all effects on, full crowd, 60 FPS
 //           everywhere, locked to 60 FPS.
 //   HIGH    for stronger phones: 1080p, 8x filtering, all effects on, full
@@ -82,8 +83,8 @@ struct Preset {
 };
 
 inline constexpr Preset kPresets[] = {
-    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 60 FPS.",
-     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 60 FPS.", 0, 480, 0, false, false, false, 50, 3, 60, true},
+    {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 30 FPS.",
+     "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 30 FPS.", 0, 480, 0, false, false, false, 50, 3, 30, true},
     {"MEDIUM", "SEDANG", "The usual look: 720p, all effects on, locked to 60 FPS.",
      "Tampilan biasa: 720p, semua efek aktif, dikunci 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
     {"HIGH", "TINGGI", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.",
@@ -127,6 +128,14 @@ inline bool FpsLockShown(int preset_index, int lock_value) {
 
 // A lock from a hand-edited file that is not one of the choices reads as off.
 inline int ClampFpsLock(int v) { return v == 30 || v == 60 || v == 120 ? v : 0; }
+
+// v0.6.8 (LOW 30 fps default): the one-time move for a LOW tier file whose
+// rate is still the untouched default. quality_tier is mobile_settings.h's:
+// 0 AUTO, 1 LOW, 2 STANDARD; AUTO is LOW on every phone. STANDARD keeps
+// its 60, and a rate the player picked (a preset, a row, a hand edit) stays.
+inline bool Low30Applies(int quality_tier, int frame_rate, int fps_lock) {
+  return quality_tier != 2 && frame_rate == 1 && fps_lock == 0;
+}
 
 // What the launcher emits for the step rate. step_hz 60 is the default
 // (no flag); step_hz_entrance 0 means unset (the default 60).

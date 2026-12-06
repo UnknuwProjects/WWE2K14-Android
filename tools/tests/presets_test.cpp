@@ -35,12 +35,12 @@ int main() {
   Check(std::strcmp(kPresets[0].name, "LOW") == 0 && std::strcmp(kPresets[1].name, "MEDIUM") == 0 &&
             std::strcmp(kPresets[2].name, "HIGH") == 0,
         "preset names LOW / MEDIUM / HIGH");
-  // LOW ("potato"): 480p, no effects, half the crowd, 30 fps entrances, locked to 60
+  // LOW ("potato"): 480p, no effects, half the crowd, 30 fps entrances, locked to 30
   {
     const Preset& p = kPresets[0];
     Check(p.resolution == 0 && p.draw_height == 480 && p.texture_filter == 0 && !p.shadows && !p.depth_of_field &&
-              !p.film_grain && p.crowd_density == 50 && p.frame_rate == 3 && p.fps_lock == 60 && p.sgsr,
-          "LOW: 480p, standard filter, no shadows / DoF / film grain, crowd 50, frame_rate 3, lock 60, SGSR");
+              !p.film_grain && p.crowd_density == 50 && p.frame_rate == 3 && p.fps_lock == 30 && p.sgsr,
+          "LOW: 480p, standard filter, no shadows / DoF / film grain, crowd 50, frame_rate 3, lock 30, SGSR");
   }
   // MEDIUM: 720p at the whole size, all effects on, full crowd, 60 everywhere, locked to 60
   {
@@ -83,6 +83,21 @@ int main() {
         "HIGH offers all four lock choices");
   Check(FpsLockShown(-1, 0) && FpsLockShown(-1, 30) && FpsLockShown(-1, 60) && FpsLockShown(-1, 120),
         "CUSTOM (no preset match) offers all four lock choices");
+  // ---- v0.6.8: LOW starts at 30 fps; MEDIUM / HIGH keep 60
+  CheckStep(kPresets[0].frame_rate, kPresets[0].fps_lock, 0, 30, 60, false, false, true,
+            "LOW preset resolves to 30 steps, stock entrances, direct loads");
+  CheckStep(kPresets[1].frame_rate, kPresets[1].fps_lock, 0, 60, 0, true, false, false,
+            "MEDIUM preset still resolves to 60 everywhere");
+  CheckStep(kPresets[2].frame_rate, kPresets[2].fps_lock, 0, 60, 0, true, false, false,
+            "HIGH preset still resolves to 60 everywhere");
+  // ---- v0.6.8: the one-time LOW 30 fps move (Low30Applies): only a LOW tier
+  // file whose rate is still the untouched default moves.
+  Check(Low30Applies(0, 1, 0) && Low30Applies(1, 1, 0),
+        "LOW 30 applies: AUTO and LOW tiers with the untouched default rate");
+  Check(!Low30Applies(2, 1, 0), "LOW 30 does not apply: STANDARD keeps its 60");
+  Check(!Low30Applies(0, 3, 30) && !Low30Applies(0, 3, 60) && !Low30Applies(0, 1, 60) &&
+            !Low30Applies(0, 1, 30) && !Low30Applies(0, 2, 0) && !Low30Applies(0, 0, 0),
+        "LOW 30 does not apply: a rate the player picked stays");
   // ---- the step mapping with no lock: FRAME RATE alone, as before
   CheckStep(0, 0, 0, 60, 0, false, false, false, "STANDARD, no lock: 60, 30 fps entrances");
   CheckStep(1, 0, 0, 60, 0, true, false, false, "60FPS ENTRANCES, no lock: 60 everywhere");
