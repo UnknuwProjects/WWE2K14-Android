@@ -156,6 +156,49 @@ int main() {
     CHECK(Rows() == 432, "switch on, hot, GPU-bound frames -> steps down 480 -> 432");
   }
 
+  // 9-11. The live flip (the in-game panel's toggle, ingame_panel.h ApplyDynamicResLive): the switch
+  // moves mid-run, and the picture follows it at once, no restart. The test flips the cvar the way the
+  // SDK's flag store does on the device: there the panel's SetFlagByName("wwe2k14_dynamic_res", ...) reaches
+  // the same cvar the controller reads every frame (the texture filter's live path works the same way);
+  // this host shim holds the cvar apart from the flag map, so the flip is written to the cvar directly,
+  // as ApplyFlag does for the startup flags.
+  // 9. Off mid-run gives the full rows back at once, instead of staying stepped down with nothing left
+  // to step it back up.
+  {
+    Fresh();
+    cvar_wwe2k14_dynamic_res = true;
+    Feed(3.0, 20.0);
+    CHECK(Rows() == 432, "live flip: stepped down 480 -> 432 first");
+    cvar_wwe2k14_dynamic_res = false;
+    Feed(2.0, 20.0);
+    CHECK(Rows() == 480, "live flip off -> the full 480 rows come back at once");
+  }
+
+  // 10. On mid-run starts stepping: off at launch, the late frames step nothing until the switch flips on.
+  {
+    Fresh();
+    Feed(3.0, 20.0);
+    CHECK(Rows() == 480, "live flip: off at launch, late frames step nothing");
+    cvar_wwe2k14_dynamic_res = true;
+    Feed(3.0, 20.0);
+    CHECK(Rows() == 432, "live flip on -> Start() runs and the late frames step down 480 -> 432");
+  }
+
+  // 11. Off then on again: the step comes back, and flipping on resumes stepping (no stale 30 s hold
+  // from the step down's check: the off-transition clears it with the step).
+  {
+    Fresh();
+    cvar_wwe2k14_dynamic_res = true;
+    Feed(3.0, 20.0);
+    CHECK(Rows() == 432, "live flip: stepped down first");
+    cvar_wwe2k14_dynamic_res = false;
+    Feed(1.0, 20.0);
+    CHECK(Rows() == 480, "live flip: off gives the full rows back");
+    cvar_wwe2k14_dynamic_res = true;
+    Feed(3.0, 20.0);
+    CHECK(Rows() == 432, "live flip: on again steps down 480 -> 432");
+  }
+
   std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

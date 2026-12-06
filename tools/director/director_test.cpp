@@ -25,7 +25,7 @@ struct Fake {
   Gate gate;
   std::vector<std::string> log;
   std::vector<std::pair<int, uint64_t>> calls;  // every game call: (Fn, r3). B1: the only call a passive makes is SetComActive on the COM component.
-  bool team = false;                             // sub_825E7168: the team-shared rules are on
+  bool team = false;                             // sub_825EBF68: the team-shared rules are on
   int stock_cap = 3;
   bool stuck_com = false, stuck_meter = false;  // a game that ignores the store: the read-back must say so
   std::map<uint32_t, uint32_t> list_to_comp;  // sub_82C31CB0: the CHP component of a character's list

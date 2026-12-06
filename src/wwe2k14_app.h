@@ -151,6 +151,7 @@ REXCVAR_DECLARE(bool, wwe2k14_rdr_liquid_map);
 #include "caw_live.h"        // S101 lane 118: !caw (the Create a Superstar editor's drawn state, read from the frame's text runs; live channel, off until used)
 #include "wm30_step.h"       // S101 lane 121: !wm30 step K (the match script driven into a step; the faithful 30 Years moment)
 #include "situation_director.h"  // S101 lane 161: !director passive / momentum / stock (the situation director's first verbs; live channel + input script, default off)
+#include "cheats_tick.h"  // CHEATS tab: infinite finisher / signature, CPU passive, OMG ring break (the panel's toggles, default off)
 #include "wm30_boot.h"       // S103 lane WMB: --wwe2k14_wm30_direct (a 30 Years match with no 30 Years menus; owner-update tick, default off)
 #include "menu_goto.h"       // S110 GOTO: !page rec=N (a front-end flow record opened through the game's own mailbox; live channel, test / tooling path, off until used)
 #include "cas_launch.h"      // S110 CASENTRY: --wwe2k14_launch=@cas (Create a Superstar, no menu input) and --wwe2k14_cas_flow_dump (dev; owner-update tick, default off)

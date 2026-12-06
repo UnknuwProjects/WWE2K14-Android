@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.6.6] - 2026-12-06
+
+### Added
+
+- Cheats tab in the in-game panel: Infinite Finisher, Infinite Signature, CPU Passive, and OMG Ring Break. The toggles apply at once, no restart, and the two infinite ones cover every human player in the match, 1P and 2P alike. Team matches refuse them, and a cheated win still counts in Universe and career saves.
+- A "Lacak teks game" switch in LOG DAN UPDATE (DIAGNOSTIK) that logs which getter reads each loading-screen text, so the tip reader can be named from the phone log.
+- The performance overlay's meters now fall back when Android keeps /proc/stat and the thermal zones from the app: CPU from the clocks, RAM from the ActivityManager, power from the BatteryManager, temperature from every readable thermal zone. A meter with no source still shows "--", never a made-up number.
+- Dynamic resolution, menu touch, and check-for-updates now apply at once from the panel instead of needing a restart.
+
+### Fixed
+
+- The loading-screen tips are Indonesian now. The first attempt hooked the wrong two getters; this release hooks the remaining two, so the tip table reads through the Indonesian table. 21 tip translations were corrected along the way.
+- The app-data folder moves into the ISO folder (Download/WWE 2K14/) for players whose root still points at the old apkvision subfolder. The move happens once, on the next start, and the old folder is removed when empty. The "USE GAME FOLDER" button now targets the game folder instead of 0/WWE2K14.
+
 ## [v0.6.5] - 2026-12-05
 
 ### Fixed

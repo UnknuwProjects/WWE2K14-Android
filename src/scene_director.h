@@ -120,6 +120,8 @@ inline std::atomic<bool> g_cancel_after{false};
 inline void (*g_fire_tick)(PPCContext&, uint8_t*) = nullptr;
 // S101 lane 161 (named g_situation_tick: scenario.h already has a g_director_tick): the situation director's per-frame tick (src/situation_director.h fills this at start-up; null when that header is not built in).
 inline void (*g_situation_tick)(PPCContext&, uint8_t*) = nullptr;
+// CHEATS tab: the cheats' per-frame tick (src/cheats_tick.h fills this at start-up; null when that header is not built in).
+inline void (*g_cheats_tick)(PPCContext&, uint8_t*) = nullptr;
 inline std::atomic<bool> g_cancel_log{false};  // `!scene off` stops the mid-match log (served by the next tick)
 
 // "/EVP/<id>" resolves in the pac index (the game's own test; 1 = yes).
@@ -670,6 +672,7 @@ inline void Tick(PPCContext& ctx, uint8_t* base) {
   StageCancel();  // S101 lane 38: first, before any request of this frame is served
   if (g_fire_tick) g_fire_tick(ctx, base);  // S101 lane 108: `!wm30 fire` (src/wm30_fire.h)
   if (g_situation_tick) g_situation_tick(ctx, base);  // S101 lane 161: the situation director's verbs (src/situation_director.h)
+  if (g_cheats_tick) g_cheats_tick(ctx, base);  // CHEATS tab: infinite finisher / signature, CPU passive, OMG ring break (src/cheats_tick.h)
   static bool cvar_applied = false;  // --wwe2k14_scene_victory: armed once, when the main menu is first up (the pac index is loaded by then)
   static bool cvar_announced = false;
   if (!cvar_announced) {  // review F3

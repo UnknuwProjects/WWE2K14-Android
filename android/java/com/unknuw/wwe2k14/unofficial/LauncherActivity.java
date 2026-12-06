@@ -743,7 +743,10 @@ public class LauncherActivity extends SDLActivity {
     public void jChangeUserFolder(String how) {
         runOnUiThread(() -> {
             if ("default".equals(how)) {
-                withAccess(UserFolder.defaultDir());
+                // "USE GAME FOLDER": the game folder is the home now, so the move goes there when it is
+                // known; 0/WWE2K14 only while no game files are picked yet.
+                File game = UserFolder.gameDir(this);
+                withAccess(game != null ? game : UserFolder.defaultDir());
                 return;
             }
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
@@ -1328,7 +1331,7 @@ public class LauncherActivity extends SDLActivity {
                     event(EV_USER_FOLDER, false, localized("That place has no folder the game can use: choose one on the phone's storage or its SD card.", "Tempat itu tidak punya folder yang bisa dipakai game: pilih yang ada di penyimpanan HP atau kartu SD."), null);
                     return;
                 }
-                withAccess(UserFolder.rootFor(dir));  // (S113 review, decision 6) a WWE 2K14 folder of ours inside the picked one
+                withAccess(UserFolder.rootFor(dir));  // (S113 review, decision 6) a WWE 2K14 folder of ours inside the picked one, unless the picked folder is the game folder (UserFolder.rootFor)
                 return;
             }
             default:

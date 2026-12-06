@@ -3,9 +3,9 @@
 // every verb (same recipe as wm30_step_args.h / d3_guest_core.h), so the rule the game runs is the one the test checks.
 //
 //   passive SLOT|all on|off   the COM component's "CPU drives this wrestler" word (char+3088 -> +100) set to 0 / back: the game's own verb 513
-//                             (sub_827349E8 -> sub_823C8FB8, `stw r4,100(r3)`). Nothing else is written (no pad-record call: lane 161 review B1).
-//   momentum SLOT PCT         the momentum meter (CHP data+76) set to PCT/100: verb 602 (sub_82735298 -> sub_825F1F10(data, f1 = pct * 0.01)).
-//   stock SLOT N              the finisher stock (char+1928) brought to N with the game's add / remove (verb 605: sub_825F4510 / sub_825F1DF0).
+//                             (sub_827349E8 -> sub_82E27D58, `stw r4,100(r3)`). Nothing else is written (no pad-record call: lane 161 review B1).
+//   momentum SLOT PCT         the momentum meter (CHP data+76) set to PCT/100: verb 602 (sub_82735298 -> sub_825F6D10(data, f1 = pct * 0.01)).
+//   stock SLOT N              the finisher stock (char+1928) brought to N with the game's add / remove (verb 605: sub_825F9310 / sub_825F6BF0).
 //   passive_cpu on|off        latch: once a match is running (the bell has gone) every CPU-driven wrestler is made passive, once per match.
 //
 // docs/systems/situation_director.md sections 3, 4 and 7 (lane 157 read the mechanisms; lane 161 built this). Every offset below is read from
@@ -32,11 +32,11 @@ constexpr int kSlots = 9;
 constexpr uint32_t kSlotOff = 1220;           // char+1220 = its own slot (used by the game's own scripts; the guard "this is a slot of the table")
 constexpr uint32_t kRoleOff = 3720;           // char+3720 = role (4, 6 are always-CPU in sub_825A0B50; 4, 5, 6, 10 zero the pad record in sub_82611618; that they are the referee types is a lead [L])
 constexpr uint32_t kComOff = 3088;            // char+3088 = the COM component ("CMIF")
-constexpr uint32_t kComActiveOff = 100;       // comp+100 = "the CPU drives this wrestler" (sub_823C8FB8 stores it; sub_8241C378 tests it)
+constexpr uint32_t kComActiveOff = 100;       // comp+100 = "the CPU drives this wrestler" (sub_82E27D58 stores it; sub_82428380 tests it)
 constexpr uint32_t kListOff = 3728;           // char+3728 = the component list (sub_82C31CB0 looks a four-character tag up in it)
 constexpr uint32_t kChpTag = 0x43485020;      // 'CHP ' (lis 17224 / ori 20512 in sub_82735298)
 constexpr uint32_t kChpDataOff = 24;          // [comp+24] = the health component's data (verbs 602 / 605: lwz r3,24(r3))
-constexpr uint32_t kMeterOff = 76;            // data+76 = the momentum float (sub_825F1F10: stfs f31,76(r31))
+constexpr uint32_t kMeterOff = 76;            // data+76 = the momentum float (sub_825F6D10: stfs f31,76(r31))
 constexpr uint32_t kStockOff = 1928;          // char+1928 = the finisher stock count
 constexpr uint32_t kSeqInGame = 9;
 constexpr int kMaxStock = 9;
@@ -245,12 +245,12 @@ inline bool AutoDue(AutoState& a, bool enabled, const Gate& g) {
 
 // The game functions the director calls (the glue maps each to its REX function; the unit test maps each to a fake that writes the same words).
 enum class Fn {
-  SetComActive,   // sub_823C8FB8(comp, value): stw r4,100(r3)
-  TeamShared,     // sub_825E7168(): nonzero when the team-shared momentum / stock rules are on (rule bytes 58 / 61)
+  SetComActive,   // sub_82E27D58(comp, value): stw r4,100(r3)
+  TeamShared,     // sub_825EBF68(): nonzero when the team-shared momentum / stock rules are on (rule bytes 58 / 61)
   FindComponent,  // sub_82C31CB0(list, tag) -> component or 0
-  SetMeter,       // sub_825F1F10(data, f1 = fraction): the momentum setter
-  AddStock,       // sub_825F4510(data)
-  RemoveStock,    // sub_825F1DF0(data)
+  SetMeter,       // sub_825F6D10(data, f1 = fraction): the momentum setter
+  AddStock,       // sub_825F9310(data)
+  RemoveStock,    // sub_825F6BF0(data)
   SetBleed,       // S105 T1: sub_825A1F28(char, part = r4, level - 1 = r5): the bleed level setter
   Alloc,          // S105 SLO3: sub_82250050(size) -> object or 0
   DimSceneCtor,   // S105 SLO3: sub_8275DF98(obj, attacker, target) -> obj: the arena-dim scene

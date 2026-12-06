@@ -84,6 +84,7 @@
 #include "../input_script.h"  // g_picker_pad_filter: the pad gate's slot (the music picker's, lane 291)
 #include "../renderer_scene/sampler_table.h"  // g_aniso_override: the live texture-filter path
 #include "../touch_state.h"  // MenuTouchLive's switch, flipped while the panel is open
+#include "../cheats.h"       // CHEATS tab: the toggles' live switches (the tick reads them, the panel writes them)
 
 #if defined(__ANDROID__)
 #include <jni.h>
@@ -149,6 +150,10 @@ struct Values {
   bool superstars = false;
   bool music = false;
   bool permanent_blood = false;
+  bool cheat_inf_finisher = false;  // CHEATS tab: the toggles, live (no restart) like texture filtering
+  bool cheat_inf_signature = false;
+  bool cheat_cpu_passive = false;
+  bool cheat_omg_ring = false;
 };
 
 // The launcher's tables, mirrored (mobile_settings.h / presets.h). The panel keeps its own copies because the
@@ -352,6 +357,10 @@ inline void Load(Values& v) {
   if (gfxs::GetBool(json, "superstars", b)) v.superstars = b;
   if (gfxs::GetBool(json, "music", b)) v.music = b;
   if (gfxs::GetBool(json, "permanent_blood", b)) v.permanent_blood = b;
+  if (gfxs::GetBool(json, "cheat_inf_finisher", b)) v.cheat_inf_finisher = b;  // CHEATS tab (a missing key = off)
+  if (gfxs::GetBool(json, "cheat_inf_signature", b)) v.cheat_inf_signature = b;
+  if (gfxs::GetBool(json, "cheat_cpu_passive", b)) v.cheat_cpu_passive = b;
+  if (gfxs::GetBool(json, "cheat_omg_ring", b)) v.cheat_omg_ring = b;
 }
 
 // The keys one preset writes (the resolution pair, the slider cleared, the tier, the rest of the bundle).
@@ -388,18 +397,18 @@ inline void ApplyPreset(Values& v, int preset) {
   v.sgsr = p.sgsr;
 }
 
-// True when a setting that needs a restart differs from what this run started with. Texture filtering
-// and the performance overlay are the live ones, so they are the fields left out here.
+// True when a setting that needs a restart differs from what this run started with. Texture filtering,
+// the performance overlay and the cheats are the live ones, so they are the fields left out here.
 inline bool RestartDirty(const Values& cur, const Values& opened) {
   return cur.quality_tier != opened.quality_tier || cur.resolution != opened.resolution ||
          cur.render_percent != opened.render_percent || cur.frame_rate != opened.frame_rate ||
          cur.fps_lock != opened.fps_lock || cur.aspect != opened.aspect || cur.sgsr != opened.sgsr ||
-         cur.dynamic_res != opened.dynamic_res || cur.shadows != opened.shadows ||
+         cur.shadows != opened.shadows ||
          cur.depth_of_field != opened.depth_of_field || cur.film_grain != opened.film_grain ||
          cur.crowd_density != opened.crowd_density || cur.language != opened.language ||
          cur.driver != opened.driver || cur.touch_mode != opened.touch_mode ||
          cur.touch_size != opened.touch_size || cur.touch_opacity != opened.touch_opacity ||
-         cur.touch_vibrate != opened.touch_vibrate || cur.menu_touch != opened.menu_touch ||
+         cur.touch_vibrate != opened.touch_vibrate ||
          cur.dlc != opened.dlc || cur.superstars != opened.superstars ||
          cur.music != opened.music || cur.permanent_blood != opened.permanent_blood;
 }
@@ -421,6 +430,23 @@ inline void ApplyOverlayLive(int overlay, int meters, bool pinned) {
   rex::cvar::SetFlagByName("wwe2k14_perf_overlay", std::to_string(overlay));
   rex::cvar::SetFlagByName("wwe2k14_perf_meters", std::to_string(meters));
   rex::cvar::SetFlagByName("wwe2k14_perf_pinned", pinned ? "1" : "0");
+}
+
+// Dynamic resolution applies at once, the way texture filtering does: the controller reads the flag every
+// frame (src\dynamic_res.h OnFrame) and gives the full rows back when it is turned off, so the toggle needs
+// no restart either way.
+inline void ApplyDynamicResLive(bool on) {
+  rex::cvar::SetFlagByName("wwe2k14_dynamic_res", on ? "true" : "false");
+}
+
+// Menu touch applies at the close, no restart: the panel holds the switch off while it is open and gives
+// back what it remembered at the close (OnOpened / OnClosed), so the toggle writes the remembered value -
+// the close then restores the picked one, not the open-time one. The flag is set too, so the flag store
+// stays true for anything that reads it later. The switch itself is NOT flipped while the panel is open:
+// touches must reach the panel, not the guest menu behind it (OnOpened).
+inline void ApplyMenuTouchLive(bool& remembered, bool on) {
+  rex::cvar::SetFlagByName("wwe2k14_menu_touch", on ? "true" : "false");
+  remembered = on;
 }
 
 // A bundled driver only counts when its file is really in the app's library folder (GameActivity passes the folder
@@ -456,7 +482,7 @@ struct State {
   bool was_open = false;
   bool menu_touch_was_on = true;
   bool confirming_restart = false;
-  int tab = 0;  // the open tab: 0 GRAPHICS, 1 DRIVER, 2 LANGUAGE, 3 CONTROLS, 4 MODS, 5 STORAGE
+  int tab = 0;  // the open tab: 0 GRAPHICS, 1 DRIVER, 2 LANGUAGE, 3 CONTROLS, 4 MODS, 5 STORAGE, 6 CHEATS
   bool gate_installed = false;
   bool gate_draining = false;  // closed, but the gate stays in until what was held is let go (see OnClosed)
   void (*prev_pad_filter)(rex::input::X_INPUT_STATE*) = nullptr;
@@ -562,6 +588,11 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     State& s = S();
     Load(s.cur);
     s.opened = s.cur;
+    // CHEATS tab: the toggles are live atomics in the game process, so a fresh process starts with them off until
+    // the panel is opened once (the launcher also passes them as flags, which the cheats tick seeds from at its
+    // first frame). Applying the file's values here covers a direct start without the launcher.
+    wwe2k14::cheats::ApplyAll(s.cur.cheat_inf_finisher, s.cur.cheat_inf_signature, s.cur.cheat_cpu_passive,
+                              s.cur.cheat_omg_ring);
     s.slider_percent = s.cur.render_percent != 0 ? s.cur.render_percent
                                                  : RenderPercentFromDrawHeight(EffectiveDrawHeight(s.cur));
     s.low_prev_crowd = -1;
@@ -750,17 +781,17 @@ class Panel final : public rex::ui::ImGuiDialog { public:
   // One toggle row. Returns true when the player flipped it.
   static bool ToggleRow(const char* label, bool* value) { return ImGui::Checkbox(label, value); }
 
-  // The tab row across the top (the launcher drawer's pattern, not an ImGui tab bar): six equal full-width
+  // The tab row across the top (the launcher drawer's pattern, not an ImGui tab bar): seven equal full-width
   // buttons, the open tab solid WWE red (#CB0100) with white text, the rest near-black (#121213) with white
   // text at 0.85 alpha, thin dark-red rules in the gaps between them. No rounded corners anywhere.
   void DrawTabs(State& s, float scale, bool ind) {
-    static const char* kTabEn[] = {"GRAPHICS", "DRIVER", "LANGUAGE", "CONTROLS", "MODS", "STORAGE"};
-    static const char* kTabId[] = {"GRAFIS", "DRIVER", "BAHASA", "KONTROL", "MOD", "PENYIMPANAN"};
+    static const char* kTabEn[] = {"GRAPHICS", "DRIVER", "LANGUAGE", "CONTROLS", "MODS", "STORAGE", "CHEATS"};
+    static const char* kTabId[] = {"GRAFIS", "DRIVER", "BAHASA", "KONTROL", "MOD", "PENYIMPANAN", "CHEAT"};
     const float gap = 2.0f * scale;
-    const float w = (ImGui::GetContentRegionAvail().x - gap * 5) / 6;
+    const float w = (ImGui::GetContentRegionAvail().x - gap * 6) / 7;
     const float h = 44.0f * scale;
     const ImVec2 row = ImGui::GetCursorScreenPos();
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
       if (i > 0) ImGui::SameLine(0.0f, gap);
       const bool sel = s.tab == i;
       ImGui::PushStyleColor(ImGuiCol_Button, sel ? IM_COL32(203, 1, 0, 255) : IM_COL32(18, 18, 19, 255));
@@ -773,7 +804,7 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     }
     // thin dark-red rules in the gaps between the tabs
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    for (int i = 1; i < 6; ++i) {
+    for (int i = 1; i < 7; ++i) {
       const float x = row.x + float(i) * (w + gap) - gap * 0.5f;
       dl->AddLine(ImVec2(x, row.y), ImVec2(x, row.y + h), IM_COL32(123, 12, 16, 255), 1.0f * scale);
     }
@@ -842,7 +873,7 @@ class Panel final : public rex::ui::ImGuiDialog { public:
   void DrawBody(State& s, float scale) {
     Values& cur = s.cur;
     const int preset = PresetMatch(cur);
-    switch (std::clamp(s.tab, 0, 5)) {
+    switch (std::clamp(s.tab, 0, 6)) {
       case 0:
         DrawTextureFilter(s, scale);
         DrawGraphics(s, scale, preset);
@@ -851,6 +882,8 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       case 2: DrawLanguage(s, scale); break;
       case 3: DrawTouch(s, scale); break;
       case 4: DrawMods(s, scale); break;
+      case 5: DrawStorage(s, scale); break;
+      case 6: DrawCheats(s, scale); break;
       default: DrawStorage(s, scale); break;
     }
   }
@@ -1007,11 +1040,14 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     Note("%s", T("Upscales the rendered picture to the screen.", "Memperbesar gambar render ke layar."));
 
     // Dynamic resolution is a safeguard outside the presets: picking a preset never flips it, and
-    // flipping it never breaks a preset match. It reads at start, so it lives here in APPLIES AFTER
-    // RESTART, next to SGSR.
-    if (ToggleRow(T("DYNAMIC RESOLUTION", "RESOLUSI DINAMIS"), &cur.dynamic_res)) SaveBool("dynamic_res", cur.dynamic_res);
-    Note("%s", T("Lowers the resolution a step while the phone cannot keep up, then steps back up when it can. Takes effect when the game starts.",
-                 "Menurunkan resolusi selangkah saat HP tidak sanggup, lalu naik lagi saat sudah bisa. Berlaku saat game dimulai."));
+    // flipping it never breaks a preset match. It applies at once (the controller reads the flag every
+    // frame, src\dynamic_res.h), so it sits here with its own live note, like the performance overlay below.
+    if (ToggleRow(T("DYNAMIC RESOLUTION", "RESOLUSI DINAMIS"), &cur.dynamic_res)) {
+      ApplyDynamicResLive(cur.dynamic_res);
+      SaveBool("dynamic_res", cur.dynamic_res);
+    }
+    Note("%s", T("Lowers the resolution a step while the phone cannot keep up, then steps back up when it can. Applies at once - no restart.",
+                 "Menurunkan resolusi selangkah saat HP tidak sanggup, lalu naik lagi saat sudah bisa. Langsung berlaku - tanpa restart."));
 
     GroupLabel(T("SCREEN SHAPE", "BENTUK LAYAR"), scale);
     if (ChoiceRow("16:9", cur.aspect == 0, scale) && cur.aspect != 0) {
@@ -1165,7 +1201,12 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     }
     if (ToggleRow(T("VIBRATE ON PRESS", "GETAR SAAT DITEKAN"), &cur.touch_vibrate))
       SaveBool("touch_vibrate", cur.touch_vibrate);
-    if (ToggleRow(T("MENU TOUCH", "SENTUH MENU"), &cur.menu_touch)) SaveBool("menu_touch", cur.menu_touch);
+    if (ToggleRow(T("MENU TOUCH", "SENTUH MENU"), &cur.menu_touch)) {
+      ApplyMenuTouchLive(s.menu_touch_was_on, cur.menu_touch);
+      SaveBool("menu_touch", cur.menu_touch);
+    }
+    Note("%s", T("Applies when the panel closes - no restart.",
+                 "Berlaku saat panel ditutup - tanpa restart."));
     Note("%s", T("Tap a menu item to pick it, tap it again to go in. Off: the touch controls show on the menus too.",
                  "Ketuk item menu untuk memilihnya, ketuk lagi untuk masuk. Mati: kontrol sentuh tampil di menu juga."));
   }
@@ -1194,6 +1235,41 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     if (s.storage_saves >= 0) Note(T("Saves: %d files", "Save: %d file"), s.storage_saves);
     Note("%s", T("Saves, mods, DLC and the game folder are all here. This page only shows them; it changes nothing.",
                  "Save, mod, DLC, dan folder game semuanya di sini. Halaman ini hanya menampilkan; tidak mengubah apa-apa."));
+  }
+
+  // CHEATS: one toggle per cheat, applied at once (no restart) through the live switches in src/cheats.h. The
+  // tick (src/cheats_tick.h) only touches a live match, so flipping a toggle in the menus does nothing until the bell.
+  void DrawCheats(State& s, float scale) {
+    Values& cur = s.cur;
+    const bool ind = cur.language == 16;
+    auto T = [&](const char* en, const char* id) { return ind ? id : en; };
+    SectionTitle(T("CHEATS", "CHEAT"), scale);
+    Note("%s", T("Applies at once - no restart. Only in a match: a win with a cheat on still counts in Universe and career saves.",
+                 "Langsung berlaku - tanpa restart. Hanya saat bertanding: kemenangan dengan cheat aktif tetap tercatat di save Universe dan karier."));
+    if (ToggleRow(T("INFINITE FINISHER", "FINISHER TAK TERBATAS"), &cur.cheat_inf_finisher)) {
+      wwe2k14::cheats::SetInfFinisher(cur.cheat_inf_finisher);
+      SaveBool("cheat_inf_finisher", cur.cheat_inf_finisher);
+    }
+    Note("%s", T("Your finisher stock stays at 3, so a finisher is always stored. It still needs its opening in the match.",
+                 "Stok finisher kamu tetap 3, jadi finisher selalu tersimpan. Finisher tetap butuh momen yang tepat di pertandingan."));
+    if (ToggleRow(T("INFINITE SIGNATURE", "SIGNATURE TAK TERBATAS"), &cur.cheat_inf_signature)) {
+      wwe2k14::cheats::SetInfSignature(cur.cheat_inf_signature);
+      SaveBool("cheat_inf_signature", cur.cheat_inf_signature);
+    }
+    Note("%s", T("Your momentum meter stays full, so your signature is always ready.",
+                 "Meter momentum kamu tetap penuh, jadi signature selalu siap."));
+    if (ToggleRow(T("CPU PASSIVE", "CPU PASIF"), &cur.cheat_cpu_passive)) {
+      wwe2k14::cheats::SetCpuPassive(cur.cheat_cpu_passive);
+      SaveBool("cheat_cpu_passive", cur.cheat_cpu_passive);
+    }
+    Note("%s", T("The CPU wrestlers stop and stand still. Turn it off to let them fight again.",
+                 "Pegulat CPU berhenti dan diam. Matikan untuk membiarkan mereka bertarung lagi."));
+    if (ToggleRow(T("OMG RING BREAK", "OMG RING BREAK"), &cur.cheat_omg_ring)) {
+      wwe2k14::cheats::SetOmgRing(cur.cheat_omg_ring);
+      SaveBool("cheat_omg_ring", cur.cheat_omg_ring);
+    }
+    Note("%s", T("Arms the OMG ring break for your wrestler when the game allows it. Only super heavyweights can break the ring, and it costs 3 finisher stock.",
+                 "Mengaktifkan OMG ring break untuk pegulatmu saat game mengizinkannya. Hanya super heavyweight yang bisa menghancurkan ring, dan biayanya 3 stok finisher."));
   }
 
   void DrawFooter(State& s, float scale) {

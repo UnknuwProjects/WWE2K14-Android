@@ -1042,7 +1042,8 @@ class App {
 
   // A restart-required setting changed since this launch started (work/ui-inventory.md §9: everything the launcher
   // passes as a start flag and nothing re-reads). The texture filter and the performance overlay are not in the
-  // list: they apply live, so changing them alone never asks for a restart.
+  // list: they apply live, so changing them alone never asks for a restart. Check for updates is not in the list
+  // either: it is the launcher's own, and turning it on checks at once (the toggle calls CheckUpdate itself).
   bool RestartSettingsChanged() const {
     const Settings& a = launch_settings_;
     const Settings& b = s_;
@@ -1054,7 +1055,7 @@ class App {
            a.dlc != b.dlc || a.dlc_off != b.dlc_off || a.superstars != b.superstars || a.music != b.music ||
            a.permanent_blood != b.permanent_blood || a.menu_touch != b.menu_touch ||
            a.touch_mode != b.touch_mode || a.touch_size != b.touch_size || a.touch_opacity != b.touch_opacity ||
-           a.touch_vibrate != b.touch_vibrate || a.check_updates != b.check_updates;
+           a.touch_vibrate != b.touch_vibrate || a.text_probe != b.text_probe;
   }
 
   // The play scene's width: 1280 at 16:9, wider in fill mode (Shape keeps it even, wide_frame.h).
@@ -3092,8 +3093,8 @@ class App {
     // there), and it only works once game files are known.
     if (Button(T("USE GAME FOLDER", "PAKAI FOLDER GAME"), can && game_ok_)) ChangeFolder("default");
     if (Button(T("CHOOSE A FOLDER...", "PILIH FOLDER..."), can)) ChangeFolder("pick");
-    Note(T("A chosen folder gets a WWE 2K14 folder of its own inside it: nothing else in it is touched.",
-           "Folder yang dipilih mendapat folder WWE 2K14 sendiri di dalamnya: tidak ada yang lain di dalamnya yang disentuh."));  // (S113 review: UserFolder.rootFor)
+    Note(T("A chosen folder gets a WWE 2K14 folder of its own inside it, unless it is the game folder, which is the home itself. Nothing else in it is touched.",
+           "Folder yang dipilih mendapat folder WWE 2K14 sendiri di dalamnya, kecuali kalau itu folder game, yang memang jadi rumahnya. Tidak ada yang lain di dalamnya yang disentuh."));  // (S113 review: UserFolder.rootFor)
   }
   void ChangeFolder(const char* how) {
     if (TronsBlock("Moving your files", "Memindahkan file kamu")) return;
@@ -3352,6 +3353,13 @@ class App {
     if (Toggle(T("Pin the bar", "Kunci bar"), s_.perf_pinned,
                T("Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere.",
                  "Dikunci: bar diam dan tidak menerima sentuhan. Tidak dikunci: seret ke mana saja.")))
+      Save();
+    GroupTitle(T("DIAGNOSTICS", "DIAGNOSTIK"));
+    if (Toggle(T("Log game text lookups", "Lacak teks game"), s_.text_probe,
+               T("Writes every text id the game fetches to the game log. Turn it on, play one match, then send the "
+                 "logs: a screen that stays in English names the reader.",
+                 "Menulis setiap id teks yang diambil game ke log game. Nyalakan, mainkan satu pertandingan, lalu kirim "
+                 "log: layar yang tetap berbahasa Inggris akan menunjukkan pembacanya.")))
       Save();
     GroupTitle(T("UPDATES", "UPDATE"));
     if (Toggle(T("Check for updates", "Periksa update"), s_.check_updates, T("Asks GitHub when the app opens", "Bertanya ke GitHub saat aplikasi dibuka"))) {

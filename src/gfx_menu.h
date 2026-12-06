@@ -85,6 +85,8 @@ REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_probe_text);
 
 REX_EXTERN(__imp__sub_822563F8);
 REX_EXTERN(__imp__sub_82256510);
+REX_EXTERN(__imp__sub_82256700);
+REX_EXTERN(__imp__sub_822567F8);
 REX_EXTERN(__imp__sub_83424808);
 REX_EXTERN(__imp__sub_82B1B0C0);
 REX_EXTERN(__imp__sub_82B1B138);
@@ -1116,6 +1118,57 @@ REX_HOOK_RAW(sub_82256510) {
     if (!g_text_seen.insert(id).second) return;
   }
   REXLOG_INFO("[wwe2k14][gfxmenu] direct text id {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
+              GuestStr(base, ctx.r3.u32), lr, Frame());
+}
+
+// The other two members of the same getter family (src\importer\attire_card.h: the three direct getters that
+// look a text up with the 50000 bank's key). v0.6.5 hooked only sub_82256510, and the loading tip still shows
+// English while its ids (4081, 4090) sit in the translation file and the payload loads - so the tip comes
+// through neither 822563F8 nor 82256510, and one of these two is the remaining reader. They answer the same
+// way: the Indonesian text for an id in the file, the original for anything else. The probe tag names the
+// getter, so a traced run shows which one read the tip.
+REX_HOOK_RAW(sub_82256700) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  if (wwe2k14::indonesian_strings::Enabled()) {  // Indonesian (user_language 16) from the translation file
+    if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
+      if (const uint32_t guest = IndonesianTextFor(id, *s)) {
+        ctx.r3.u64 = guest;
+        if (wwe2k14::screen_text::Enabled()) wwe2k14::screen_text::Note(id, GuestStr(base, guest, 120));
+        return;
+      }
+    }
+  }
+  __imp__sub_82256700(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe_text_all)) {
+    std::lock_guard<std::mutex> lock(g_text_mutex);
+    if (!g_text_seen.insert(id).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][gfxmenu] direct text id 82256700 {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
+              GuestStr(base, ctx.r3.u32), lr, Frame());
+}
+
+// Same as above, for the third member of the family.
+REX_HOOK_RAW(sub_822567F8) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  if (wwe2k14::indonesian_strings::Enabled()) {  // Indonesian (user_language 16) from the translation file
+    if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
+      if (const uint32_t guest = IndonesianTextFor(id, *s)) {
+        ctx.r3.u64 = guest;
+        if (wwe2k14::screen_text::Enabled()) wwe2k14::screen_text::Note(id, GuestStr(base, guest, 120));
+        return;
+      }
+    }
+  }
+  __imp__sub_822567F8(ctx, base);
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
+  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe_text_all)) {
+    std::lock_guard<std::mutex> lock(g_text_mutex);
+    if (!g_text_seen.insert(id).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][gfxmenu] direct text id 822567F8 {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
               GuestStr(base, ctx.r3.u32), lr, Frame());
 }
 

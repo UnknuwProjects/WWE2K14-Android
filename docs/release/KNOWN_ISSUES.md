@@ -76,7 +76,7 @@
 - Phones (v0.5.0): your saves, mods and user files move to a WWE 2K14 folder on the phone's storage (0/WWE2K14, or a folder you pick) on the first start of this
   version. Checked on my own phone; to be safe, keep a copy of your saves before updating, and send a report if anything is missing afterwards.
   (Later versions moved the files back: your saves, mods, DLC, game folder and photos live in the game folder, next to the game files, and every
-  log lives in the game folder's logs/ subfolder.)
+  log lives in the game folder's logs/ subfolder. A files folder picked long ago that is not the game folder moves into the game folder once, and the old folder goes away when it is empty.)
 - Phones with Mali graphics (Mali-G610, realme / MediaTek Mali-G57): a black screen from boot on graphics drivers r38 to r44. v0.5.2.1 sets
   the drawing state the way v0.4.5 did on every Mali phone (Arm's own recommended way); not confirmed on such a phone yet. If it
   still happens, please send the report zip (it records the screen setup).

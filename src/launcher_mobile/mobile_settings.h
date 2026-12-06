@@ -154,8 +154,17 @@ struct Settings {
   // menus with the touch controls hidden there (a corner icon brings them back); off = --wwe2k14_menu_touch=false (the controls show everywhere).
   bool menu_touch = true;
   bool check_updates = true;
+  // The text probe (LOG DAN UPDATE's "Lacak teks game"): log every text id the game fetches, so a screen that
+  // stays in English names the getter that read it. Off by default; the game only takes it as start flags.
+  bool text_probe = false;
   // Session 73: dynamic resolution (src\dynamic_res.h): a step smaller while the phone cannot keep up.
   bool dynamic_res = true;
+  // CHEATS tab (the in-game panel's CHEATS tab, src/cheats_tick.h): all off by default. The launcher passes
+  // them as --wwe2k14_cheat_* flags and the panel's toggles write the same keys, so one side never drops the other's.
+  bool cheat_inf_finisher = false;
+  bool cheat_inf_signature = false;
+  bool cheat_cpu_passive = false;
+  bool cheat_omg_ring = false;
   // Session 94 (Jarrod): PERFORMANCE MODE, SAFE SHADERS and BIG CORES are gone (old files still load; the keys are ignored).
   // Session 73 (Jarrod's ideas 1, 2, 4 of the fourth ten): Snapdragon Game Super Resolution 1 from the game's picture
   // to the screen (SDK present_effect=sgsr) instead of a plain stretch; PERFORMANCE MODE (the scene drawn at 540p at
@@ -242,9 +251,14 @@ inline Settings LoadSettings(const fs::path& p) {
     Get(j, "touch_opacity", s.touch_opacity), Get(j, "touch_vibrate", s.touch_vibrate);
     Get(j, "menu_touch", s.menu_touch);  // S114 PADVIS (a missing key = on)
     Get(j, "check_updates", s.check_updates);
+    Get(j, "text_probe", s.text_probe);
     Get(j, "driver", s.driver);
     Get(j, "drivers_ok", s.drivers_ok), Get(j, "drivers_bad", s.drivers_bad);
     Get(j, "dynamic_res", s.dynamic_res);
+    Get(j, "cheat_inf_finisher", s.cheat_inf_finisher);  // CHEATS tab (a missing key = off)
+    Get(j, "cheat_inf_signature", s.cheat_inf_signature);
+    Get(j, "cheat_cpu_passive", s.cheat_cpu_passive);
+    Get(j, "cheat_omg_ring", s.cheat_omg_ring);
     Get(j, "sgsr", s.sgsr), Get(j, "fast_shaders", s.fast_shaders);
     Get(j, "perf_overlay", s.perf_overlay);
     Get(j, "perf_meters", s.perf_meters);
@@ -333,8 +347,12 @@ inline bool SaveSettings(const fs::path& p, const Settings& s) {
                             {"touch_mode", s.touch_mode},       {"touch_size", s.touch_size},
                             {"touch_opacity", s.touch_opacity}, {"touch_vibrate", s.touch_vibrate},
                            {"menu_touch", s.menu_touch},
-                            {"check_updates", s.check_updates}, {"driver", s.driver},
+                            {"check_updates", s.check_updates}, {"text_probe", s.text_probe}, {"driver", s.driver},
                             {"dynamic_res", s.dynamic_res},     {"sgsr", s.sgsr},
+                            {"cheat_inf_finisher", s.cheat_inf_finisher},  // CHEATS tab (the launcher's save keeps the panel's keys)
+                            {"cheat_inf_signature", s.cheat_inf_signature},
+                            {"cheat_cpu_passive", s.cheat_cpu_passive},
+                            {"cheat_omg_ring", s.cheat_omg_ring},
                             {"fast_shaders", s.fast_shaders},
                             {"drivers_ok", s.drivers_ok},       {"drivers_bad", s.drivers_bad},
                             {"perf_overlay", s.perf_overlay},   {"perf_meters", s.perf_meters}, {"perf_pinned", s.perf_pinned},
@@ -506,10 +524,22 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
   // The Indonesian translation file (IndonesianPayloadPath in mobile_main.cpp): the game reads its Indonesian
   // from this host path, so the game files stay untouched and a disc image works too.
   if (!c.indonesian_strings.empty()) f.push_back("--wwe2k14_indonesian_strings=" + c.indonesian_strings);
+  // The text probe (LOG DAN UPDATE's "Lacak teks game", s.text_probe): log every text id the game fetches, so
+  // a screen that stays in English names the getter that read it. Only the two probe cvars, in the deduped
+  // form: one line per id, not one per fetch.
+  if (s.text_probe) {
+    f.push_back("--wwe2k14_gfxmenu_probe=true");
+    f.push_back("--wwe2k14_gfxmenu_probe_text=true");
+  }
   // Session 73's dynamic resolution (src\dynamic_res.h): a step smaller while the phone cannot keep up.
   // Restored in v0.6.2 at the player's request: Session 100 removed it (Jarrod 2026-11-11: "should be removed"),
   // but the GPU stretches in the match logs get no relief without it. On = the flag, off = not sent (the game's default is off).
   if (s.dynamic_res) f.push_back("--wwe2k14_dynamic_res=true");
+  // CHEATS tab (src/cheats_tick.h): the toggles as flags, so a toggle picked last run is already on when the game starts.
+  if (s.cheat_inf_finisher) f.push_back("--wwe2k14_cheat_inf_finisher=true");
+  if (s.cheat_inf_signature) f.push_back("--wwe2k14_cheat_inf_signature=true");
+  if (s.cheat_cpu_passive) f.push_back("--wwe2k14_cheat_cpu_passive=true");
+  if (s.cheat_omg_ring) f.push_back("--wwe2k14_cheat_omg_ring=true");
   if (s.perf_overlay) f.push_back("--wwe2k14_perf_overlay=" + std::to_string(s.perf_overlay));  // Session 80
   // The bar's meters, pin and position (src\perf_overlay.h): only what differs from the defaults is sent.
   if (s.perf_meters != 511) f.push_back("--wwe2k14_perf_meters=" + std::to_string(s.perf_meters));

@@ -17,9 +17,12 @@
 // Every meter is its own toggle (--wwe2k14_perf_meters, one bit each, default all on; OFF = all off, LIGHT/VERBOSE
 // = the saved selection; the graph is not a bit - VERBOSE is the graph). A meter the OS will not give a normal app
 // shows "--", never a made-up number: the GPU time is the renderer's own timestamp (rdr::g_gpu_last_us, "--" when
-// timestamps are off), the CPU % is /proc/stat, the RAM % is /proc/meminfo, the power is the battery's current_now
-// x voltage_now, the CPU temperature is the best readable thermal zone. See work/fps-hud-study.md for where each
-// number comes from and what it does on a Mali-G68 MC4 phone.
+// timestamps are off); the CPU % is /proc/stat, or the clocks against their maximums where newer Android keeps
+// /proc/stat from apps (a frequency ratio, not a load share - the two are never mixed up in the code); the RAM %
+// is the ActivityManager's number, pushed in from Java, or /proc/meminfo; the power is the BatteryManager's
+// current_now x the broadcast voltage, pushed in from Java, or the battery's current_now x voltage_now; the CPU
+// temperature is the best readable thermal zone. See work/fps-hud-study.md for where each number comes from and
+// what it does on a Mali-G68 MC4 phone.
 //
 // The bar is draggable while unpinned and pinned by default: pinned it cannot be grabbed or tapped at all (NoMove
 // + NoInputs, so touches pass through to the game exactly as when the overlay is off); unpinned, drag it by the bar
@@ -38,7 +41,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <cctype>
+#include <climits>  // INT_MIN, for the battery temperature's "no value yet" sentinel
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -62,6 +67,7 @@
 
 #if defined(__ANDROID__)
 #include <jni.h>
+#include <unistd.h>  // sysconf, for the CPU clocks fallback below
 #endif
 
 REXCVAR_DECLARE(int32_t, wwe2k14_perf_overlay);
@@ -78,6 +84,8 @@ struct Data {
   std::array<std::atomic<float>, kHistory> ms{};  // a ring of the game's frame times
   std::atomic<uint32_t> next{0};                   // frames pushed so far
   std::atomic<int> battery_tenths{INT_MIN};        // Android: the battery's temperature, tenths of a degree C
+  std::atomic<int> ram_pct{-1};                    // Java: ActivityManager used %, -1 = no value yet
+  std::atomic<int> power_mw{-1};                   // Java: BatteryManager watts in mW, -1 = no value yet
 };
 
 inline Data& D() {
@@ -130,15 +138,30 @@ inline bool HudHitPhysical(float x, float y, float phys_w, float phys_h) {
 // read). Refreshed at most once a second, never per frame. Anything unreadable stays "no value" and its
 // meter shows "--": a missing number is honest, a made-up one is not.
 struct DeviceStats {
-  bool have_cpu = false;       // CPU % from /proc/stat
+  bool have_cpu = false;       // CPU % from /proc/stat, or the clocks fallback below
   double cpu_pct = 0.0;
-  bool have_ram = false;       // RAM used % from /proc/meminfo
+  bool have_ram = false;       // RAM used % from Java (ActivityManager) or /proc/meminfo
   double ram_pct = 0.0;
-  bool have_power = false;     // watts from current_now x voltage_now (or power_now)
+  bool have_power = false;     // watts from Java (BatteryManager) or current_now x voltage_now (or power_now)
   double watts = 0.0;
   bool have_cpu_temp = false;  // degrees C from the best readable thermal zone
   double cpu_temp_c = 0.0;
 };
+
+// One line in the log, once, so the next logs zip names the failing step
+// instead of guessing: what each reader found (or why it found nothing).
+// Filled by the readers below; RefreshStats prints it on the first refresh.
+struct Diag {
+  std::string cpu = "not-run";
+  std::string ram = "not-run";
+  std::string power = "not-run";
+  std::string cputemp = "not-run";
+};
+
+inline Diag& DiagState() {
+  static Diag d;
+  return d;
+}
 
 namespace detail {
 
@@ -156,52 +179,116 @@ inline bool Readable(const char* path) {
   return ReadLine(path, buf, sizeof(buf));
 }
 
-// The CPU %: /proc/stat's "cpu" line, the delta of (total - idle) / total between two samples (Winlator's
-// CPUStatus). No number until the second sample: the first refresh only stores the baseline.
-inline void ReadCpu(DeviceStats& s) {
-  static uint64_t prev_total = 0, prev_idle = 0;
-  static bool have_prev = false;
-  char buf[256];
-  if (!ReadLine("/proc/stat", buf, sizeof(buf))) return;
-  uint64_t user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0;
-  if (std::sscanf(buf, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &user, &nice, &system, &idle, &iowait,
-                  &irq, &softirq, &steal) < 4)
-    return;
-  const uint64_t total = user + nice + system + idle + iowait + irq + softirq + steal;
-  const uint64_t idle_all = idle + iowait;
-  if (have_prev && total > prev_total) {
-    const uint64_t d_total = total - prev_total, d_idle = idle_all - prev_idle;
-    if (d_idle <= d_total) {  // a counter that went backwards is a bad sample, not a negative load
-      s.cpu_pct = 100.0 * double(d_total - d_idle) / double(d_total);
-      s.have_cpu = true;
+// The CPU % from the clocks: the average current clock against the top clock, over the cores that answer
+// (Winlator's CPUStatus fallback; THPS4's readCpuLoad). Only used when /proc/stat gives nothing: a
+// frequency ratio is not a load share, and the two are never mixed - /proc/stat wins whenever it reads.
+inline void ReadCpuClocks(DeviceStats& s) {
+  unsigned long long cur = 0, max = 0;
+  const long cores = sysconf(_SC_NPROCESSORS_ONLN);
+  if (cores <= 0 || cores > 64) return;
+  char path[128], buf[32];
+  for (long cpu = 0; cpu < cores; ++cpu) {
+    std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%ld/cpufreq/scaling_cur_freq", cpu);
+    if (!ReadLine(path, buf, sizeof(buf))) continue;
+    const unsigned long long c = std::strtoull(buf, nullptr, 10);
+    std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%ld/cpufreq/cpuinfo_max_freq", cpu);
+    if (!ReadLine(path, buf, sizeof(buf))) continue;
+    const unsigned long long m = std::strtoull(buf, nullptr, 10);
+    if (c > 0 && m > 0) {
+      cur += c;
+      max += m;
     }
   }
-  prev_total = total;
-  prev_idle = idle_all;
-  have_prev = true;
+  if (max == 0) return;
+  s.cpu_pct = 100.0 * double(cur) / double(max);
+  s.have_cpu = true;
+  DiagState().cpu = "clocks";
 }
 
-// The RAM %: /proc/meminfo's MemTotal and MemAvailable (used = total - available, as Winlator does).
+// The CPU %: /proc/stat's "cpu" line, the delta of (total - idle) / total between two samples (Winlator's
+// CPUStatus). No number until the second sample: the first refresh only stores the baseline. Where newer
+// Android keeps /proc/stat from apps (SELinux: the untrusted_app domain has no read on it, so fopen fails
+// here and in perf_sys.h's ReadRaw alike), the clocks above answer instead.
+inline void ReadCpu(DeviceStats& s) {
+  static unsigned long long prev_total = 0, prev_idle = 0;  // %llu matches unsigned long long
+  static bool have_prev = false;                            // (uint64_t is unsigned long on LP64)
+  char buf[256];
+  if (ReadLine("/proc/stat", buf, sizeof(buf))) {
+    unsigned long long user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0;
+    if (std::sscanf(buf, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &user, &nice, &system, &idle, &iowait,
+                    &irq, &softirq, &steal) >= 4) {
+      const unsigned long long total = user + nice + system + idle + iowait + irq + softirq + steal;
+      const unsigned long long idle_all = idle + iowait;
+      if (have_prev && total > prev_total) {
+        const unsigned long long d_total = total - prev_total, d_idle = idle_all - prev_idle;
+        if (d_idle <= d_total) {  // a counter that went backwards is a bad sample, not a negative load
+          s.cpu_pct = 100.0 * double(d_total - d_idle) / double(d_total);
+          s.have_cpu = true;
+          DiagState().cpu = "stat";
+          prev_total = total;
+          prev_idle = idle_all;
+          return;
+        }
+      }
+      if (!have_prev) DiagState().cpu = "stat-baseline";
+      prev_total = total;
+      prev_idle = idle_all;
+      have_prev = true;
+    } else {
+      DiagState().cpu = "stat-unparsable";
+    }
+  } else {
+    DiagState().cpu = std::string("stat-denied: ") + std::strerror(errno);
+  }
+  // /proc/stat gave nothing (denied, unparsable, or the first sample): the clocks.
+  ReadCpuClocks(s);
+}
+
+// The RAM %: the ActivityManager's number, pushed in from Java (GameActivity: the official API, which answers
+// on every phone), or /proc/meminfo's MemTotal and MemAvailable (used = total - available, as Winlator does).
 inline void ReadRam(DeviceStats& s) {
+  const int pushed = D().ram_pct.load(std::memory_order_relaxed);
+  if (pushed >= 0 && pushed <= 100) {
+    s.ram_pct = double(pushed);
+    s.have_ram = true;
+    DiagState().ram = "java";
+    return;
+  }
   std::FILE* f = std::fopen("/proc/meminfo", "r");
-  if (!f) return;
-  uint64_t total = 0, avail = 0;
+  if (!f) {
+    DiagState().ram = std::string("meminfo-denied: ") + std::strerror(errno);
+    return;
+  }
+  unsigned long long total = 0, avail = 0;  // %llu matches unsigned long long (see ReadCpu)
   char buf[256];
   while (std::fgets(buf, int(sizeof(buf)), f)) {
     if (std::sscanf(buf, "MemTotal: %llu kB", &total) == 1) continue;
     if (std::sscanf(buf, "MemAvailable: %llu kB", &avail) == 1) continue;
   }
   std::fclose(f);
-  if (total == 0 || avail == 0 || avail > total) return;  // no MemAvailable line: no value, not 100%
+  if (total == 0 || avail == 0 || avail > total) {  // no MemAvailable line: no value, not 100%
+    DiagState().ram = "meminfo-no-lines";
+    return;
+  }
   s.ram_pct = 100.0 * double(total - avail) / double(total);
   s.have_ram = true;
+  DiagState().ram = "meminfo";
 }
 
-// The power (W): the battery's current_now x voltage_now, from battery, bms or main (Winlator's order);
-// power_now, when the phone exposes it, is read straight. The paths are probed once and kept: a phone
-// either exposes them or it does not. A current under 1 mA reads as no value: a phone at idle still draws
-// hundreds of mA, so a live node never sits at zero.
+// The power (W): the BatteryManager's current_now x the broadcast voltage, pushed in from Java
+// (GameActivity: the official API, which answers even where sysfs does not), or the battery's
+// current_now x voltage_now from sysfs, battery, bms or main (Winlator's order); power_now, when the
+// phone exposes it, is read straight. The paths are probed once and kept: a phone either exposes them
+// or it does not. A current under 1 mA reads as no value: a phone at idle still draws hundreds of mA,
+// so a live node never sits at zero.
 inline void ReadPower(DeviceStats& s) {
+  const int mw = D().power_mw.load(std::memory_order_relaxed);
+  if (mw >= 0) {
+    s.watts = double(mw) / 1000.0;
+    s.have_power = true;
+    DiagState().power = "java";
+    return;
+  }
   static std::string current_path, voltage_path, power_path;
   static bool probed = false;
   if (!probed) {
@@ -223,11 +310,15 @@ inline void ReadPower(DeviceStats& s) {
     if (uw > 0.0) {
       s.watts = uw / 1e6;
       s.have_power = true;
+      DiagState().power = "sysfs-power_now";
       return;
     }
     // A zero power_now is a dead node, not zero watts: fall through to current x voltage.
   }
-  if (current_path.empty() || voltage_path.empty()) return;
+  if (current_path.empty() || voltage_path.empty()) {
+    DiagState().power = "sysfs-none";
+    return;
+  }
   if (!ReadLine(current_path.c_str(), buf, sizeof(buf))) return;
   const double ua = std::fabs(std::atof(buf));
   if (!ReadLine(voltage_path.c_str(), buf, sizeof(buf))) return;
@@ -235,45 +326,62 @@ inline void ReadPower(DeviceStats& s) {
   if (ua < 1000.0 || uv <= 0.0) return;  // not live: no value, not zero watts
   s.watts = ua * uv / 1e12;
   s.have_power = true;
+  DiagState().power = "sysfs";
 }
 
 // The CPU temperature: the best readable thermal zone, ranked by type (Winlator's CPUStatus order:
 // cpu-silicon first, then cpu-0, the cpu clusters, the SoC sensors; gpu zones are skipped outright).
-// The zone is picked once and kept; the value is millidegrees, sane only between 1 and 150 C.
+// Every readable CPU-like zone is kept, best first, and each is tried in turn: a zone that stops
+// answering falls through to the next instead of leaving the meter blank (THPS4's findCpuZones).
+// Both roots are searched (/sys/class/thermal and /sys/devices/virtual/thermal). The value is
+// millidegrees, sane only between 1 and 150 C.
 inline void ReadCpuTemp(DeviceStats& s) {
-  static std::string temp_path;
+  static std::vector<std::string> temp_paths;  // readable CPU-like zones, best first
   static bool probed = false;
   if (!probed) {
     probed = true;
-    int best_rank = 100;
-    for (int i = 0; i < 64; ++i) {
-      char type_path[96], temp[96], type[64];
-      std::snprintf(type_path, sizeof(type_path), "/sys/class/thermal/thermal_zone%d/type", i);
-      if (!ReadLine(type_path, type, sizeof(type))) continue;
-      if (std::strstr(type, "gpu")) continue;
-      int rank = 100;
-      if (std::strstr(type, "cpu-silicon")) rank = 0;
-      else if (std::strstr(type, "cpu-0")) rank = 1;
-      else if (std::strstr(type, "cpuss") || std::strstr(type, "mtktscpu") || std::strstr(type, "cpu")) rank = 2;
-      else if (std::strstr(type, "s5p-tmu")) rank = 3;
-      else if (std::strstr(type, "soc")) rank = 4;
-      else if (std::strstr(type, "cputop") || std::strstr(type, "tsens")) rank = 5;
-      else if (std::strstr(type, "cluster") || std::strstr(type, "big") || std::strstr(type, "little")) rank = 6;
-      else continue;
-      if (rank >= best_rank) continue;
-      std::snprintf(temp, sizeof(temp), "/sys/class/thermal/thermal_zone%d/temp", i);
-      if (!Readable(temp)) continue;
-      best_rank = rank;
-      temp_path = temp;
+    static const char* kRoots[] = {"/sys/class/thermal", "/sys/devices/virtual/thermal"};
+    std::vector<std::pair<int, std::string>> found;
+    for (const char* root : kRoots) {
+      for (int i = 0; i < 64; ++i) {
+        char type_path[128], temp[128], type[64];
+        std::snprintf(type_path, sizeof(type_path), "%s/thermal_zone%d/type", root, i);
+        if (!ReadLine(type_path, type, sizeof(type))) continue;
+        if (std::strstr(type, "gpu")) continue;
+        int rank = 100;
+        if (std::strstr(type, "cpu-silicon")) rank = 0;
+        else if (std::strstr(type, "cpu-0")) rank = 1;
+        else if (std::strstr(type, "cpuss") || std::strstr(type, "mtktscpu") || std::strstr(type, "cpu")) rank = 2;
+        else if (std::strstr(type, "s5p-tmu")) rank = 3;
+        else if (std::strstr(type, "soc")) rank = 4;
+        else if (std::strstr(type, "cputop") || std::strstr(type, "tsens")) rank = 5;
+        else if (std::strstr(type, "cluster") || std::strstr(type, "big") || std::strstr(type, "little")) rank = 6;
+        else continue;
+        std::snprintf(temp, sizeof(temp), "%s/thermal_zone%d/temp", root, i);
+        if (!Readable(temp)) continue;
+        found.push_back({rank, temp});
+      }
     }
+    std::sort(found.begin(), found.end(),
+              [](const std::pair<int, std::string>& a, const std::pair<int, std::string>& b) {
+                return a.first < b.first;
+              });
+    for (const auto& f : found) {
+      if (std::find(temp_paths.begin(), temp_paths.end(), f.second) == temp_paths.end())
+        temp_paths.push_back(f.second);
+    }
+    if (temp_paths.empty()) DiagState().cputemp = "no-readable-zone";
   }
-  if (temp_path.empty()) return;
   char buf[32];
-  if (!ReadLine(temp_path.c_str(), buf, sizeof(buf))) return;
-  const double c = std::atof(buf) / 1000.0;
-  if (c < 1.0 || c > 150.0) return;
-  s.cpu_temp_c = c;
-  s.have_cpu_temp = true;
+  for (const std::string& path : temp_paths) {
+    if (!ReadLine(path.c_str(), buf, sizeof(buf))) continue;
+    const double c = std::atof(buf) / 1000.0;
+    if (c < 1.0 || c > 150.0) continue;
+    s.cpu_temp_c = c;
+    s.have_cpu_temp = true;
+    DiagState().cputemp = path;
+    return;
+  }
 }
 
 // One refresh at most once a second; the first call only stores the CPU baseline.
@@ -286,6 +394,14 @@ inline void RefreshStats(DeviceStats& s) {
   ReadRam(s);
   ReadPower(s);
   ReadCpuTemp(s);
+  // Once: what each reader found, so the next logs zip names the failing step
+  // instead of guessing (v0.6.5 showed "--" for all four with no line saying why).
+  static bool said = false;
+  if (!said) {
+    said = true;
+    const Diag& d = DiagState();
+    REXLOG_INFO("[wwe2k14][perf] meters: cpu={} ram={} power={} cputemp={}", d.cpu, d.ram, d.power, d.cputemp);
+  }
 }
 
 }  // namespace detail
@@ -605,6 +721,17 @@ inline void Install(rex::ui::ImGuiDrawer* drawer, std::function<void(std::functi
 extern "C" JNIEXPORT void JNICALL Java_com_unknuw_wwe2k14_unofficial_GameActivity_nativeBatteryTemperature(JNIEnv*, jclass,
                                                                                                          jint tenths) {
   wwe2k14::perf_overlay::D().battery_tenths.store(int(tenths), std::memory_order_relaxed);
+}
+// GameActivity.java: the ActivityManager's used % (0-100) and the BatteryManager's watts in mW, pushed every
+// 2 s while the game runs. Java sends nothing when it has no value, so -1 here stays "no value yet".
+extern "C" JNIEXPORT void JNICALL Java_com_unknuw_wwe2k14_unofficial_GameActivity_nativeDeviceRam(JNIEnv*, jclass,
+                                                                                                 jint pct) {
+  if (pct >= 0 && pct <= 100)
+    wwe2k14::perf_overlay::D().ram_pct.store(int(pct), std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_unknuw_wwe2k14_unofficial_GameActivity_nativeDevicePower(JNIEnv*, jclass,
+                                                                                                  jint mw) {
+  if (mw >= 0) wwe2k14::perf_overlay::D().power_mw.store(int(mw), std::memory_order_relaxed);
 }
 // TouchOverlay.java: true when this touch starts on the bar while it is draggable (unpinned), so the pad
 // lets it fall through to the game surface and the bar can be dragged; false otherwise (pinned, off, or

@@ -46,7 +46,18 @@ class Controller {
   // a step is kept when the GPU got faster even if the picture still shows 33 ms frames (vblank quantised), and no step is taken
   // while the GPU is far under the frame budget (a CPU- or wait-bound frame is not helped by a smaller picture).
   void OnFrame(double ms, double gpu_ms = -1.0, double cpu_ms = -1.0) {
-    if (!REXCVAR_GET(wwe2k14_dynamic_res)) return;
+    if (!REXCVAR_GET(wwe2k14_dynamic_res)) {
+      // Turned off mid-run (the in-game panel's live toggle, ingame_panel.h ApplyDynamicResLive): the step
+      // is given back here, or the picture would stay stepped down with nothing left to step it back up.
+      // Apply is a no-op at step 0, so this runs once per off-transition. The step down's own check goes
+      // with it: its subject no longer exists, and a stale one would hold off stepping for 30 s after the
+      // switch is turned back on.
+      if (active_ && step_ > 0) {
+        check_after_down_ = false;
+        Apply(0, window_frames_ ? window_used_ms_ / window_frames_ : Target());
+      }
+      return;
+    }
     if (!started_ && !Start()) return;
     const double target = Target();
     window_ms_ += ms;

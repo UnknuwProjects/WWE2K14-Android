@@ -5,6 +5,7 @@
 // 2026-10-28: "Quit after a confirm", back to the launcher).
 package com.unknuw.wwe2k14.unofficial;
 
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -111,6 +112,11 @@ public class GameActivity extends SDLActivity {
     // Session 95 (src/android_lifecycle.h): every in-game exit lands in the launcher. The game writes logs/exit_request.txt, this
     // activity polls for it, always, in every kind of run.
     private Handler exitHandler;
+
+    // The overlay's other readings (src/perf_overlay.h): the RAM % and the watts, pushed every 2 s while the game
+    // runs (THPS4's overlay-stats cadence). Both are official APIs, which answer on every phone - unlike the
+    // sysfs nodes the native readers fall back to.
+    private Handler statsHandler;
     private static final long EXIT_POLL_MS = 400;
 
     @Override
@@ -244,12 +250,47 @@ public class GameActivity extends SDLActivity {
             }
         };
         registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        statsHandler = new Handler(Looper.getMainLooper());
+        statsHandler.postDelayed(this::pushDeviceStats, 2000);
+    }
+
+    // Every 2 s while the game runs: the RAM % from ActivityManager and the watts from BatteryManager's
+    // current_now x the broadcast voltage. A property the phone does not implement comes back MIN_VALUE
+    // or 0 and nothing is pushed for it: the meter keeps showing "--" instead of a made-up number.
+    private void pushDeviceStats() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(info);
+                if (info.totalMem > 0) {
+                    int pct = (int) ((info.totalMem - info.availMem) * 100 / info.totalMem);
+                    if (pct >= 0 && pct <= 100) nativeDeviceRam(pct);
+                }
+            }
+            BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+            Intent intent = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bm != null && intent != null) {
+                int ua = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+                int mv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
+                if (ua != Integer.MIN_VALUE && ua != 0 && mv > 0) {
+                    long mw = Math.abs((long) ua) * mv / 1000000L;
+                    if (mw >= 0 && mw <= Integer.MAX_VALUE) nativeDevicePower((int) mw);
+                }
+            }
+        } catch (Exception e) {
+            // (No value this round: the next push tries again.)
+        } catch (UnsatisfiedLinkError e) {
+            // (The game's library not loaded yet: the next push tries again.)
+        }
+        if (statsHandler != null) statsHandler.postDelayed(this::pushDeviceStats, 2000);
     }
 
     @Override
     protected void onDestroy() {
         if (precompileHandler != null) precompileHandler.removeCallbacksAndMessages(null);
         if (exitHandler != null) exitHandler.removeCallbacksAndMessages(null);
+        if (statsHandler != null) statsHandler.removeCallbacksAndMessages(null);
         if (tronHandler != null) tronHandler.removeCallbacksAndMessages(null);
         if (batteryReceiver != null) {
             try {
@@ -778,6 +819,10 @@ public class GameActivity extends SDLActivity {
 
     // Session 80: the battery's temperature in tenths of a degree C (src/perf_overlay.h).
     private static native void nativeBatteryTemperature(int tenths);
+
+    // The overlay's RAM % (0-100) and power (mW) from the official APIs (src/perf_overlay.h).
+    private static native void nativeDeviceRam(int pct);
+    private static native void nativeDevicePower(int mw);
 
     // v0.6.0: true once when the settings panel's RESTART button was pressed (src/launcher_mobile/ingame_panel.h).
     private static native boolean nativePanelRestartRequested();
