@@ -41,3 +41,24 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 # (except struct offsets) to a neighbouring twin, and by tiling exactly up to the next function:
 0x82F54510 = {} # 30 instr, twin of sub_82F559E0; unresolved target 0x82F54550 is its internal remove block
 0x82F55A58 = {} # 28 instr, twin of sub_82F544A0; unresolved target 0x82F55A94 is its internal remove block
+#
+# Run #30 link fix (2026-12-06): the v0.6.6 build failed at link time with 9 undefined
+# symbols because these functions are not .pdata starts, so codegen never added them
+# to its function graph and emitted no thunks for them. Each one is a real function
+# entry on this disc (prologue + body, with direct `bl` callers), but it sits inside
+# a .pdata entry's claimed range — or, for 0x825DB0C0, in a gap between .pdata
+# entries — so the `bl`-target discovery path never registered it either. Listing
+# them here makes codegen emit their thunks; the CI link is the proof.
+#
+# Situation director (cheats tab + director verbs):
+0x825F6D10 = {} # SetMeter: stores the meter value to [data+76]; 10 direct bl callers.
+0x825F9310 = {} # AddStock: 13 direct bl callers.
+0x825F6BF0 = {} # RemoveStock: 10 direct bl callers.
+0x825EBF68 = {} # TeamShared: 19 direct bl callers.
+0x82E27D58 = {} # SetComActive: two-instruction stub (stw r4,0x64(r3); blr); 1 direct bl caller.
+#
+# Reversal probe (Auto Reverse phone trace):
+0x8265A618 = {} # Interaction test; 46 direct bl callers.
+0x8253BEC8 = {} # Reversal-move starter; 68 direct bl callers.
+0x8253BE40 = {} # Reversal-move starter; 295 direct bl callers.
+0x825DB0C0 = {} # State match; 1 direct bl caller (at 0x8265A66C); sits in a gap, not in any .pdata entry.
