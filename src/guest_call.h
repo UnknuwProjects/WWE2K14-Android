@@ -27,7 +27,7 @@ struct Caller {
     ctx = saved;
     return r3;
   }
-  // lane 161: a call that also passes a float in f1 (the PowerPC float argument register; sub_825F6D10 does `fmr f31,f1`). Same save / restore.
+  // lane 161: a call that also passes a float in f1 (the PowerPC float argument register; sub_825F1F10 does `fmr f31,f1`). Same save / restore.
   uint32_t withf(void (*fn)(PPCContext&, uint8_t*), std::initializer_list<uint64_t> args, double f1) {
     ctx = saved;
     ctx.lr = 0;

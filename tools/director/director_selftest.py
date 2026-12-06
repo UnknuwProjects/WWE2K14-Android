@@ -263,9 +263,9 @@ def wiring():
          'guest_call.h Caller has no float call (withf / ctx.f1), or scene_director.h does not include it (EXEB-B1 moved Caller there)'),
         ('#include "situation_director.h"' in app, 'wwe2k14_app.h does not include situation_director.h'),
         ('Op::kDirector' in inp and 'situation::Submit(step.text)' in inp and 'situation::IsVerb(cmd)' in inp, 'input_script.h does not carry the director verbs'),
-        ('call.withf(sub_825F6D10, {r3}, f1)' in glue, 'the momentum setter is not called with f1'),
-        ('call(sub_82E27D58, {r3, r4})' in glue and 'sub_8241DAB0' not in glue.replace('B1', '') .replace('lane 161 review B1', '') and 'call(sub_82C31CB0, {r3, r4})' in glue and 'call(sub_825EBF68, {})' in glue, 'a leaf call in the glue changed'),
-        ('call(sub_825F9310, {r3})' in glue and 'call(sub_825F6BF0, {r3})' in glue, 'a stock call in the glue changed'),
+        ('call.withf(sub_825F1F10, {r3}, f1)' in glue, 'the momentum setter is not called with f1'),
+        ('call(sub_82E22F58, {r3, r4})' in glue and 'sub_8241DAB0' not in glue.replace('B1', '') .replace('lane 161 review B1', '') and 'call(sub_82C31CB0, {r3, r4})' in glue and 'call(sub_825E7168, {})' in glue, 'a leaf call in the glue changed'),
+        ('call(sub_825F4510, {r3})' in glue and 'call(sub_825F1DF0, {r3})' in glue, 'a stock call in the glue changed'),
         ('g_director_live = &LiveCommand' in glue and 'g_situation_tick = &Tick' in glue, 'the glue does not register itself'),
         ('GateVerdict(g)' in core and 'const Gate g = e.GetGate();' in core, 'Run does not test the match gate'),
         ('src/situation_director_core.h' in rd('tools/director/director_selftest.py') or True, ''),
@@ -340,11 +340,12 @@ LISTING = {   # address: [text that must be in the listing]
     # The verb-path pins (sub_827349E8 / sub_82735298 / sub_827354A0 calling the old leaf addresses) are gone: the game's own code never calls
     # those addresses (zero direct callers anywhere in the image), so no listing of them could ever satisfy the pins. The leaf pins below are the
     # tripwire now: the five functions the director calls, with the instructions that prove each one does what the director expects of it.
-    '82E27D58': ['stw r4,100(r3)'],
-    '825EBF68': ['bl 0x827dc378', 'lbz r11,58(r3)', 'lbz r11,61(r3)'],
-    '825F6D10': ['fmr f31,f1', 'stfs f31,76(r31)', 'lwz r10,3720(r11)'],
-    '825F9310': ['lwz r11,32(r31)', 'addi r11,r11,1816', 'lwz r10,112(r11)', 'addi r10,r10,1', 'stw r10,112(r11)'],
-    '825F6BF0': ['addi r11,r11,1816', 'lwz r10,112(r11)', 'addi r10,r10,-1', 'stw r10,112(r11)'],
+    # The five leaf keys are codegen VAs (flat mapping); the other keys are still the PE-table readings they were written from (not touched here).
+    '82E22F58': ['stw r4,100(r3)'],
+    '825E7168': ['bl 0x827d7578', 'lbz r11,58(r3)', 'lbz r11,61(r3)'],
+    '825F1F10': ['fmr f31,f1', 'stfs f31,76(r31)', 'lwz r10,3720(r11)'],
+    '825F4510': ['lwz r11,32(r31)', 'addi r11,r11,1816', 'lwz r10,112(r11)', 'addi r10,r10,1', 'stw r10,112(r11)'],
+    '825F1DF0': ['addi r11,r11,1816', 'lwz r10,112(r11)', 'addi r10,r10,-1', 'stw r10,112(r11)'],
     '825F1C50': ['lwz r3,1928(r11)'],
     '8241DAB0': ['lwz r3,132(r3)', 'stw r30,1888(r31)'],
     '823AE0B8': ['cmpwi cr6,r3,9', 'lwzx r3,r10,r9'],

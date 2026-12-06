@@ -4,7 +4,7 @@
 
 Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
 (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
-sub_8265A618 / sub_8253BEC8 / sub_8253BE40 / sub_825DB0C0 in src/*.h, in src/reversal_probe.h; every hook calls the original;
+sub_82655818 / sub_825370C8 / sub_82537040 in src/*.h, in src/reversal_probe.h; every hook calls the original;
 situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
 """
 import os
@@ -21,12 +21,10 @@ problems = []
 # (name, pattern, replacement): each must match exactly once in src/reversal_probe_core.h and make the unit FAIL
 PLANTS = [
     ('move_wrong', r'kReversalMove = 1250;', 'kReversalMove = 1251;'),
-    ('site1_wrong', r'kExecutorSite1 = 0x826049E4u;', 'kExecutorSite1 = 0x826049E0u;'),
-    ('site2_wrong', r'kExecutorSite2 = 0x82604B1Cu;', 'kExecutorSite2 = 0x82604B18u;'),
+    ('site1_wrong', r'kExecutorSite1 = 0x825FFBE4u;', 'kExecutorSite1 = 0x825FFBE0u;'),
+    ('site2_wrong', r'kExecutorSite2 = 0x825FFD1Cu;', 'kExecutorSite2 = 0x825FFD18u;'),
     ('site_filter_any', r'return lr == kExecutorSite1 \|\| lr == kExecutorSite2;', 'return true;'),
     ('move_filter_any', r'return move == kReversalMove;', 'return true;'),
-    ('match_filter_zero', r'return result != 0;', 'return true;'),
-    ('timer_wrong', r'kStateTimer = 30;', 'kStateTimer = 31;'),
 ]
 
 
@@ -90,21 +88,20 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_8265A618', 'sub_8253BEC8', 'sub_8253BE40', 'sub_825DB0C0'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 4, 'four hooks total in reversal_probe.h')
-        # the two direct hooks call the original by name; the two move-start hooks pass it to OnMoveStart, which calls it
-        for fn in ('sub_8265A618', 'sub_825DB0C0'):
+        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 3, 'three hooks total in reversal_probe.h')
+        # the interaction-test hook calls the original by name; the two move-start hooks pass it to OnMoveStart, which calls it
+        for fn in ('sub_82655818',):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
-        for fn in ('sub_8253BEC8', 'sub_8253BE40'):
+        for fn in ('sub_825370C8', 'sub_82537040'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
                   'the %s hook passes the original to OnMoveStart' % fn)
         check(len(re.findall(r'original\(ctx, base\);', hook)) == 2, 'OnMoveStart calls the original on both paths')
         director = read('src/situation_director.h')
         check(len(re.findall(r'#include "reversal_probe\.h"', director)) == 1,
               'situation_director.h includes reversal_probe.h (its one includer)')
-        check(hook.count('scenario::U32') + hook.count('scenario::U8') >= 2, 'the state-match hook reads the guest fields')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if problems:

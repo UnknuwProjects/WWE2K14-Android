@@ -380,6 +380,7 @@ class App {
     if (stars_job_) return true;  // Session 101 (review B1): the superstars build's bar moves, and its end starts the game / shows the card
     if (tp_playing_ || tp_thumb_wait_) return true;  // S114 TRONSPHONE: the TRONS card plays, or its picture is on the way
     if (scroll_.Moving()) return true;  // S112 SCROLLFEEL: a flung page moves on after the finger lifts
+    if (notes_scroll_.Moving() || log_scroll_.Moving()) return true;  // a flung notes box / log viewer moves on the same way
     if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0) return true;
     for (int k = ImGuiKey_GamepadStart; k <= ImGuiKey_GamepadRStickDown; ++k)
       if (ImGui::IsKeyDown(ImGuiKey(k))) return true;
@@ -866,7 +867,7 @@ class App {
     ImGui::SetCursorScreenPos(ImVec2(x0, band.h + D(8)));
     ImGui::BeginChild("##page", ImVec2(w, safe_max_.y - band.h - D(8) - bottom_bar), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoScrollbar);
-    if (scroll_reset_) ImGui::SetScrollY(test_.scroll), scroll_reset_ = false, scroll_.Stop();  // (a fling does not carry onto the next page)
+    if (scroll_reset_) ImGui::SetScrollY(test_.scroll), scroll_reset_ = false, scroll_.Stop(), notes_scroll_.Stop(), log_scroll_.Stop();  // (a fling does not carry onto the next page)
     TouchScroll();
     switch (page_) {
       case kGameFiles: GameFilesPage(); break;
@@ -1036,7 +1037,11 @@ class App {
   void TouchScroll() {
     // (true while a drag scrolls the page or the touch caught its fling, the lift frame included: the page's widgets neither tap nor
     // show their pressed look then, S112 LAUNCHOPT review)
-    drag_cancelled_ = kinetic::FingerScroll(scroll_, D(1), false, !slider_active_);
+    // The page must not claim a drag that started inside a scrollable child (the update-notes box, the log viewer): its hover test
+    // leaves child windows out, and it does not start while a child is being dragged — the drag belongs to the window it started in.
+    drag_cancelled_ = kinetic::FingerScroll(scroll_, D(1), false,
+                                            !slider_active_ && !notes_scroll_.dragging && !log_scroll_.dragging,
+                                            /*hover_child_windows=*/false);
     slider_active_ = false;
   }
 
@@ -3295,6 +3300,9 @@ class App {
     }
     if (log_view_on_) {
       ImGui::BeginChild("##logview", ImVec2(0, D(260)), ImGuiChildFlags_Borders);
+      // The log viewer scrolls by finger on its own: the page's TouchScroll never claims a drag that started here, and this box
+      // never claims one the page (or the notes box) is already dragging.
+      drag_cancelled_ |= kinetic::FingerScroll(log_scroll_, D(1), false, !scroll_.dragging && !notes_scroll_.dragging);
       ImGui::TextWrapped("%s", log_view_.empty() ? T("The launcher log is empty.", "Log launcher kosong.") : log_view_.c_str());
       ImGui::EndChild();
       Note(T("The launcher's own log, newest at the bottom. The game log goes in the report zip above.",
@@ -3375,6 +3383,9 @@ class App {
         ImGui::TextColored(kGood, T("New release: %s", "Rilis baru: %s"), (update_.name.empty() ? update_.tag : update_.name).c_str());
         if (!update_.notes.empty()) {
           ImGui::BeginChild("update_notes", ImVec2(0, D(260)), ImGuiChildFlags_Borders);
+          // The notes box scrolls by finger on its own: the page's TouchScroll never claims a drag that started here, and this box
+          // never claims one the page (or the log viewer) is already dragging.
+          drag_cancelled_ |= kinetic::FingerScroll(notes_scroll_, D(1), false, !scroll_.dragging && !log_scroll_.dragging);
           // The release body GitHub serves is HTML plus GitHub Markdown; ImGui renders neither, so the
           // note is flattened to plain prose first (ReleaseNotesPlainText) — otherwise the player reads
           // the tags themselves ("<p align=...>", "<code>", ...) instead of the note.
@@ -4695,6 +4706,7 @@ class App {
   ImVec2 safe_min_, safe_max_;
   bool drag_cancelled_ = false, slider_active_ = false;
   kinetic::WindowScroll scroll_;  // S112 SCROLLFEEL: the page's finger drag and fling (TouchScroll)
+  kinetic::WindowScroll notes_scroll_, log_scroll_;  // the update-notes box and the log viewer scroll by finger on their own
   uint64_t last_back_ = 0;
 
   std::string read_path_, address_, game_error_;

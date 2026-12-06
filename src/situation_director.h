@@ -1,10 +1,12 @@
 // wwe2k14 - the situation director's first verbs on the game thread (S101 lane 161, N4 first slice). The rule, the guards and the call plan are in
 // src/situation_director_core.h (compiled by tools/director/director_test.cpp against a fake game); this file is the glue: the owner tick, the live
 // channel's `!director ...`, the input script's queue, and the map from each Fn to the game's own leaf function.
+// Addresses below are codegen VAs (flat mapping: VA = image base + file offset) — the audit/fix round read them off the disc image through
+// its PE section table, which is 0x4E00 too high for .text, so each address here is that reading minus 0x4E00 (work/v067-readdress-report.md).
 //
-//   !director passive SLOT|all on|off      sub_82E27D58([char+3088], 0) = the game's own verb 513 (no pad-record call: lane 161 review B1)
-//   !director momentum SLOT PCT            sub_825F6D10(data, f1 = PCT * 0.01)          = verb 602
-//   !director stock SLOT N                 sub_825F9310(data) / sub_825F6BF0(data), N - was times  = verb 605
+//   !director passive SLOT|all on|off      sub_82E22F58([char+3088], 0) = the game's own verb 513 (no pad-record call: lane 161 review B1)
+//   !director momentum SLOT PCT            sub_825F1F10(data, f1 = PCT * 0.01)          = verb 602
+//   !director stock SLOT N                 sub_825F4510(data) / sub_825F1DF0(data), N - was times  = verb 605
 //   !director bleed SLOT LEVEL            S105 T1, DEV BUILDS ONLY: G+15229 = 1 if 0, char+1398 = 1, sub_825A1F28(char, 0, LEVEL - 1); read-back char+1392 == LEVEL (LEVEL 1-3)
 //   !director lightsout SLOT              S105 SLO3, DEV BUILDS ONLY: sub_82250050(136), sub_8275DF98(obj, char, [char+2672]): the game's own arena-dim scene (make the attacker passive first)
 //   !director passive_cpu on|off           latch: at the bell of every match, every CPU-driven wrestler is made passive (once per match)
@@ -37,15 +39,15 @@
 #include "dev_build.h"  // S105 T1: IsDevBuild
 #include "finisher_pick.h"  // S110 FINPICK: the finisher wish (its hook of sub_825FDE00 and the finisher_fit_S states; this is its ONE includer)
 #include "omg_wish.h"       // S110 OMGVERB: the ring-break wish (its hook of sub_825FCEB8 and the omg_fit_S states; this is its ONE includer)
-#include "reversal_probe.h"  // the Auto Reverse hunt's probe (its hooks of sub_8265A618 / sub_8253BEC8 / sub_8253BE40 / sub_825DB0C0; this is its ONE includer)
+#include "reversal_probe.h"  // the Auto Reverse hunt's probe (its hooks of sub_82655818 / sub_825370C8 / sub_82537040; this is its ONE includer)
 #include "table_fire.h"     // S110 FIRETABLE: the fire / skip wishes (hooks of sub_825FB230 / sub_82607778, the table_fire_S states; its ONE includer)
 
-REX_EXTERN(sub_82E27D58);  // stw r4,100(r3): the COM component's "CPU drives this wrestler" word
-REX_EXTERN(sub_825EBF68);  // team-shared momentum / stock rules on? (no argument)
+REX_EXTERN(sub_82E22F58);  // stw r4,100(r3): the COM component's "CPU drives this wrestler" word
+REX_EXTERN(sub_825E7168);  // team-shared momentum / stock rules on? (no argument)
 REX_EXTERN(sub_82C31CB0);  // component lookup by tag in a list
-REX_EXTERN(sub_825F6D10);  // momentum meter setter (data, f1)
-REX_EXTERN(sub_825F9310);  // finisher stock + 1
-REX_EXTERN(sub_825F6BF0);  // finisher stock - 1
+REX_EXTERN(sub_825F1F10);  // momentum meter setter (data, f1)
+REX_EXTERN(sub_825F4510);  // finisher stock + 1
+REX_EXTERN(sub_825F1DF0);  // finisher stock - 1
 REX_EXTERN(sub_82250050);  // S105 SLO3: allocator (size)
 REX_EXTERN(sub_8275DF98);  // S105 SLO3: arena-dim scene ctor (obj, attacker, target)
 REX_EXTERN(sub_825A1F28);  // S105 T1: bleed level setter (char, part, level - 1)
@@ -110,12 +112,12 @@ struct GameEnv {
   void Log(const std::string& line) const { REXLOG_INFO("[wwe2k14][director] {}", line); }
   uint32_t Call(Fn f, uint64_t r3, uint64_t r4, double f1) {
     switch (f) {
-      case Fn::SetComActive: return call(sub_82E27D58, {r3, r4});
-      case Fn::TeamShared: return call(sub_825EBF68, {});
+      case Fn::SetComActive: return call(sub_82E22F58, {r3, r4});
+      case Fn::TeamShared: return call(sub_825E7168, {});
       case Fn::FindComponent: return call(sub_82C31CB0, {r3, r4});
-      case Fn::SetMeter: return call.withf(sub_825F6D10, {r3}, f1);
-      case Fn::AddStock: return call(sub_825F9310, {r3});
-      case Fn::RemoveStock: return call(sub_825F6BF0, {r3});
+      case Fn::SetMeter: return call.withf(sub_825F1F10, {r3}, f1);
+      case Fn::AddStock: return call(sub_825F4510, {r3});
+      case Fn::RemoveStock: return call(sub_825F1DF0, {r3});
       case Fn::SetBleed: return 0;  // S105 T1: three registers, through Call3
       case Fn::Alloc: return call(sub_82250050, {r3});
       case Fn::DimSceneCtor: return 0;  // S105 SLO3: three registers, through Call3

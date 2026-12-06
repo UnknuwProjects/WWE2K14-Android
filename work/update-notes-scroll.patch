@@ -1,0 +1,305 @@
+diff --git a/src/kinetic_scroll_imgui.h b/src/kinetic_scroll_imgui.h
+index 0bc2a5e..384ced0 100644
+--- a/src/kinetic_scroll_imgui.h
++++ b/src/kinetic_scroll_imgui.h
+@@ -4,6 +4,9 @@
+ // when the finger lifted.
+ //   - A mostly vertical drag (past 10 dp, 1.2 x more up / down than sideways) inside the window scrolls it and cancels the press it began on;
+ //     several windows may call this in one frame: the drag and its fling belong to the window they started in (by id).
++//   - A window that holds a scrollable child must not count the child's area as its own: pass hover_child_windows=false, and do not
++//     start while the child is being dragged (may_start); the child, in turn, does not start while its parent (or a sibling) is
++//     dragging. A drag then belongs to the window it started in, even when the finger wanders out of it.
+ //   - The finger lifting throws the list (Android's fling); the window keeps scrolling while its fling runs.
+ //   - A new touch stops the fling; that touch, if it landed in the flung window, is not a tap (Android's rule).
+ //   - The drag and the fling live only while their window is drawn: a window that misses a frame (a combo popup closed by a touch
+@@ -32,13 +35,17 @@ struct WindowScroll {
+ };
+ 
+ // Once a frame, inside each window that scrolls by finger (after its Begin / BeginChild). dp = scroll units per dp. touch_only: only a
+-// touch screen drags (a mouse keeps its wheel). may_start: false while a slider is held. Returns true while presses in this window
+-// must not count as taps (a drag scrolls it, or the touch caught its fling), the frame the finger lifts included.
+-inline bool FingerScroll(WindowScroll& w, float dp, bool touch_only, bool may_start = true) {
++// touch screen drags (a mouse keeps its wheel). may_start: false while a slider is held, or while another window is being dragged.
++// hover_child_windows: false for a window that holds scrollable children (a drag that starts inside one of them is the child's, not
++// this window's). Returns true while presses in this window must not count as taps (a drag scrolls it, or the touch caught its
++// fling), the frame the finger lifts included.
++inline bool FingerScroll(WindowScroll& w, float dp, bool touch_only, bool may_start = true,
++                         bool hover_child_windows = true) {
+   ImGuiIO& io = ImGui::GetIO();
+   const ImGuiID me = ImGui::GetCurrentWindow()->ID;
+   const double now = ImGui::GetTime();
+-  const ImGuiHoveredFlags hover = ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
++  const ImGuiHoveredFlags hover = (hover_child_windows ? ImGuiHoveredFlags_ChildWindows : ImGuiHoveredFlags_None) |
++                                  ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
+   w.s.SetDp(dp);
+   const int frame = ImGui::GetFrameCount();
+   if (w.owner && w.seen < frame - 1) w.Stop();  // the owner window was not drawn last frame: its drag / fling ended with it
+diff --git a/src/launcher_mobile/mobile_main.cpp b/src/launcher_mobile/mobile_main.cpp
+index cb173f1..458851a 100644
+--- a/src/launcher_mobile/mobile_main.cpp
++++ b/src/launcher_mobile/mobile_main.cpp
+@@ -380,6 +380,7 @@ class App {
+     if (stars_job_) return true;  // Session 101 (review B1): the superstars build's bar moves, and its end starts the game / shows the card
+     if (tp_playing_ || tp_thumb_wait_) return true;  // S114 TRONSPHONE: the TRONS card plays, or its picture is on the way
+     if (scroll_.Moving()) return true;  // S112 SCROLLFEEL: a flung page moves on after the finger lifts
++    if (notes_scroll_.Moving() || log_scroll_.Moving()) return true;  // a flung notes box / log viewer moves on the same way
+     if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0) return true;
+     for (int k = ImGuiKey_GamepadStart; k <= ImGuiKey_GamepadRStickDown; ++k)
+       if (ImGui::IsKeyDown(ImGuiKey(k))) return true;
+@@ -866,7 +867,7 @@ class App {
+     ImGui::SetCursorScreenPos(ImVec2(x0, band.h + D(8)));
+     ImGui::BeginChild("##page", ImVec2(w, safe_max_.y - band.h - D(8) - bottom_bar), ImGuiChildFlags_None,
+                       ImGuiWindowFlags_NoScrollbar);
+-    if (scroll_reset_) ImGui::SetScrollY(test_.scroll), scroll_reset_ = false, scroll_.Stop();  // (a fling does not carry onto the next page)
++    if (scroll_reset_) ImGui::SetScrollY(test_.scroll), scroll_reset_ = false, scroll_.Stop(), notes_scroll_.Stop(), log_scroll_.Stop();  // (a fling does not carry onto the next page)
+     TouchScroll();
+     switch (page_) {
+       case kGameFiles: GameFilesPage(); break;
+@@ -1036,7 +1037,11 @@ class App {
+   void TouchScroll() {
+     // (true while a drag scrolls the page or the touch caught its fling, the lift frame included: the page's widgets neither tap nor
+     // show their pressed look then, S112 LAUNCHOPT review)
+-    drag_cancelled_ = kinetic::FingerScroll(scroll_, D(1), false, !slider_active_);
++    // The page must not claim a drag that started inside a scrollable child (the update-notes box, the log viewer): its hover test
++    // leaves child windows out, and it does not start while a child is being dragged — the drag belongs to the window it started in.
++    drag_cancelled_ = kinetic::FingerScroll(scroll_, D(1), false,
++                                            !slider_active_ && !notes_scroll_.dragging && !log_scroll_.dragging,
++                                            /*hover_child_windows=*/false);
+     slider_active_ = false;
+   }
+ 
+@@ -3295,6 +3300,9 @@ class App {
+     }
+     if (log_view_on_) {
+       ImGui::BeginChild("##logview", ImVec2(0, D(260)), ImGuiChildFlags_Borders);
++      // The log viewer scrolls by finger on its own: the page's TouchScroll never claims a drag that started here, and this box
++      // never claims one the page (or the notes box) is already dragging.
++      drag_cancelled_ |= kinetic::FingerScroll(log_scroll_, D(1), false, !scroll_.dragging && !notes_scroll_.dragging);
+       ImGui::TextWrapped("%s", log_view_.empty() ? T("The launcher log is empty.", "Log launcher kosong.") : log_view_.c_str());
+       ImGui::EndChild();
+       Note(T("The launcher's own log, newest at the bottom. The game log goes in the report zip above.",
+@@ -3375,6 +3383,9 @@ class App {
+         ImGui::TextColored(kGood, T("New release: %s", "Rilis baru: %s"), (update_.name.empty() ? update_.tag : update_.name).c_str());
+         if (!update_.notes.empty()) {
+           ImGui::BeginChild("update_notes", ImVec2(0, D(260)), ImGuiChildFlags_Borders);
++          // The notes box scrolls by finger on its own: the page's TouchScroll never claims a drag that started here, and this box
++          // never claims one the page (or the log viewer) is already dragging.
++          drag_cancelled_ |= kinetic::FingerScroll(notes_scroll_, D(1), false, !scroll_.dragging && !log_scroll_.dragging);
+           // The release body GitHub serves is HTML plus GitHub Markdown; ImGui renders neither, so the
+           // note is flattened to plain prose first (ReleaseNotesPlainText) — otherwise the player reads
+           // the tags themselves ("<p align=...>", "<code>", ...) instead of the note.
+@@ -4695,6 +4706,7 @@ class App {
+   ImVec2 safe_min_, safe_max_;
+   bool drag_cancelled_ = false, slider_active_ = false;
+   kinetic::WindowScroll scroll_;  // S112 SCROLLFEEL: the page's finger drag and fling (TouchScroll)
++  kinetic::WindowScroll notes_scroll_, log_scroll_;  // the update-notes box and the log viewer scroll by finger on their own
+   uint64_t last_back_ = 0;
+ 
+   std::string read_path_, address_, game_error_;
+diff --git a/tools/tests/kinetic_scroll_imgui_test.cpp b/tools/tests/kinetic_scroll_imgui_test.cpp
+index bb70de6..318f817 100644
+--- a/tools/tests/kinetic_scroll_imgui_test.cpp
++++ b/tools/tests/kinetic_scroll_imgui_test.cpp
+@@ -35,7 +35,11 @@ struct Rig {
+     ImGuiIO& io = ImGui::GetIO();
+     io.IniFilename = nullptr;
+     io.DisplaySize = ImVec2(800, 600);
++#if IMGUI_VERSION_NUM >= 19200
+     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;  // (ImGui 1.92: the atlas grows on demand; nothing uploads it here)
++#else
++    { unsigned char* px = nullptr; int w = 0, h = 0; io.Fonts->GetTexDataAsRGBA32(&px, &w, &h); }  // (ImGui 1.91: build the atlas before NewFrame)
++#endif
+   }
+   ~Rig() { ImGui::DestroyContext(); }
+   void List(const char* name, float x, float& scroll, int& pressed) {
+@@ -77,6 +81,79 @@ struct Rig {
+   }
+ };
+ 
++// The phone launcher's page with two scrollable children inside it (the update-notes box and the log viewer, mobile_main.cpp):
++// the page calls FingerScroll before its content with hover_child_windows=false and may_start false while a child is being
++// dragged; each child calls it inside, with may_start false while the page or the other child is dragging.
++struct NestedRig {
++  kinetic::WindowScroll page_ws, c1_ws, c2_ws;
++  float page_scroll = 0, c1_scroll = 0, c2_scroll = 0;
++  int c1_pressed = -1, c2_pressed = -1;
++  ImVec2 c1_min{}, c1_max{}, c2_min{}, c2_max{};
++  NestedRig() {
++    ImGui::CreateContext();
++    ImGuiIO& io = ImGui::GetIO();
++    io.IniFilename = nullptr;
++    io.DisplaySize = ImVec2(800, 600);
++#if IMGUI_VERSION_NUM >= 19200
++    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
++#else
++    { unsigned char* px = nullptr; int w = 0, h = 0; io.Fonts->GetTexDataAsRGBA32(&px, &w, &h); }  // (ImGui 1.91: build the atlas before NewFrame)
++#endif
++  }
++  ~NestedRig() { ImGui::DestroyContext(); }
++  void Child(const char* name, float h, kinetic::WindowScroll& ws, const kinetic::WindowScroll& other, float& scroll, int& pressed,
++             ImVec2& mn, ImVec2& mx) {
++    ImGui::BeginChild(name, ImVec2(0, h), ImGuiChildFlags_Border);
++    mn = ImGui::GetWindowPos();
++    mx = ImVec2(mn.x + ImGui::GetWindowSize().x, mn.y + ImGui::GetWindowSize().y);
++    kinetic::FingerScroll(ws, 1.0f, false, !page_ws.dragging && !other.dragging);
++    for (int i = 0; i < 200; ++i) {
++      ImGui::PushID(i);
++      if (ImGui::Selectable("citem", false, 0, ImVec2(0, 30))) pressed = i;
++      ImGui::PopID();
++    }
++    scroll = ImGui::GetScrollY();
++    ImGui::EndChild();
++  }
++  void Frame(int n = 1) {
++    for (int i = 0; i < n; ++i) {
++      ImGui::GetIO().DeltaTime = kDt;
++      ImGui::NewFrame();
++      ImGui::SetNextWindowPos(ImVec2(0, 0));
++      ImGui::SetNextWindowSize(ImVec2(400, 600));
++      ImGui::Begin("P", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
++      kinetic::FingerScroll(page_ws, 1.0f, false, !c1_ws.dragging && !c2_ws.dragging, false);
++      for (int i = 0; i < 3; ++i) ImGui::Text("page item %d", i);
++      Child("C1", 200, c1_ws, c2_ws, c1_scroll, c1_pressed, c1_min, c1_max);
++      for (int i = 0; i < 3; ++i) ImGui::Text("page middle %d", i);
++      Child("C2", 150, c2_ws, c1_ws, c2_scroll, c2_pressed, c2_min, c2_max);
++      for (int i = 0; i < 40; ++i) ImGui::Text("page below %d", i);
++      page_scroll = ImGui::GetScrollY();
++      ImGui::End();
++      ImGui::Render();
++    }
++  }
++  static void Src() { ImGui::GetIO().AddMouseSourceEvent(ImGuiMouseSource_TouchScreen); }
++  void Down(float x, float y) {
++    Src(), ImGui::GetIO().AddMousePosEvent(x, y);
++    Src(), ImGui::GetIO().AddMouseButtonEvent(0, true);
++    Frame(2);
++  }
++  void MoveTo(float x, float y) { Src(), ImGui::GetIO().AddMousePosEvent(x, y), Frame(); }
++  void Up() { Src(), ImGui::GetIO().AddMouseButtonEvent(0, false), Frame(); }
++  void Flick(float x, float y0, float step, int frames) {
++    Down(x, y0);
++    for (int i = 1; i <= frames; ++i) MoveTo(x, y0 - step * float(i));
++    Up();
++  }
++  ImVec2 Center(ImVec2 mn, ImVec2 mx) const { return ImVec2((mn.x + mx.x) / 2, (mn.y + mx.y) / 2); }
++  void Drag(float x, float y0, float step, int frames) {
++    Down(x, y0);
++    for (int i = 1; i <= frames; ++i) MoveTo(x, y0 - step * float(i));
++    Up();
++  }
++};
++
+ }  // namespace
+ 
+ int main() {
+@@ -157,6 +234,110 @@ int main() {
+     r.Up();
+     Expect(r.scroll_b > 50, "the other window takes a drag after the flung window closed");
+   }
++  {  // A drag that starts inside a child scrolls the child, not the page or the other child.
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 c = r.Center(r.c1_min, r.c1_max);
++    r.Drag(c.x, c.y, 2, 30);  // a slow drag: 60 px up, no fling
++    r.Frame(3);
++    Expect(r.c1_scroll > 40, "nested: a drag inside the child scrolls the child");
++    Expect(r.page_scroll == 0, "nested: the page does not move for a drag inside the child");
++    Expect(r.c2_scroll == 0, "nested: the other child does not move for a drag inside the child");
++    Expect(r.c1_pressed < 0, "nested: the drag presses nothing in the child");
++  }
++  {  // The same for the second child.
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 c = r.Center(r.c2_min, r.c2_max);
++    r.Drag(c.x, c.y, 2, 30);
++    r.Frame(3);
++    Expect(r.c2_scroll > 40, "nested: a drag inside the second child scrolls it");
++    Expect(r.page_scroll == 0 && r.c1_scroll == 0, "nested: neither the page nor the first child moves");
++    Expect(r.c2_pressed < 0, "nested: the drag presses nothing in the second child");
++  }
++  {  // A drag in the page (the gap between the children) scrolls the page, not the children.
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 c = r.Center(r.c1_min, r.c1_max);
++    r.Drag(c.x, (r.c1_max.y + r.c2_min.y) / 2, 2, 30);
++    r.Frame(3);
++    Expect(r.page_scroll > 40, "nested: a drag in the page scrolls the page");
++    Expect(r.c1_scroll == 0 && r.c2_scroll == 0, "nested: neither child moves for a drag in the page");
++  }
++  {  // A drag that starts in a child and wanders out of it keeps scrolling the child, not the page.
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 c = r.Center(r.c1_min, r.c1_max);
++    r.Drag(c.x, c.y, 2, 80);  // 160 px up: out of the child's top edge, still on screen
++    r.Frame(3);
++    Expect(r.c1_scroll > 100, "nested: a drag that leaves the child keeps scrolling it");
++    Expect(r.page_scroll == 0 && r.c2_scroll == 0, "nested: the page and the other child stay put");
++  }
++  {  // A drag that starts in the page and wanders over a child keeps scrolling the page.
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 c = r.Center(r.c2_min, r.c2_max);
++    r.Drag(c.x, r.c2_max.y + 15, 2, 100);  // 200 px up: from below the second child, over it
++    r.Frame(3);
++    Expect(r.page_scroll > 40, "nested: a drag that wanders over a child keeps scrolling the page");
++    Expect(r.c1_scroll == 0 && r.c2_scroll == 0, "nested: neither child claims a drag the page started");
++  }
++  {  // A drag that starts in a child, scrolls it, then drags back down over the other child: the child scrolls back, the other
++    // child and the page never claim it.
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 c = r.Center(r.c1_min, r.c1_max);
++    r.Drag(c.x, c.y, 2, 30);
++    r.Frame(3);
++    Expect(r.c1_scroll > 40, "(nested: the child scrolled first)");
++    r.Drag(c.x, c.y, -2, 100);  // 200 px down: over the second child
++    r.Frame(3);
++    Expect(r.c1_scroll == 0, "nested: the child scrolls back down");
++    Expect(r.page_scroll == 0 && r.c2_scroll == 0, "nested: the page and the other child never claim the drag");
++  }
++  {  // A flick in a child flings the child, not the page or the other child.
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 c = r.Center(r.c2_min, r.c2_max);
++    r.Flick(c.x, c.y, 25, 8);  // 3000 px/s upward
++    const float at_lift = r.c2_scroll;
++    r.Frame(10);
++    Expect(at_lift > 100, "nested: the flick scrolled the child it started in");
++    Expect(r.c2_scroll > at_lift + 50 && r.c2_ws.Moving(), "nested: the child flings on after the lift");
++    Expect(r.page_scroll == 0 && r.c1_scroll == 0, "nested: the page and the other child do not move");
++  }
++  {  // A touch that catches a child's fling is not a tap, and stops it; a tap after the fling has stopped is a tap.
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 c = r.Center(r.c2_min, r.c2_max);
++    r.Flick(c.x, c.y, 25, 8);
++    r.Frame(6);
++    Expect(r.c2_ws.Moving(), "(nested: the fling runs)");
++    r.Down(c.x, c.y);
++    const float caught_at = r.c2_scroll;
++    r.Up();
++    r.Frame(10);
++    Expect(r.c2_pressed < 0, "nested: the touch that caught the child's fling is not a tap");
++    Expect(!r.c2_ws.Moving() && std::fabs(r.c2_scroll - caught_at) < 1, "nested: the catching touch stopped the child's fling");
++    r.Down(c.x, c.y);
++    r.Up();
++    r.Frame(2);
++    Expect(r.c2_pressed >= 0, "nested: a tap once the child's fling has stopped is a tap");
++  }
++  {  // A touch inside a child stops the page's fling (the page's hover leaves child windows out, so it does not catch it).
++    NestedRig r;
++    r.Frame(2);
++    const ImVec2 p = r.Center(r.c2_min, r.c2_max);
++    r.Flick(p.x, r.c2_max.y + 100, 15, 8);  // a flick in the page, well below the second child: 1800 px/s upward
++    r.Frame(6);
++    Expect(r.page_ws.Moving(), "(nested: the page's fling runs)");
++    const ImVec2 c = r.Center(r.c2_min, r.c2_max);  // the child's current place (the page scrolled under it)
++    r.Down(c.x, c.y);
++    const float page_at = r.page_scroll;  // the touch-down stopped the fling
++    r.Up();
++    r.Frame(10);
++    Expect(!r.page_ws.Moving() && std::fabs(r.page_scroll - page_at) < 1, "nested: a touch inside a child stops the page's fling");
++  }
+   std::printf("kinetic_scroll_imgui_test: %d passed, %d failed\n", g_pass, g_fail);
+   return g_fail ? 1 : 0;
+ }

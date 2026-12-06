@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.6.7] - 2026-12-06
+
+### Fixed
+
+- Matches no longer force-close on entrance. v0.6.6 aborted every time a match started: one of the registered functions sat in the middle of a switch function and split it, so its branches came out as aborts. That registration and the probe hook on it are gone.
+- The cheats and the reversal probe now point at the real functions. The v0.6.6 addresses were read in the wrong coordinate system, so the cheats hooked mid-function fragments and did nothing. The eight addresses are corrected — the four director functions return to their original addresses — and the probe's executor sites move with them.
+- The update notes box and the launcher log viewer scroll by finger now. The page used to claim every drag that started inside them, so only their thin scrollbars moved. Each box scrolls on its own, and the page still scrolls everywhere else.
+
 ## [v0.6.6] - 2026-12-06
 
 ### Added

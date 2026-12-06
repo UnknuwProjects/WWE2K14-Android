@@ -4,6 +4,9 @@
 // when the finger lifted.
 //   - A mostly vertical drag (past 10 dp, 1.2 x more up / down than sideways) inside the window scrolls it and cancels the press it began on;
 //     several windows may call this in one frame: the drag and its fling belong to the window they started in (by id).
+//   - A window that holds a scrollable child must not count the child's area as its own: pass hover_child_windows=false, and do not
+//     start while the child is being dragged (may_start); the child, in turn, does not start while its parent (or a sibling) is
+//     dragging. A drag then belongs to the window it started in, even when the finger wanders out of it.
 //   - The finger lifting throws the list (Android's fling); the window keeps scrolling while its fling runs.
 //   - A new touch stops the fling; that touch, if it landed in the flung window, is not a tap (Android's rule).
 //   - The drag and the fling live only while their window is drawn: a window that misses a frame (a combo popup closed by a touch
@@ -32,13 +35,17 @@ struct WindowScroll {
 };
 
 // Once a frame, inside each window that scrolls by finger (after its Begin / BeginChild). dp = scroll units per dp. touch_only: only a
-// touch screen drags (a mouse keeps its wheel). may_start: false while a slider is held. Returns true while presses in this window
-// must not count as taps (a drag scrolls it, or the touch caught its fling), the frame the finger lifts included.
-inline bool FingerScroll(WindowScroll& w, float dp, bool touch_only, bool may_start = true) {
+// touch screen drags (a mouse keeps its wheel). may_start: false while a slider is held, or while another window is being dragged.
+// hover_child_windows: false for a window that holds scrollable children (a drag that starts inside one of them is the child's, not
+// this window's). Returns true while presses in this window must not count as taps (a drag scrolls it, or the touch caught its
+// fling), the frame the finger lifts included.
+inline bool FingerScroll(WindowScroll& w, float dp, bool touch_only, bool may_start = true,
+                         bool hover_child_windows = true) {
   ImGuiIO& io = ImGui::GetIO();
   const ImGuiID me = ImGui::GetCurrentWindow()->ID;
   const double now = ImGui::GetTime();
-  const ImGuiHoveredFlags hover = ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
+  const ImGuiHoveredFlags hover = (hover_child_windows ? ImGuiHoveredFlags_ChildWindows : ImGuiHoveredFlags_None) |
+                                  ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
   w.s.SetDp(dp);
   const int frame = ImGui::GetFrameCount();
   if (w.owner && w.seen < frame - 1) w.Stop();  // the owner window was not drawn last frame: its drag / fling ended with it

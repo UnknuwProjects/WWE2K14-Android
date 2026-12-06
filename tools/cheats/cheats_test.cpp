@@ -30,7 +30,7 @@ struct Fake {
   Gate gate;
   std::vector<std::string> log;
   std::vector<std::pair<int, uint64_t>> calls;  // every game call: (Fn, r3)
-  bool team = false;                             // sub_825EBF68: the team-shared rules are on
+  bool team = false;                             // sub_825E7168: the team-shared rules are on
   int stock_cap = 3;
   bool dev = true;
   std::map<uint32_t, uint32_t> list_to_comp;  // sub_82C31CB0: the CHP component of a character's list

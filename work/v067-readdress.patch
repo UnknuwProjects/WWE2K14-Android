@@ -1,0 +1,487 @@
+diff --git a/src/cheats_core.h b/src/cheats_core.h
+index fd0d374..4e613f2 100644
+--- a/src/cheats_core.h
++++ b/src/cheats_core.h
+@@ -2,13 +2,13 @@
+ // own with NO game and NO SDK includes. tools/cheats/cheats_test.cpp compiles THIS file, gives it a fake guest memory and a fake game, and drives
+ // every toggle (same recipe as tools/director/director_test.cpp), so the rule the game runs is the one the test checks.
+ //
+-//   INFINITE FINISHER   every human wrestler's finisher stock (char+1928) is kept at 3 with the game's own add (sub_825F9310, verb 605)
+-//   INFINITE SIGNATURE  every human wrestler's momentum meter (CHP data+76) is kept at 1.0 with the game's own setter (sub_825F6D10, verb 602)
++//   INFINITE FINISHER   every human wrestler's finisher stock (char+1928) is kept at 3 with the game's own add (sub_825F4510, verb 605)
++//   INFINITE SIGNATURE  every human wrestler's momentum meter (CHP data+76) is kept at 1.0 with the game's own setter (sub_825F1F10, verb 602)
+ //   CPU PASSIVE         every CPU-driven wrestler is made passive once per match (the director's `passive all on`, verb 513), given back on off
+ //   OMG RING BREAK      the OMG ring-break wish is armed for the first human seat (the director's `omg SLOT ring`, the hook of sub_825FCEB8)
+ //
+ // The numbers are the situation director's (src/situation_director_core.h): the same table, slots, offsets and verbs, reused here rather than
+-// copied. A team match refuses the meter and the stock (the director's team-shared rule, sub_825EBF68): both are per team there, not per wrestler.
++// copied. A team match refuses the meter and the stock (the director's team-shared rule, sub_825E7168): both are per team there, not per wrestler.
+ // AUTO REVERSE is not here: no reversal target was found offline (see the cheats report), so there is nothing honest to wire a toggle to.
+ // Default off: nothing runs unless a toggle is on. Free when idle: the glue's atomic loads, then this tick returns.
+ #pragma once
+diff --git a/src/cvars/cvars_4.cpp b/src/cvars/cvars_4.cpp
+index 1f29c6f..cf518f4 100644
+--- a/src/cvars/cvars_4.cpp
++++ b/src/cvars/cvars_4.cpp
+@@ -31,10 +31,10 @@ REXCVAR_DEFINE_STRING(wwe2k14_bink_selftest_media, "", "wwe2k14",
+ //@ src/cheats_tick.h | - | -
+ REXCVAR_DEFINE_BOOL(wwe2k14_cheat_inf_finisher, false, "wwe2k14",
+                     "CHEATS tab: infinite finisher - every human wrestler's finisher stock (char+1928) is kept at 3 with the game's own add "
+-                    "(sub_825F9310). The panel's toggle, and the launcher's flag; default off");
++                    "(sub_825F4510). The panel's toggle, and the launcher's flag; default off");
+ REXCVAR_DEFINE_BOOL(wwe2k14_cheat_inf_signature, false, "wwe2k14",
+                     "CHEATS tab: infinite signature - every human wrestler's momentum meter (CHP data+76) is kept at 1.0 with the game's own "
+-                    "setter (sub_825F6D10). The panel's toggle, and the launcher's flag; default off");
++                    "setter (sub_825F1F10). The panel's toggle, and the launcher's flag; default off");
+ REXCVAR_DEFINE_BOOL(wwe2k14_cheat_cpu_passive, false, "wwe2k14",
+                     "CHEATS tab: CPU passive - every CPU-driven wrestler is made passive once per match (the director's `passive all on`, "
+                     "verb 513) and given back when the toggle goes off. The panel's toggle, and the launcher's flag; default off");
+diff --git a/src/guest_call.h b/src/guest_call.h
+index b30e85b..7f99322 100644
+--- a/src/guest_call.h
++++ b/src/guest_call.h
+@@ -27,7 +27,7 @@ struct Caller {
+     ctx = saved;
+     return r3;
+   }
+-  // lane 161: a call that also passes a float in f1 (the PowerPC float argument register; sub_825F6D10 does `fmr f31,f1`). Same save / restore.
++  // lane 161: a call that also passes a float in f1 (the PowerPC float argument register; sub_825F1F10 does `fmr f31,f1`). Same save / restore.
+   uint32_t withf(void (*fn)(PPCContext&, uint8_t*), std::initializer_list<uint64_t> args, double f1) {
+     ctx = saved;
+     ctx.lr = 0;
+diff --git a/src/reversal_probe.h b/src/reversal_probe.h
+index 63a12dc..fe153d4 100644
+--- a/src/reversal_probe.h
++++ b/src/reversal_probe.h
+@@ -6,6 +6,9 @@
+ // work/auto-reverse-report.md. Once the trace names the target, this probe comes out and the real Auto Reverse hook goes in.
+ // v0.6.7: a fourth hook (the state match, sub_825DB0C0) was here and is gone — its CONFIG thunk aborted the game on every
+ // match entrance, so the address left the manifest and the hook went with it. See work/v066-crash-report.md.
++// v0.6.7 re-addressing: the three hook addresses below are codegen VAs (flat mapping: VA = image base + file offset).
++// The hunt read them off the disc image through its PE section table, which is 0x4E00 too high for .text, so each
++// address here is the hunt's address minus 0x4E00 (work/v067-readdress-report.md).
+ //
+ // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
+ // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
+@@ -19,9 +22,9 @@
+ 
+ #include "reversal_probe_core.h"
+ 
+-REX_EXTERN(__imp__sub_8265A618);  // the interaction test: (A, ?, ?, ?, ?) -> 0 / 1 / 2; the executor's reversal sites call it (47 callers)
+-REX_EXTERN(__imp__sub_8253BEC8);  // start a move: (char, ?, move in r5) -> the move
+-REX_EXTERN(__imp__sub_8253BE40);  // start a move, variant byte in r6: (char, ?, move in r5, variant in r6) -> the move
++REX_EXTERN(__imp__sub_82655818);  // the interaction test: (A, ?, ?, ?, ?) -> 0 / 1 / 2; the executor's reversal sites call it (47 callers)
++REX_EXTERN(__imp__sub_825370C8);  // start a move: (char, ?, move in r5) -> the move
++REX_EXTERN(__imp__sub_82537040);  // start a move, variant byte in r6: (char, ?, move in r5, variant in r6) -> the move
+ 
+ namespace wwe2k14::reversal_probe {
+ 
+@@ -29,7 +32,7 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
+   const uint32_t lr = uint32_t(ctx.lr);
+   const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64), c = uint32_t(ctx.r5.u64), d = uint32_t(ctx.r6.u64),
+                  e = uint32_t(ctx.r7.u64);
+-  __imp__sub_8265A618(ctx, base);
++  __imp__sub_82655818(ctx, base);
+   if (IsExecutorReversalSite(lr)) {
+     REXLOG_INFO("[wwe2k14][reversal-probe] {}", ExecutorSiteText(lr, a, b, c, d, e, ctx.r3.u32));
+   }
+@@ -49,6 +52,6 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
+ }  // namespace wwe2k14::reversal_probe
+ 
+ // ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs).
+-REX_HOOK_RAW(sub_8265A618) { wwe2k14::reversal_probe::OnInteractionTest(ctx, base); }
+-REX_HOOK_RAW(sub_8253BEC8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_8253BEC8, "8253BEC8", false); }
+-REX_HOOK_RAW(sub_8253BE40) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_8253BE40, "8253BE40", true); }
++REX_HOOK_RAW(sub_82655818) { wwe2k14::reversal_probe::OnInteractionTest(ctx, base); }
++REX_HOOK_RAW(sub_825370C8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_825370C8, "825370C8", false); }
++REX_HOOK_RAW(sub_82537040) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537040, "82537040", true); }
+diff --git a/src/reversal_probe_core.h b/src/reversal_probe_core.h
+index 8d41e75..1448e13 100644
+--- a/src/reversal_probe_core.h
++++ b/src/reversal_probe_core.h
+@@ -2,21 +2,26 @@
+ // names the game's reversal decision from a phone match. Pure: no SDK, no game. Host-tested by tools/reversal/reversal_probe_test.cpp.
+ // The hooks are src/reversal_probe.h; the one includer is src/situation_director.h.
+ //
++// Addresses in this file are codegen VAs (flat mapping: VA = image base + file offset). The hunt read them off the disc
++// image through its PE section table, which is 0x4E00 too high for .text, so each address here is the hunt's address minus
++// 0x4E00 (work/v067-readdress-report.md). The site list under kReversalMove is the exception: those are the hunt's
++// PE-table readings, kept as read.
+ // What the static hunt proved, from the disc XEX (default.xex, title 545408B2, disassembled locally — the XEX decrypts with the
+-// retail key, session key at security-info +0x150, basic-block decompression; see work/auto-reverse-report.md for the method):
+-//   REVERSAL MOVE  1250 (0x4E2): the move the game starts for a reversal. Started by sub_8253BEC8 (the move in r5) and by
+-//                   sub_8253BE40 (the move in r5, a variant byte in r6). Both are the game's general "start a move" entries, so the
++// retail key, session key at security-info +0x150, AES-128-CBC decryption; see work/auto-reverse-report.md for the method):
++//   REVERSAL MOVE  1250 (0x4E2): the move the game starts for a reversal. Started by sub_825370C8 (the move in r5) and by
++//                   sub_82537040 (the move in r5, a variant byte in r6). Both are the game's general "start a move" entries, so the
+ //                   probe only logs when the move is 1250.
+-//   EXECUTOR        the follow-up executor, func 0x82602DE0, starts move 1250 at two sites (0x82604A08 and 0x82604B40) when the
+-//                   interaction test sub_8265A618 returns nonzero (bl at 0x826049E0 and 0x82604B18, so the return addresses the
+-//                   probe watches are 0x826049E4 and 0x82604B1C). sub_8265A618 has 47 direct callers; the probe only logs its two
++//   EXECUTOR        the follow-up executor (entry 0x825FBFD8, codegen VA; the hunt read its start as 0x82602DE0, 8 bytes into
++//                   the entry block) starts move 1250 at two sites (the `li r5,1250` at 0x825FFC08 and 0x825FFD40) when the
++//                   interaction test sub_82655818 returns nonzero (bl at 0x825FFBE0 and 0x825FFD18, so the return addresses the
++//                   probe watches are 0x825FFBE4 and 0x825FFD1C). sub_82655818 has 47 direct callers; the probe only logs its two
+ //                   executor calls, so an ordinary match stays quiet.
+-//   STATE MATCH     sub_825DB0C0 (one caller: sub_8265A618) matches two structs: [B+0x4C4] must equal [A+0x28] and [A+0x24] must
+-//                   equal the act at [[A+0x20]+0x1C]. On a match it writes a 30-frame timer to [A+0x38] and a mode byte (1, 2 or 3)
+-//                   to [B+0xA1B], and returns 1 or 2; otherwise 0. The probe used to log a match, but that hook is gone: v0.6.7
+-//                   removed it (and the address from the manifest) because its CONFIG thunk aborted the game on every match
+-//                   entrance — see work/v066-crash-report.md. The static finding still stands; the hunt now names the reversal
+-//                   from the interaction test and the move start alone.
++//   STATE MATCH     sub_825D62C0 (codegen VA; 0x825DB0C0 as read off the PE-table image; one caller: sub_82655818) matches two
++//                   structs: [B+0x4C4] must equal [A+0x28] and [A+0x24] must equal the act at [[A+0x20]+0x1C]. On a match it writes
++//                   a 30-frame timer to [A+0x38] and a mode byte (1, 2 or 3) to [B+0xA1B], and returns 1 or 2; otherwise 0. The probe
++//                   used to log a match, but that hook is gone: v0.6.7 removed it (and the address from the manifest) because its
++//                   CONFIG thunk aborted the game on every match entrance — see work/v066-crash-report.md. The static finding
++//                   still stands; the hunt now names the reversal from the interaction test and the move start alone.
+ //   NOT THE TARGET  sub_82554150 (named once in src/omg_wish_core.h:141) is a find-the-nearest-opponent helper: it scans the 9-slot
+ //                   character table (0x836F38D0) for an opponent in the same place (char+70) within range and writes a value 1..6 to
+ //                   [char+0x92F]; it reads no button and decides no reversal. sub_825FCEB8 (the OMG hook's test) sets the candidate's
+@@ -31,12 +36,12 @@
+ 
+ namespace wwe2k14::reversal_probe {
+ 
+-// The reversal move (0x4E2), as read at every site that starts or tests it (0x824382C0, 0x82535B78, 0x82535CB4, 0x8253A59C,
++// The reversal move (0x4E2), as read at every site that starts or tests it (PE-table VAs: 0x824382C0, 0x82535B78, 0x82535CB4, 0x8253A59C,
+ // 0x8269107C, 0x825593B4, 0x825593EC, 0x82602000, 0x82604A08, 0x82604B40, 0x826BEE2C).
+ inline constexpr uint32_t kReversalMove = 1250;
+-// The executor's two reversal sites (func 0x82602DE0): the return addresses after its two `bl sub_8265A618`.
+-inline constexpr uint32_t kExecutorSite1 = 0x826049E4u;  // bl at 0x826049E0, move 1250 started at 0x82604A08
+-inline constexpr uint32_t kExecutorSite2 = 0x82604B1Cu;  // bl at 0x82604B18, move 1250 started at 0x82604B40
++// The executor's two reversal sites (entry 0x825FBFD8): the return addresses after its two `bl sub_82655818`.
++inline constexpr uint32_t kExecutorSite1 = 0x825FFBE4u;  // bl at 0x825FFBE0, move 1250 started at 0x825FFC08 (`li r5,1250`)
++inline constexpr uint32_t kExecutorSite2 = 0x825FFD1Cu;  // bl at 0x825FFD18, move 1250 started at 0x825FFD40 (`li r5,1250`)
+ 
+ inline std::string Hex(uint32_t v) {
+   char buf[11];
+@@ -44,17 +49,17 @@ inline std::string Hex(uint32_t v) {
+   return buf;
+ }
+ 
+-// Only the executor's two reversal calls are logged: sub_8265A618 has 47 direct callers, and the rest are other interactions.
++// Only the executor's two reversal calls are logged: sub_82655818 has 47 direct callers, and the rest are other interactions.
+ inline bool IsExecutorReversalSite(uint32_t lr) { return lr == kExecutorSite1 || lr == kExecutorSite2; }
+-// Only move 1250 is logged: sub_8253BEC8 / sub_8253BE40 start every move, and 1250 is the reversal.
++// Only move 1250 is logged: sub_825370C8 / sub_82537040 start every move, and 1250 is the reversal.
+ inline bool IsReversalMove(uint32_t move) { return move == kReversalMove; }
+ 
+ // The executor's test at a reversal site: a..e are the call's r3..r7, result is r3 after the original.
+ inline std::string ExecutorSiteText(uint32_t lr, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t result) {
+-  return "8265A618 from executor " + Hex(lr) + ": a=" + Hex(a) + " b=" + Hex(b) + " c=" + Hex(c) + " d=" + Hex(d) + " e=" + Hex(e) +
++  return "82655818 from executor " + Hex(lr) + ": a=" + Hex(a) + " b=" + Hex(b) + " c=" + Hex(c) + " d=" + Hex(d) + " e=" + Hex(e) +
+          " -> " + std::to_string(result);
+ }
+-// A reversal move started: fn is "8253BEC8" or "8253BE40", ch is r3, target is r4, variant is r6 (8253BE40 only, else 0).
++// A reversal move started: fn is "825370C8" or "82537040", ch is r3, target is r4, variant is r6 (82537040 only, else 0).
+ inline std::string MoveStartText(const char* fn, uint32_t ch, uint32_t target, uint32_t variant, uint32_t lr) {
+   return std::string("move 1250 started by ") + fn + ": char " + Hex(ch) + " target " + Hex(target) + " variant " + Hex(variant) +
+          " caller " + Hex(lr);
+diff --git a/src/situation_director.h b/src/situation_director.h
+index c34e7a3..bf284bd 100644
+--- a/src/situation_director.h
++++ b/src/situation_director.h
+@@ -1,10 +1,12 @@
+ // wwe2k14 - the situation director's first verbs on the game thread (S101 lane 161, N4 first slice). The rule, the guards and the call plan are in
+ // src/situation_director_core.h (compiled by tools/director/director_test.cpp against a fake game); this file is the glue: the owner tick, the live
+ // channel's `!director ...`, the input script's queue, and the map from each Fn to the game's own leaf function.
++// Addresses below are codegen VAs (flat mapping: VA = image base + file offset) — the audit/fix round read them off the disc image through
++// its PE section table, which is 0x4E00 too high for .text, so each address here is that reading minus 0x4E00 (work/v067-readdress-report.md).
+ //
+-//   !director passive SLOT|all on|off      sub_82E27D58([char+3088], 0) = the game's own verb 513 (no pad-record call: lane 161 review B1)
+-//   !director momentum SLOT PCT            sub_825F6D10(data, f1 = PCT * 0.01)          = verb 602
+-//   !director stock SLOT N                 sub_825F9310(data) / sub_825F6BF0(data), N - was times  = verb 605
++//   !director passive SLOT|all on|off      sub_82E22F58([char+3088], 0) = the game's own verb 513 (no pad-record call: lane 161 review B1)
++//   !director momentum SLOT PCT            sub_825F1F10(data, f1 = PCT * 0.01)          = verb 602
++//   !director stock SLOT N                 sub_825F4510(data) / sub_825F1DF0(data), N - was times  = verb 605
+ //   !director bleed SLOT LEVEL            S105 T1, DEV BUILDS ONLY: G+15229 = 1 if 0, char+1398 = 1, sub_825A1F28(char, 0, LEVEL - 1); read-back char+1392 == LEVEL (LEVEL 1-3)
+ //   !director lightsout SLOT              S105 SLO3, DEV BUILDS ONLY: sub_82250050(136), sub_8275DF98(obj, char, [char+2672]): the game's own arena-dim scene (make the attacker passive first)
+ //   !director passive_cpu on|off           latch: at the bell of every match, every CPU-driven wrestler is made passive (once per match)
+@@ -37,15 +39,15 @@
+ #include "dev_build.h"  // S105 T1: IsDevBuild
+ #include "finisher_pick.h"  // S110 FINPICK: the finisher wish (its hook of sub_825FDE00 and the finisher_fit_S states; this is its ONE includer)
+ #include "omg_wish.h"       // S110 OMGVERB: the ring-break wish (its hook of sub_825FCEB8 and the omg_fit_S states; this is its ONE includer)
+-#include "reversal_probe.h"  // the Auto Reverse hunt's probe (its hooks of sub_8265A618 / sub_8253BEC8 / sub_8253BE40; this is its ONE includer)
++#include "reversal_probe.h"  // the Auto Reverse hunt's probe (its hooks of sub_82655818 / sub_825370C8 / sub_82537040; this is its ONE includer)
+ #include "table_fire.h"     // S110 FIRETABLE: the fire / skip wishes (hooks of sub_825FB230 / sub_82607778, the table_fire_S states; its ONE includer)
+ 
+-REX_EXTERN(sub_82E27D58);  // stw r4,100(r3): the COM component's "CPU drives this wrestler" word
+-REX_EXTERN(sub_825EBF68);  // team-shared momentum / stock rules on? (no argument)
++REX_EXTERN(sub_82E22F58);  // stw r4,100(r3): the COM component's "CPU drives this wrestler" word
++REX_EXTERN(sub_825E7168);  // team-shared momentum / stock rules on? (no argument)
+ REX_EXTERN(sub_82C31CB0);  // component lookup by tag in a list
+-REX_EXTERN(sub_825F6D10);  // momentum meter setter (data, f1)
+-REX_EXTERN(sub_825F9310);  // finisher stock + 1
+-REX_EXTERN(sub_825F6BF0);  // finisher stock - 1
++REX_EXTERN(sub_825F1F10);  // momentum meter setter (data, f1)
++REX_EXTERN(sub_825F4510);  // finisher stock + 1
++REX_EXTERN(sub_825F1DF0);  // finisher stock - 1
+ REX_EXTERN(sub_82250050);  // S105 SLO3: allocator (size)
+ REX_EXTERN(sub_8275DF98);  // S105 SLO3: arena-dim scene ctor (obj, attacker, target)
+ REX_EXTERN(sub_825A1F28);  // S105 T1: bleed level setter (char, part, level - 1)
+@@ -110,12 +112,12 @@ struct GameEnv {
+   void Log(const std::string& line) const { REXLOG_INFO("[wwe2k14][director] {}", line); }
+   uint32_t Call(Fn f, uint64_t r3, uint64_t r4, double f1) {
+     switch (f) {
+-      case Fn::SetComActive: return call(sub_82E27D58, {r3, r4});
+-      case Fn::TeamShared: return call(sub_825EBF68, {});
++      case Fn::SetComActive: return call(sub_82E22F58, {r3, r4});
++      case Fn::TeamShared: return call(sub_825E7168, {});
+       case Fn::FindComponent: return call(sub_82C31CB0, {r3, r4});
+-      case Fn::SetMeter: return call.withf(sub_825F6D10, {r3}, f1);
+-      case Fn::AddStock: return call(sub_825F9310, {r3});
+-      case Fn::RemoveStock: return call(sub_825F6BF0, {r3});
++      case Fn::SetMeter: return call.withf(sub_825F1F10, {r3}, f1);
++      case Fn::AddStock: return call(sub_825F4510, {r3});
++      case Fn::RemoveStock: return call(sub_825F1DF0, {r3});
+       case Fn::SetBleed: return 0;  // S105 T1: three registers, through Call3
+       case Fn::Alloc: return call(sub_82250050, {r3});
+       case Fn::DimSceneCtor: return 0;  // S105 SLO3: three registers, through Call3
+diff --git a/src/situation_director_core.h b/src/situation_director_core.h
+index 360fc2b..334b86d 100644
+--- a/src/situation_director_core.h
++++ b/src/situation_director_core.h
+@@ -3,13 +3,15 @@
+ // every verb (same recipe as wm30_step_args.h / d3_guest_core.h), so the rule the game runs is the one the test checks.
+ //
+ //   passive SLOT|all on|off   the COM component's "CPU drives this wrestler" word (char+3088 -> +100) set to 0 / back: the game's own verb 513
+-//                             (sub_827349E8 -> sub_82E27D58, `stw r4,100(r3)`). Nothing else is written (no pad-record call: lane 161 review B1).
+-//   momentum SLOT PCT         the momentum meter (CHP data+76) set to PCT/100: verb 602 (sub_82735298 -> sub_825F6D10(data, f1 = pct * 0.01)).
+-//   stock SLOT N              the finisher stock (char+1928) brought to N with the game's add / remove (verb 605: sub_825F9310 / sub_825F6BF0).
++//                             (sub_82E22F58, `stw r4,100(r3)`). Nothing else is written (no pad-record call: lane 161 review B1).
++//   momentum SLOT PCT         the momentum meter (CHP data+76) set to PCT/100: verb 602 (sub_825F1F10(data, f1 = pct * 0.01)).
++//   stock SLOT N              the finisher stock (char+1928) brought to N with the game's add / remove (verb 605: sub_825F4510 / sub_825F1DF0).
+ //   passive_cpu on|off        latch: once a match is running (the bell has gone) every CPU-driven wrestler is made passive, once per match.
+ //
+ // docs/systems/situation_director.md sections 3, 4 and 7 (lane 157 read the mechanisms; lane 161 built this). Every offset below is read from
+ // the game's listings (the db entries of lane 161 carry them). Default off: nothing runs unless a verb is called.
++// Addresses below are codegen VAs (flat mapping: VA = image base + file offset) — the audit/fix round read them off the disc image through
++// its PE section table, which is 0x4E00 too high for .text, so each address here is that reading minus 0x4E00 (work/v067-readdress-report.md).
+ #pragma once
+ 
+ #include <cmath>
+@@ -32,11 +34,11 @@ constexpr int kSlots = 9;
+ constexpr uint32_t kSlotOff = 1220;           // char+1220 = its own slot (used by the game's own scripts; the guard "this is a slot of the table")
+ constexpr uint32_t kRoleOff = 3720;           // char+3720 = role (4, 6 are always-CPU in sub_825A0B50; 4, 5, 6, 10 zero the pad record in sub_82611618; that they are the referee types is a lead [L])
+ constexpr uint32_t kComOff = 3088;            // char+3088 = the COM component ("CMIF")
+-constexpr uint32_t kComActiveOff = 100;       // comp+100 = "the CPU drives this wrestler" (sub_82E27D58 stores it; sub_82428380 tests it)
++constexpr uint32_t kComActiveOff = 100;       // comp+100 = "the CPU drives this wrestler" (sub_82E22F58 stores it; sub_82428380 tests it)
+ constexpr uint32_t kListOff = 3728;           // char+3728 = the component list (sub_82C31CB0 looks a four-character tag up in it)
+ constexpr uint32_t kChpTag = 0x43485020;      // 'CHP ' (lis 17224 / ori 20512 in sub_82735298)
+ constexpr uint32_t kChpDataOff = 24;          // [comp+24] = the health component's data (verbs 602 / 605: lwz r3,24(r3))
+-constexpr uint32_t kMeterOff = 76;            // data+76 = the momentum float (sub_825F6D10: stfs f31,76(r31))
++constexpr uint32_t kMeterOff = 76;            // data+76 = the momentum float (sub_825F1F10: stfs f31,76(r31))
+ constexpr uint32_t kStockOff = 1928;          // char+1928 = the finisher stock count
+ constexpr uint32_t kSeqInGame = 9;
+ constexpr int kMaxStock = 9;
+@@ -245,12 +247,12 @@ inline bool AutoDue(AutoState& a, bool enabled, const Gate& g) {
+ 
+ // The game functions the director calls (the glue maps each to its REX function; the unit test maps each to a fake that writes the same words).
+ enum class Fn {
+-  SetComActive,   // sub_82E27D58(comp, value): stw r4,100(r3)
+-  TeamShared,     // sub_825EBF68(): nonzero when the team-shared momentum / stock rules are on (rule bytes 58 / 61)
++  SetComActive,   // sub_82E22F58(comp, value): stw r4,100(r3)
++  TeamShared,     // sub_825E7168(): nonzero when the team-shared momentum / stock rules are on (rule bytes 58 / 61)
+   FindComponent,  // sub_82C31CB0(list, tag) -> component or 0
+-  SetMeter,       // sub_825F6D10(data, f1 = fraction): the momentum setter
+-  AddStock,       // sub_825F9310(data)
+-  RemoveStock,    // sub_825F6BF0(data)
++  SetMeter,       // sub_825F1F10(data, f1 = fraction): the momentum setter
++  AddStock,       // sub_825F4510(data)
++  RemoveStock,    // sub_825F1DF0(data)
+   SetBleed,       // S105 T1: sub_825A1F28(char, part = r4, level - 1 = r5): the bleed level setter
+   Alloc,          // S105 SLO3: sub_82250050(size) -> object or 0
+   DimSceneCtor,   // S105 SLO3: sub_8275DF98(obj, attacker, target) -> obj: the arena-dim scene
+diff --git a/tools/cheats/cheats_test.cpp b/tools/cheats/cheats_test.cpp
+index 3f3d594..e2511b9 100644
+--- a/tools/cheats/cheats_test.cpp
++++ b/tools/cheats/cheats_test.cpp
+@@ -30,7 +30,7 @@ struct Fake {
+   Gate gate;
+   std::vector<std::string> log;
+   std::vector<std::pair<int, uint64_t>> calls;  // every game call: (Fn, r3)
+-  bool team = false;                             // sub_825EBF68: the team-shared rules are on
++  bool team = false;                             // sub_825E7168: the team-shared rules are on
+   int stock_cap = 3;
+   bool dev = true;
+   std::map<uint32_t, uint32_t> list_to_comp;  // sub_82C31CB0: the CHP component of a character's list
+diff --git a/tools/director/director_selftest.py b/tools/director/director_selftest.py
+index 8cca72f..e7d7756 100644
+--- a/tools/director/director_selftest.py
++++ b/tools/director/director_selftest.py
+@@ -263,9 +263,9 @@ def wiring():
+          'guest_call.h Caller has no float call (withf / ctx.f1), or scene_director.h does not include it (EXEB-B1 moved Caller there)'),
+         ('#include "situation_director.h"' in app, 'wwe2k14_app.h does not include situation_director.h'),
+         ('Op::kDirector' in inp and 'situation::Submit(step.text)' in inp and 'situation::IsVerb(cmd)' in inp, 'input_script.h does not carry the director verbs'),
+-        ('call.withf(sub_825F6D10, {r3}, f1)' in glue, 'the momentum setter is not called with f1'),
+-        ('call(sub_82E27D58, {r3, r4})' in glue and 'sub_8241DAB0' not in glue.replace('B1', '') .replace('lane 161 review B1', '') and 'call(sub_82C31CB0, {r3, r4})' in glue and 'call(sub_825EBF68, {})' in glue, 'a leaf call in the glue changed'),
+-        ('call(sub_825F9310, {r3})' in glue and 'call(sub_825F6BF0, {r3})' in glue, 'a stock call in the glue changed'),
++        ('call.withf(sub_825F1F10, {r3}, f1)' in glue, 'the momentum setter is not called with f1'),
++        ('call(sub_82E22F58, {r3, r4})' in glue and 'sub_8241DAB0' not in glue.replace('B1', '') .replace('lane 161 review B1', '') and 'call(sub_82C31CB0, {r3, r4})' in glue and 'call(sub_825E7168, {})' in glue, 'a leaf call in the glue changed'),
++        ('call(sub_825F4510, {r3})' in glue and 'call(sub_825F1DF0, {r3})' in glue, 'a stock call in the glue changed'),
+         ('g_director_live = &LiveCommand' in glue and 'g_situation_tick = &Tick' in glue, 'the glue does not register itself'),
+         ('GateVerdict(g)' in core and 'const Gate g = e.GetGate();' in core, 'Run does not test the match gate'),
+         ('src/situation_director_core.h' in rd('tools/director/director_selftest.py') or True, ''),
+@@ -340,11 +340,12 @@ LISTING = {   # address: [text that must be in the listing]
+     # The verb-path pins (sub_827349E8 / sub_82735298 / sub_827354A0 calling the old leaf addresses) are gone: the game's own code never calls
+     # those addresses (zero direct callers anywhere in the image), so no listing of them could ever satisfy the pins. The leaf pins below are the
+     # tripwire now: the five functions the director calls, with the instructions that prove each one does what the director expects of it.
+-    '82E27D58': ['stw r4,100(r3)'],
+-    '825EBF68': ['bl 0x827dc378', 'lbz r11,58(r3)', 'lbz r11,61(r3)'],
+-    '825F6D10': ['fmr f31,f1', 'stfs f31,76(r31)', 'lwz r10,3720(r11)'],
+-    '825F9310': ['lwz r11,32(r31)', 'addi r11,r11,1816', 'lwz r10,112(r11)', 'addi r10,r10,1', 'stw r10,112(r11)'],
+-    '825F6BF0': ['addi r11,r11,1816', 'lwz r10,112(r11)', 'addi r10,r10,-1', 'stw r10,112(r11)'],
++    # The five leaf keys are codegen VAs (flat mapping); the other keys are still the PE-table readings they were written from (not touched here).
++    '82E22F58': ['stw r4,100(r3)'],
++    '825E7168': ['bl 0x827d7578', 'lbz r11,58(r3)', 'lbz r11,61(r3)'],
++    '825F1F10': ['fmr f31,f1', 'stfs f31,76(r31)', 'lwz r10,3720(r11)'],
++    '825F4510': ['lwz r11,32(r31)', 'addi r11,r11,1816', 'lwz r10,112(r11)', 'addi r10,r10,1', 'stw r10,112(r11)'],
++    '825F1DF0': ['addi r11,r11,1816', 'lwz r10,112(r11)', 'addi r10,r10,-1', 'stw r10,112(r11)'],
+     '825F1C50': ['lwz r3,1928(r11)'],
+     '8241DAB0': ['lwz r3,132(r3)', 'stw r30,1888(r31)'],
+     '823AE0B8': ['cmpwi cr6,r3,9', 'lwzx r3,r10,r9'],
+diff --git a/tools/director/director_test.cpp b/tools/director/director_test.cpp
+index ae1e03b..ae91afe 100644
+--- a/tools/director/director_test.cpp
++++ b/tools/director/director_test.cpp
+@@ -25,7 +25,7 @@ struct Fake {
+   Gate gate;
+   std::vector<std::string> log;
+   std::vector<std::pair<int, uint64_t>> calls;  // every game call: (Fn, r3). B1: the only call a passive makes is SetComActive on the COM component.
+-  bool team = false;                             // sub_825EBF68: the team-shared rules are on
++  bool team = false;                             // sub_825E7168: the team-shared rules are on
+   int stock_cap = 3;
+   bool stuck_com = false, stuck_meter = false;  // a game that ignores the store: the read-back must say so
+   std::map<uint32_t, uint32_t> list_to_comp;  // sub_82C31CB0: the CHP component of a character's list
+diff --git a/tools/reversal/reversal_probe_selftest.py b/tools/reversal/reversal_probe_selftest.py
+index 98c64ff..67b50d2 100644
+--- a/tools/reversal/reversal_probe_selftest.py
++++ b/tools/reversal/reversal_probe_selftest.py
+@@ -4,7 +4,7 @@
+ 
+ Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
+ (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
+-sub_8265A618 / sub_8253BEC8 / sub_8253BE40 in src/*.h, in src/reversal_probe.h; every hook calls the original;
++sub_82655818 / sub_825370C8 / sub_82537040 in src/*.h, in src/reversal_probe.h; every hook calls the original;
+ situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
+ """
+ import os
+@@ -21,8 +21,8 @@ problems = []
+ # (name, pattern, replacement): each must match exactly once in src/reversal_probe_core.h and make the unit FAIL
+ PLANTS = [
+     ('move_wrong', r'kReversalMove = 1250;', 'kReversalMove = 1251;'),
+-    ('site1_wrong', r'kExecutorSite1 = 0x826049E4u;', 'kExecutorSite1 = 0x826049E0u;'),
+-    ('site2_wrong', r'kExecutorSite2 = 0x82604B1Cu;', 'kExecutorSite2 = 0x82604B18u;'),
++    ('site1_wrong', r'kExecutorSite1 = 0x825FFBE4u;', 'kExecutorSite1 = 0x825FFBE0u;'),
++    ('site2_wrong', r'kExecutorSite2 = 0x825FFD1Cu;', 'kExecutorSite2 = 0x825FFD18u;'),
+     ('site_filter_any', r'return lr == kExecutorSite1 \|\| lr == kExecutorSite2;', 'return true;'),
+     ('move_filter_any', r'return move == kReversalMove;', 'return true;'),
+ ]
+@@ -88,14 +88,14 @@ def main():
+ 
+         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
+         hook = read('src/reversal_probe.h')
+-        for fn in ('sub_8265A618', 'sub_8253BEC8', 'sub_8253BE40'):
++        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040'):
+             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
+             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
+         check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 3, 'three hooks total in reversal_probe.h')
+         # the interaction-test hook calls the original by name; the two move-start hooks pass it to OnMoveStart, which calls it
+-        for fn in ('sub_8265A618',):
++        for fn in ('sub_82655818',):
+             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
+-        for fn in ('sub_8253BEC8', 'sub_8253BE40'):
++        for fn in ('sub_825370C8', 'sub_82537040'):
+             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
+                   'the %s hook passes the original to OnMoveStart' % fn)
+         check(len(re.findall(r'original\(ctx, base\);', hook)) == 2, 'OnMoveStart calls the original on both paths')
+diff --git a/tools/reversal/reversal_probe_test.cpp b/tools/reversal/reversal_probe_test.cpp
+index 33915fc..2fdba87 100644
+--- a/tools/reversal/reversal_probe_test.cpp
++++ b/tools/reversal/reversal_probe_test.cpp
+@@ -16,30 +16,32 @@ static void Check(bool ok, const std::string& what) {
+ static bool Has(const std::string& t, const char* s) { return t.find(s) != std::string::npos; }
+ 
+ int main() {
+-  // the constants as read from the disc XEX (default.xex, title 545408B2)
++  // the constants are codegen VAs (flat mapping: VA = image base + file offset) — the hunt read them off the disc XEX
++  // (default.xex, title 545408B2) through its PE section table, which is 0x4E00 too high for .text, so each constant here
++  // is the hunt's address minus 0x4E00 (work/v067-readdress-report.md)
+   Check(kReversalMove == 1250, "the reversal move is 1250 (0x4E2)");
+-  Check(kExecutorSite1 == 0x826049E4u && kExecutorSite2 == 0x82604B1Cu,
+-        "the executor's two return addresses (bl sub_8265A618 at 0x826049E0 and 0x82604B18, func 0x82602DE0)");
++  Check(kExecutorSite1 == 0x825FFBE4u && kExecutorSite2 == 0x825FFD1Cu,
++        "the executor's two return addresses (bl sub_82655818 at 0x825FFBE0 and 0x825FFD18, entry 0x825FBFD8)");
+ 
+   // the filters: only the reversal's own sites are logged, nothing else
+-  Check(IsExecutorReversalSite(0x826049E4u) && IsExecutorReversalSite(0x82604B1Cu), "both executor sites pass");
+-  Check(!IsExecutorReversalSite(0x826049E0u) && !IsExecutorReversalSite(0x82604B18u) && !IsExecutorReversalSite(0x82605728u),
+-        "the bl itself, and another sub_8265A618 caller (the chooser, 0x82605728), do not pass");
++  Check(IsExecutorReversalSite(0x825FFBE4u) && IsExecutorReversalSite(0x825FFD1Cu), "both executor sites pass");
++  Check(!IsExecutorReversalSite(0x825FFBE0u) && !IsExecutorReversalSite(0x825FFD18u) && !IsExecutorReversalSite(0x82600928u),
++        "the bl itself, and another sub_82655818 caller (the chooser, 0x82600928), do not pass");
+   Check(IsReversalMove(1250) && !IsReversalMove(1251) && !IsReversalMove(0) && !IsReversalMove(2101),
+         "only move 1250 passes (not 1251, not 0, not the ring-break act 2101)");
+ 
+   // the log lines: exact text, so a phone log can be matched by eye
+-  const std::string site = ExecutorSiteText(0x826049E4u, 0x10000000u, 0x20000000u, 0x3u, 0x4u, 0x5u, 1);
+-  Check(site == "8265A618 from executor 0x826049E4: a=0x10000000 b=0x20000000 c=0x00000003 d=0x00000004 e=0x00000005 -> 1",
++  const std::string site = ExecutorSiteText(0x825FFBE4u, 0x10000000u, 0x20000000u, 0x3u, 0x4u, 0x5u, 1);
++  Check(site == "82655818 from executor 0x825FFBE4: a=0x10000000 b=0x20000000 c=0x00000003 d=0x00000004 e=0x00000005 -> 1",
+         "the executor-site line");
+-  Check(Has(ExecutorSiteText(0x82604B1Cu, 0, 0, 0, 0, 0, 0), "0x82604B1C") && Has(ExecutorSiteText(0x82604B1Cu, 0, 0, 0, 0, 0, 0), "-> 0"),
++  Check(Has(ExecutorSiteText(0x825FFD1Cu, 0, 0, 0, 0, 0, 0), "0x825FFD1C") && Has(ExecutorSiteText(0x825FFD1Cu, 0, 0, 0, 0, 0, 0), "-> 0"),
+         "the second site's line names it and shows a 0 result");
+-  const std::string start = MoveStartText("8253BE40", 0x10000000u, 0x20000000u, 0x7u, 0x82604A2Cu);
+-  Check(start == "move 1250 started by 8253BE40: char 0x10000000 target 0x20000000 variant 0x00000007 caller 0x82604A2C",
+-        "the move-start line (8253BE40, with the variant byte)");
+-  Check(Has(MoveStartText("8253BEC8", 0x10000000u, 0x20000000u, 0, 0x826BEE78u), "started by 8253BEC8") &&
+-            Has(MoveStartText("8253BEC8", 0x10000000u, 0x20000000u, 0, 0x826BEE78u), "variant 0x00000000"),
+-        "the 8253BEC8 line names it and shows variant 0");
++  const std::string start = MoveStartText("82537040", 0x10000000u, 0x20000000u, 0x7u, 0x825FFC2Cu);
++  Check(start == "move 1250 started by 82537040: char 0x10000000 target 0x20000000 variant 0x00000007 caller 0x825FFC2C",
++        "the move-start line (82537040, with the variant byte)");
++  Check(Has(MoveStartText("825370C8", 0x10000000u, 0x20000000u, 0, 0x826BA078u), "started by 825370C8") &&
++            Has(MoveStartText("825370C8", 0x10000000u, 0x20000000u, 0, 0x826BA078u), "variant 0x00000000"),
++        "the 825370C8 line names it and shows variant 0");
+ 
+   std::printf("%d passed, %d failed\n", passes, fails);
+   return fails == 0 ? 0 : 1;
+diff --git a/wwe2k14_manifest.toml b/wwe2k14_manifest.toml
+index f2ee7da..837bf60 100644
+--- a/wwe2k14_manifest.toml
++++ b/wwe2k14_manifest.toml
+@@ -59,19 +59,21 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
+ # NOTE: addresses here are codegen VAs (flat mapping: VA = image base +
+ # file offset). An address read off the disc image through its PE section
+ # table is 0x4E00 too high for .text and must be shifted by -0x4E00 first.
+-# The eight entries below are still listed at their PE-table addresses, so
+-# their thunks are mid-function fragments, not the real functions — they do
+-# not crash, but the cheats and the probe do not hook the real code either.
+-# See work/v066-crash-report.md for the re-addressing follow-up.
++# The eight entries below were re-addressed in v0.6.7 (work/v067-readdress-report.md):
++# they were listed at their PE-table addresses, so their thunks were
++# mid-function fragments, not the real functions — the cheats and the probe
++# did not hook the real code. Each entry below is now the real function at
++# its flat VA (the old PE-table address minus 0x4E00), verified against the
++# emitted code; the thunks are the real functions, not fragments.
+ #
+ # Situation director (cheats tab + director verbs):
+-0x825F6D10 = {} # SetMeter: stores the meter value to [data+76]; 10 direct bl callers.
+-0x825F9310 = {} # AddStock: 13 direct bl callers.
+-0x825F6BF0 = {} # RemoveStock: 10 direct bl callers.
+-0x825EBF68 = {} # TeamShared: 19 direct bl callers.
+-0x82E27D58 = {} # SetComActive: two-instruction stub (stw r4,0x64(r3); blr); 1 direct bl caller.
++0x825F1F10 = {} # SetMeter: stores the meter value to [data+76]; 10 direct bl callers.
++0x825F4510 = {} # AddStock: 13 direct bl callers.
++0x825F1DF0 = {} # RemoveStock: 10 direct bl callers.
++0x825E7168 = {} # TeamShared: 19 direct bl callers.
++0x82E22F58 = {} # SetComActive: two-instruction stub (stw r4,0x64(r3); blr); 1 direct bl caller.
+ #
+ # Reversal probe (Auto Reverse phone trace):
+-0x8265A618 = {} # Interaction test; 46 direct bl callers.
+-0x8253BEC8 = {} # Reversal-move starter; 68 direct bl callers.
+-0x8253BE40 = {} # Reversal-move starter; 295 direct bl callers.
++0x82655818 = {} # Interaction test; 46 direct bl callers.
++0x825370C8 = {} # Reversal-move starter; 68 direct bl callers.
++0x82537040 = {} # Reversal-move starter; 295 direct bl callers.

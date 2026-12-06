@@ -46,19 +46,34 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 # symbols because these functions are not .pdata starts, so codegen never added them
 # to its function graph and emitted no thunks for them. Each one is a real function
 # entry on this disc (prologue + body, with direct `bl` callers), but it sits inside
-# a .pdata entry's claimed range — or, for 0x825DB0C0, in a gap between .pdata
-# entries — so the `bl`-target discovery path never registered it either. Listing
-# them here makes codegen emit their thunks; the CI link is the proof.
+# a .pdata entry's claimed range, so the `bl`-target discovery path never registered
+# it either. Listing them here makes codegen emit their thunks; the CI link is the proof.
+#
+# v0.6.7 (2026-12-06): 0x825DB0C0 was listed here and then removed again.
+# Listing it split the switch function sub_825DB0A8 in codegen's address
+# mapping, so the switch's 8 conditional branches came out as
+# "Unresolved branch" FATALs and the game aborted on every match entrance
+# ("[FATAL] Unresolved branch from 0x825DB0C8 to 0x825DB0D0"). Whatever
+# referenced the removed address (here, the reversal probe's state-match
+# hook) must go with it, or the link fails on the missing symbol.
+# NOTE: addresses here are codegen VAs (flat mapping: VA = image base +
+# file offset). An address read off the disc image through its PE section
+# table is 0x4E00 too high for .text and must be shifted by -0x4E00 first.
+# The eight entries below were re-addressed in v0.6.7 (work/v067-readdress-report.md):
+# they were listed at their PE-table addresses, so their thunks were
+# mid-function fragments, not the real functions — the cheats and the probe
+# did not hook the real code. Each entry below is now the real function at
+# its flat VA (the old PE-table address minus 0x4E00), verified against the
+# emitted code; the thunks are the real functions, not fragments.
 #
 # Situation director (cheats tab + director verbs):
-0x825F6D10 = {} # SetMeter: stores the meter value to [data+76]; 10 direct bl callers.
-0x825F9310 = {} # AddStock: 13 direct bl callers.
-0x825F6BF0 = {} # RemoveStock: 10 direct bl callers.
-0x825EBF68 = {} # TeamShared: 19 direct bl callers.
-0x82E27D58 = {} # SetComActive: two-instruction stub (stw r4,0x64(r3); blr); 1 direct bl caller.
+0x825F1F10 = {} # SetMeter: stores the meter value to [data+76]; 10 direct bl callers.
+0x825F4510 = {} # AddStock: 13 direct bl callers.
+0x825F1DF0 = {} # RemoveStock: 10 direct bl callers.
+0x825E7168 = {} # TeamShared: 19 direct bl callers.
+0x82E22F58 = {} # SetComActive: two-instruction stub (stw r4,0x64(r3); blr); 1 direct bl caller.
 #
 # Reversal probe (Auto Reverse phone trace):
-0x8265A618 = {} # Interaction test; 46 direct bl callers.
-0x8253BEC8 = {} # Reversal-move starter; 68 direct bl callers.
-0x8253BE40 = {} # Reversal-move starter; 295 direct bl callers.
-0x825DB0C0 = {} # State match; 1 direct bl caller (at 0x8265A66C); sits in a gap, not in any .pdata entry.
+0x82655818 = {} # Interaction test; 46 direct bl callers.
+0x825370C8 = {} # Reversal-move starter; 68 direct bl callers.
+0x82537040 = {} # Reversal-move starter; 295 direct bl callers.

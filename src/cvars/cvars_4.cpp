@@ -31,10 +31,10 @@ REXCVAR_DEFINE_STRING(wwe2k14_bink_selftest_media, "", "wwe2k14",
 //@ src/cheats_tick.h | - | -
 REXCVAR_DEFINE_BOOL(wwe2k14_cheat_inf_finisher, false, "wwe2k14",
                     "CHEATS tab: infinite finisher - every human wrestler's finisher stock (char+1928) is kept at 3 with the game's own add "
-                    "(sub_825F9310). The panel's toggle, and the launcher's flag; default off");
+                    "(sub_825F4510). The panel's toggle, and the launcher's flag; default off");
 REXCVAR_DEFINE_BOOL(wwe2k14_cheat_inf_signature, false, "wwe2k14",
                     "CHEATS tab: infinite signature - every human wrestler's momentum meter (CHP data+76) is kept at 1.0 with the game's own "
-                    "setter (sub_825F6D10). The panel's toggle, and the launcher's flag; default off");
+                    "setter (sub_825F1F10). The panel's toggle, and the launcher's flag; default off");
 REXCVAR_DEFINE_BOOL(wwe2k14_cheat_cpu_passive, false, "wwe2k14",
                     "CHEATS tab: CPU passive - every CPU-driven wrestler is made passive once per match (the director's `passive all on`, "
                     "verb 513) and given back when the toggle goes off. The panel's toggle, and the launcher's flag; default off");

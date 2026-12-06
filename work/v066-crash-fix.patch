@@ -1,0 +1,249 @@
+diff --git a/src/reversal_probe.h b/src/reversal_probe.h
+index 2f5b8c6..63a12dc 100644
+--- a/src/reversal_probe.h
++++ b/src/reversal_probe.h
+@@ -1,9 +1,11 @@
+-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): four read-only hooks that name the game's reversal decision from
++// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): three read-only hooks that name the game's reversal decision from
+ // a phone match. Included once, from src/situation_director.h, next to the OMG hook. Every hook calls the original and only reads
+ // and logs; nothing is written to the game, so a match with the probe plays exactly like a match without it. Each log fires only
+-// when a reversal is actually happening (the executor's two calls, a move-1250 start, a state match), so an ordinary match stays
++// when a reversal is actually happening (the executor's two calls, a move-1250 start), so an ordinary match stays
+ // quiet. The constants, the filters and the log lines are src/reversal_probe_core.h; the exact phone procedure is
+ // work/auto-reverse-report.md. Once the trace names the target, this probe comes out and the real Auto Reverse hook goes in.
++// v0.6.7: a fourth hook (the state match, sub_825DB0C0) was here and is gone — its CONFIG thunk aborted the game on every
++// match entrance, so the address left the manifest and the hook went with it. See work/v066-crash-report.md.
+ //
+ // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
+ // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
+@@ -16,19 +18,13 @@
+ #include <cstdint>
+ 
+ #include "reversal_probe_core.h"
+-#include "scenario.h"  // U32, U8, Guest
+ 
+ REX_EXTERN(__imp__sub_8265A618);  // the interaction test: (A, ?, ?, ?, ?) -> 0 / 1 / 2; the executor's reversal sites call it (47 callers)
+ REX_EXTERN(__imp__sub_8253BEC8);  // start a move: (char, ?, move in r5) -> the move
+ REX_EXTERN(__imp__sub_8253BE40);  // start a move, variant byte in r6: (char, ?, move in r5, variant in r6) -> the move
+-REX_EXTERN(__imp__sub_825DB0C0);  // the state match: (A, B) -> 0 / 1 / 2; [B+0x4C4] == [A+0x28], [A+0x24] == the act
+ 
+ namespace wwe2k14::reversal_probe {
+ 
+-inline bool Plausible(uint32_t p) { return p >= 0x10000 && p < 0xC0000000u; }
+-inline uint32_t Rd(uint32_t a) { return Plausible(a) && (a & 3u) == 0 ? scenario::U32(a) : 0; }
+-inline uint32_t Rb(uint32_t a) { return Plausible(a) ? scenario::U8(a) : 0; }
+-
+ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
+   const uint32_t lr = uint32_t(ctx.lr);
+   const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64), c = uint32_t(ctx.r5.u64), d = uint32_t(ctx.r6.u64),
+@@ -50,20 +46,9 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
+   REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveStartText(fn, ch, target, variant, lr));
+ }
+ 
+-inline void OnStateMatch(PPCContext& ctx, uint8_t* base) {
+-  const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64);
+-  __imp__sub_825DB0C0(ctx, base);
+-  const uint32_t result = ctx.r3.u32;
+-  if (!IsStateMatch(result)) return;
+-  REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+-              StateMatchText(a, b, Rd(a + kStateA28Off), Rd(a + kStateA24Off), Rd(b + kStateB4C4Off), result,
+-                             Rd(a + kStateTimerOff), Rb(b + kStateModeOff)));
+-}
+-
+ }  // namespace wwe2k14::reversal_probe
+ 
+ // ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs).
+ REX_HOOK_RAW(sub_8265A618) { wwe2k14::reversal_probe::OnInteractionTest(ctx, base); }
+ REX_HOOK_RAW(sub_8253BEC8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_8253BEC8, "8253BEC8", false); }
+ REX_HOOK_RAW(sub_8253BE40) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_8253BE40, "8253BE40", true); }
+-REX_HOOK_RAW(sub_825DB0C0) { wwe2k14::reversal_probe::OnStateMatch(ctx, base); }
+diff --git a/src/reversal_probe_core.h b/src/reversal_probe_core.h
+index c7dfb23..8d41e75 100644
+--- a/src/reversal_probe_core.h
++++ b/src/reversal_probe_core.h
+@@ -13,13 +13,16 @@
+ //                   executor calls, so an ordinary match stays quiet.
+ //   STATE MATCH     sub_825DB0C0 (one caller: sub_8265A618) matches two structs: [B+0x4C4] must equal [A+0x28] and [A+0x24] must
+ //                   equal the act at [[A+0x20]+0x1C]. On a match it writes a 30-frame timer to [A+0x38] and a mode byte (1, 2 or 3)
+-//                   to [B+0xA1B], and returns 1 or 2; otherwise 0. The probe logs only a match (a nonzero return).
++//                   to [B+0xA1B], and returns 1 or 2; otherwise 0. The probe used to log a match, but that hook is gone: v0.6.7
++//                   removed it (and the address from the manifest) because its CONFIG thunk aborted the game on every match
++//                   entrance — see work/v066-crash-report.md. The static finding still stands; the hunt now names the reversal
++//                   from the interaction test and the move start alone.
+ //   NOT THE TARGET  sub_82554150 (named once in src/omg_wish_core.h:141) is a find-the-nearest-opponent helper: it scans the 9-slot
+ //                   character table (0x836F38D0) for an opponent in the same place (char+70) within range and writes a value 1..6 to
+ //                   [char+0x92F]; it reads no button and decides no reversal. sub_825FCEB8 (the OMG hook's test) sets the candidate's
+ //                   reversed flag [cand+0x28] = 1 at +0x3B4, but only in the ring-break follow-up's pass, not in a normal reversal.
+-// What the phone trace must answer: when a reversal fires, which of these sites runs, with which characters, and which state-match
+-// fields hold — that names the function the Auto Reverse cheat hooks. The exact procedure is work/auto-reverse-report.md.
++// What the phone trace must answer: when a reversal fires, which of these sites runs, with which characters — that names the
++// function the Auto Reverse cheat hooks. The exact procedure is work/auto-reverse-report.md.
+ #pragma once
+ 
+ #include <cstdint>
+@@ -34,13 +37,6 @@ inline constexpr uint32_t kReversalMove = 1250;
+ // The executor's two reversal sites (func 0x82602DE0): the return addresses after its two `bl sub_8265A618`.
+ inline constexpr uint32_t kExecutorSite1 = 0x826049E4u;  // bl at 0x826049E0, move 1250 started at 0x82604A08
+ inline constexpr uint32_t kExecutorSite2 = 0x82604B1Cu;  // bl at 0x82604B18, move 1250 started at 0x82604B40
+-// The state match's fields (sub_825DB0C0): A is r3, B is r4.
+-inline constexpr uint32_t kStateA28Off = 0x28;    // [A+0x28] must equal [B+0x4C4]
+-inline constexpr uint32_t kStateA24Off = 0x24;    // [A+0x24] must equal the act at [[A+0x20]+0x1C]
+-inline constexpr uint32_t kStateB4C4Off = 0x4C4;  // [B+0x4C4]
+-inline constexpr uint32_t kStateTimerOff = 0x38;  // [A+0x38] = 30 on a match (0x1E)
+-inline constexpr uint32_t kStateModeOff = 0xA1B;  // [B+0xA1B] = 1, 2 or 3 on a match
+-inline constexpr uint32_t kStateTimer = 30;       // the match's timer value (0x1E)
+ 
+ inline std::string Hex(uint32_t v) {
+   char buf[11];
+@@ -52,8 +48,6 @@ inline std::string Hex(uint32_t v) {
+ inline bool IsExecutorReversalSite(uint32_t lr) { return lr == kExecutorSite1 || lr == kExecutorSite2; }
+ // Only move 1250 is logged: sub_8253BEC8 / sub_8253BE40 start every move, and 1250 is the reversal.
+ inline bool IsReversalMove(uint32_t move) { return move == kReversalMove; }
+-// Only a match is logged: sub_825DB0C0 returns 0 when the two structs do not line up.
+-inline bool IsStateMatch(uint32_t result) { return result != 0; }
+ 
+ // The executor's test at a reversal site: a..e are the call's r3..r7, result is r3 after the original.
+ inline std::string ExecutorSiteText(uint32_t lr, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t result) {
+@@ -65,11 +59,5 @@ inline std::string MoveStartText(const char* fn, uint32_t ch, uint32_t target, u
+   return std::string("move 1250 started by ") + fn + ": char " + Hex(ch) + " target " + Hex(target) + " variant " + Hex(variant) +
+          " caller " + Hex(lr);
+ }
+-// The state match: a28 / a24 / b4c4 are the compared fields, timer is [A+0x38] and mode is [B+0xA1B] after the original.
+-inline std::string StateMatchText(uint32_t a, uint32_t b, uint32_t a28, uint32_t a24, uint32_t b4c4, uint32_t result, uint32_t timer,
+-                                  uint32_t mode) {
+-  return "825DB0C0 match: A " + Hex(a) + " A+28 " + Hex(a28) + " A+24 " + Hex(a24) + " B " + Hex(b) + " B+4C4 " + Hex(b4c4) +
+-         " -> " + std::to_string(result) + " (timer " + std::to_string(timer) + ", mode " + std::to_string(mode) + ")";
+-}
+ 
+ }  // namespace wwe2k14::reversal_probe
+diff --git a/src/situation_director.h b/src/situation_director.h
+index a847248..c34e7a3 100644
+--- a/src/situation_director.h
++++ b/src/situation_director.h
+@@ -37,7 +37,7 @@
+ #include "dev_build.h"  // S105 T1: IsDevBuild
+ #include "finisher_pick.h"  // S110 FINPICK: the finisher wish (its hook of sub_825FDE00 and the finisher_fit_S states; this is its ONE includer)
+ #include "omg_wish.h"       // S110 OMGVERB: the ring-break wish (its hook of sub_825FCEB8 and the omg_fit_S states; this is its ONE includer)
+-#include "reversal_probe.h"  // the Auto Reverse hunt's probe (its hooks of sub_8265A618 / sub_8253BEC8 / sub_8253BE40 / sub_825DB0C0; this is its ONE includer)
++#include "reversal_probe.h"  // the Auto Reverse hunt's probe (its hooks of sub_8265A618 / sub_8253BEC8 / sub_8253BE40; this is its ONE includer)
+ #include "table_fire.h"     // S110 FIRETABLE: the fire / skip wishes (hooks of sub_825FB230 / sub_82607778, the table_fire_S states; its ONE includer)
+ 
+ REX_EXTERN(sub_82E27D58);  // stw r4,100(r3): the COM component's "CPU drives this wrestler" word
+diff --git a/tools/reversal/reversal_probe_selftest.py b/tools/reversal/reversal_probe_selftest.py
+index 377c50e..98c64ff 100644
+--- a/tools/reversal/reversal_probe_selftest.py
++++ b/tools/reversal/reversal_probe_selftest.py
+@@ -4,7 +4,7 @@
+ 
+ Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
+ (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
+-sub_8265A618 / sub_8253BEC8 / sub_8253BE40 / sub_825DB0C0 in src/*.h, in src/reversal_probe.h; every hook calls the original;
++sub_8265A618 / sub_8253BEC8 / sub_8253BE40 in src/*.h, in src/reversal_probe.h; every hook calls the original;
+ situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
+ """
+ import os
+@@ -25,8 +25,6 @@ PLANTS = [
+     ('site2_wrong', r'kExecutorSite2 = 0x82604B1Cu;', 'kExecutorSite2 = 0x82604B18u;'),
+     ('site_filter_any', r'return lr == kExecutorSite1 \|\| lr == kExecutorSite2;', 'return true;'),
+     ('move_filter_any', r'return move == kReversalMove;', 'return true;'),
+-    ('match_filter_zero', r'return result != 0;', 'return true;'),
+-    ('timer_wrong', r'kStateTimer = 30;', 'kStateTimer = 31;'),
+ ]
+ 
+ 
+@@ -90,12 +88,12 @@ def main():
+ 
+         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
+         hook = read('src/reversal_probe.h')
+-        for fn in ('sub_8265A618', 'sub_8253BEC8', 'sub_8253BE40', 'sub_825DB0C0'):
++        for fn in ('sub_8265A618', 'sub_8253BEC8', 'sub_8253BE40'):
+             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
+             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
+-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 4, 'four hooks total in reversal_probe.h')
+-        # the two direct hooks call the original by name; the two move-start hooks pass it to OnMoveStart, which calls it
+-        for fn in ('sub_8265A618', 'sub_825DB0C0'):
++        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 3, 'three hooks total in reversal_probe.h')
++        # the interaction-test hook calls the original by name; the two move-start hooks pass it to OnMoveStart, which calls it
++        for fn in ('sub_8265A618',):
+             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
+         for fn in ('sub_8253BEC8', 'sub_8253BE40'):
+             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
+@@ -104,7 +102,6 @@ def main():
+         director = read('src/situation_director.h')
+         check(len(re.findall(r'#include "reversal_probe\.h"', director)) == 1,
+               'situation_director.h includes reversal_probe.h (its one includer)')
+-        check(hook.count('scenario::U32') + hook.count('scenario::U8') >= 2, 'the state-match hook reads the guest fields')
+     finally:
+         shutil.rmtree(tmp, ignore_errors=True)
+     if problems:
+diff --git a/tools/reversal/reversal_probe_test.cpp b/tools/reversal/reversal_probe_test.cpp
+index ee25124..33915fc 100644
+--- a/tools/reversal/reversal_probe_test.cpp
++++ b/tools/reversal/reversal_probe_test.cpp
+@@ -20,9 +20,6 @@ int main() {
+   Check(kReversalMove == 1250, "the reversal move is 1250 (0x4E2)");
+   Check(kExecutorSite1 == 0x826049E4u && kExecutorSite2 == 0x82604B1Cu,
+         "the executor's two return addresses (bl sub_8265A618 at 0x826049E0 and 0x82604B18, func 0x82602DE0)");
+-  Check(kStateA28Off == 0x28 && kStateA24Off == 0x24 && kStateB4C4Off == 0x4C4 && kStateTimerOff == 0x38 && kStateModeOff == 0xA1B,
+-        "the state match's fields (sub_825DB0C0: [B+0x4C4] == [A+0x28], [A+0x24] == the act, timer [A+0x38], mode [B+0xA1B])");
+-  Check(kStateTimer == 30, "the match's timer value is 30 (0x1E)");
+ 
+   // the filters: only the reversal's own sites are logged, nothing else
+   Check(IsExecutorReversalSite(0x826049E4u) && IsExecutorReversalSite(0x82604B1Cu), "both executor sites pass");
+@@ -30,7 +27,6 @@ int main() {
+         "the bl itself, and another sub_8265A618 caller (the chooser, 0x82605728), do not pass");
+   Check(IsReversalMove(1250) && !IsReversalMove(1251) && !IsReversalMove(0) && !IsReversalMove(2101),
+         "only move 1250 passes (not 1251, not 0, not the ring-break act 2101)");
+-  Check(IsStateMatch(1) && IsStateMatch(2) && !IsStateMatch(0), "a nonzero state-match result passes, 0 does not");
+ 
+   // the log lines: exact text, so a phone log can be matched by eye
+   const std::string site = ExecutorSiteText(0x826049E4u, 0x10000000u, 0x20000000u, 0x3u, 0x4u, 0x5u, 1);
+@@ -44,12 +40,6 @@ int main() {
+   Check(Has(MoveStartText("8253BEC8", 0x10000000u, 0x20000000u, 0, 0x826BEE78u), "started by 8253BEC8") &&
+             Has(MoveStartText("8253BEC8", 0x10000000u, 0x20000000u, 0, 0x826BEE78u), "variant 0x00000000"),
+         "the 8253BEC8 line names it and shows variant 0");
+-  const std::string match = StateMatchText(0x10000000u, 0x20000000u, 0x7u, 0x8u, 0x7u, 1, 30, 2);
+-  Check(match == "825DB0C0 match: A 0x10000000 A+28 0x00000007 A+24 0x00000008 B 0x20000000 B+4C4 0x00000007 -> 1 (timer 30, mode 2)",
+-        "the state-match line (the compared fields equal, timer 30, mode 2)");
+-  Check(Has(StateMatchText(0x10000000u, 0x20000000u, 0, 0, 0, 2, 30, 1), "-> 2") &&
+-            Has(StateMatchText(0x10000000u, 0x20000000u, 0, 0, 0, 2, 30, 1), "mode 1"),
+-        "a result-2 match shows 2 and mode 1");
+ 
+   std::printf("%d passed, %d failed\n", passes, fails);
+   return fails == 0 ? 0 : 1;
+diff --git a/wwe2k14_manifest.toml b/wwe2k14_manifest.toml
+index 86d9880..f2ee7da 100644
+--- a/wwe2k14_manifest.toml
++++ b/wwe2k14_manifest.toml
+@@ -46,9 +46,23 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
+ # symbols because these functions are not .pdata starts, so codegen never added them
+ # to its function graph and emitted no thunks for them. Each one is a real function
+ # entry on this disc (prologue + body, with direct `bl` callers), but it sits inside
+-# a .pdata entry's claimed range — or, for 0x825DB0C0, in a gap between .pdata
+-# entries — so the `bl`-target discovery path never registered it either. Listing
+-# them here makes codegen emit their thunks; the CI link is the proof.
++# a .pdata entry's claimed range, so the `bl`-target discovery path never registered
++# it either. Listing them here makes codegen emit their thunks; the CI link is the proof.
++#
++# v0.6.7 (2026-12-06): 0x825DB0C0 was listed here and then removed again.
++# Listing it split the switch function sub_825DB0A8 in codegen's address
++# mapping, so the switch's 8 conditional branches came out as
++# "Unresolved branch" FATALs and the game aborted on every match entrance
++# ("[FATAL] Unresolved branch from 0x825DB0C8 to 0x825DB0D0"). Whatever
++# referenced the removed address (here, the reversal probe's state-match
++# hook) must go with it, or the link fails on the missing symbol.
++# NOTE: addresses here are codegen VAs (flat mapping: VA = image base +
++# file offset). An address read off the disc image through its PE section
++# table is 0x4E00 too high for .text and must be shifted by -0x4E00 first.
++# The eight entries below are still listed at their PE-table addresses, so
++# their thunks are mid-function fragments, not the real functions — they do
++# not crash, but the cheats and the probe do not hook the real code either.
++# See work/v066-crash-report.md for the re-addressing follow-up.
+ #
+ # Situation director (cheats tab + director verbs):
+ 0x825F6D10 = {} # SetMeter: stores the meter value to [data+76]; 10 direct bl callers.
+@@ -61,4 +75,3 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
+ 0x8265A618 = {} # Interaction test; 46 direct bl callers.
+ 0x8253BEC8 = {} # Reversal-move starter; 68 direct bl callers.
+ 0x8253BE40 = {} # Reversal-move starter; 295 direct bl callers.
+-0x825DB0C0 = {} # State match; 1 direct bl caller (at 0x8265A66C); sits in a gap, not in any .pdata entry.

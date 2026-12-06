@@ -2,13 +2,13 @@
 // own with NO game and NO SDK includes. tools/cheats/cheats_test.cpp compiles THIS file, gives it a fake guest memory and a fake game, and drives
 // every toggle (same recipe as tools/director/director_test.cpp), so the rule the game runs is the one the test checks.
 //
-//   INFINITE FINISHER   every human wrestler's finisher stock (char+1928) is kept at 3 with the game's own add (sub_825F9310, verb 605)
-//   INFINITE SIGNATURE  every human wrestler's momentum meter (CHP data+76) is kept at 1.0 with the game's own setter (sub_825F6D10, verb 602)
+//   INFINITE FINISHER   every human wrestler's finisher stock (char+1928) is kept at 3 with the game's own add (sub_825F4510, verb 605)
+//   INFINITE SIGNATURE  every human wrestler's momentum meter (CHP data+76) is kept at 1.0 with the game's own setter (sub_825F1F10, verb 602)
 //   CPU PASSIVE         every CPU-driven wrestler is made passive once per match (the director's `passive all on`, verb 513), given back on off
 //   OMG RING BREAK      the OMG ring-break wish is armed for the first human seat (the director's `omg SLOT ring`, the hook of sub_825FCEB8)
 //
 // The numbers are the situation director's (src/situation_director_core.h): the same table, slots, offsets and verbs, reused here rather than
-// copied. A team match refuses the meter and the stock (the director's team-shared rule, sub_825EBF68): both are per team there, not per wrestler.
+// copied. A team match refuses the meter and the stock (the director's team-shared rule, sub_825E7168): both are per team there, not per wrestler.
 // AUTO REVERSE is not here: no reversal target was found offline (see the cheats report), so there is nothing honest to wire a toggle to.
 // Default off: nothing runs unless a toggle is on. Free when idle: the glue's atomic loads, then this tick returns.
 #pragma once
