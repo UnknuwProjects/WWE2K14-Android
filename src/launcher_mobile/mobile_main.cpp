@@ -1584,6 +1584,15 @@ class App {
                      T("Lowers the resolution a step while the phone cannot keep up, then steps back up when it can. Takes effect when the game starts.",
                        "Menurunkan resolusi selangkah saat HP tidak sanggup, lalu naik lagi saat sudah bisa. Berlaku saat game dimulai.")))
             Save();
+          // Session 112: the battery-temperature limit (src\dynamic_res.h): one step down at or above it,
+          // back up once the battery cools 2 C below it. Only with Dynamic Resolution on; restart-required
+          // like the other rows here.
+          if (Slider(T("Battery temperature limit", "Batas suhu baterai"), s_.battery_temp_limit_c, 35, 50, "%d C")) {
+            s_.battery_temp_limit_c = std::clamp(s_.battery_temp_limit_c, 35, 50);
+            Save();
+          }
+          Note(T("Steps the resolution down one step when the battery reaches this temperature; it steps back up once the battery cools 2 degrees below it. Only with Dynamic Resolution on. Takes effect when the game starts.",
+                 "Menurunkan resolusi selangkah saat baterai mencapai suhu ini; naik lagi setelah baterai dingin 2 derajat di bawahnya. Hanya bila Resolusi Dinamis menyala. Berlaku saat game dimulai."));
         });
     Pair(
         [&] {

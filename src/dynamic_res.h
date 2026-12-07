@@ -36,6 +36,7 @@ REXCVAR_DECLARE(bool, wwe2k14_dynamic_res);
 REXCVAR_DECLARE(int32_t, wwe2k14_dynamic_res_min_percent);
 REXCVAR_DECLARE(bool, wwe2k14_dynamic_res_owned);
 REXCVAR_DECLARE(double, wwe2k14_dynamic_res_target_ms);
+REXCVAR_DECLARE(int32_t, wwe2k14_dynamic_res_battery_temp_c);
 
 namespace wwe2k14::dynres {
 
@@ -54,6 +55,8 @@ class Controller {
       // switch is turned back on.
       if (active_ && step_ > 0) {
         check_after_down_ = false;
+        battery_hot_ = false;      // Session 112: the heat step's state goes with the step, like the
+        battery_stepped_ = false;  // check above - a stale one would block the next battery step.
         Apply(0, window_frames_ ? window_used_ms_ / window_frames_ : Target());
       }
       return;
@@ -101,6 +104,34 @@ class Controller {
                       : "probing back up is free again");
     }
     thermal_hot_ = hot;
+  }
+
+  // Session 112 (thermal-aware dynamic resolution, the PES 2018 pattern): the battery's temperature, pushed in
+  // from Java once a second by the thermal reader (android_thermal.h, GameActivity.java's battery broadcast),
+  // steps the picture down one level when the battery reaches wwe2k14_dynamic_res_battery_temp_c (default 42 C)
+  // and frees it to probe back up once the battery cools 2 C below that. One step per hot episode, and the
+  // frame path still steps further when the frames run over. Unlike the headroom signal - which reads hot from
+  // the first seconds while nothing throttles (Session 95) - the battery is a physical temperature that takes
+  // minutes to rise, so no minute-long gate is needed before stepping. The step is NOT judged by
+  // check_after_down_ (see Window): that judge measures frame/GPU speed, but a heat step sheds GPU work
+  // (fewer pixels shaded), which cools the phone even when the vblank-quantised frame time cannot drop.
+  void OnBatteryTemp(float celsius) {
+    if (!REXCVAR_GET(wwe2k14_dynamic_res)) {
+      battery_hot_ = false;
+      battery_stepped_ = false;
+      return;
+    }
+    const float limit = float(REXCVAR_GET(wwe2k14_dynamic_res_battery_temp_c));
+    if (!battery_hot_ && celsius >= limit) {
+      battery_hot_ = true;
+      REXLOG_INFO("[wwe2k14][dynres] battery {:.1f} C at or above {} C: one step down while hot", celsius,
+                  int(limit));
+    } else if (battery_hot_ && celsius < limit - kBatteryHysteresisC) {
+      battery_hot_ = false;
+      battery_stepped_ = false;
+      REXLOG_INFO("[wwe2k14][dynres] battery {:.1f} C below {} C: heat step released, probing back up is free again",
+                  celsius, int(limit - kBatteryHysteresisC));
+    }
   }
 
  private:
@@ -241,7 +272,20 @@ class Controller {
       Apply(step_ + 1, avg);
       cooldown_ = 1;
       over_ = under_ = 0;
-    } else if (under_ >= probe_wait_ && step_ > 0 && !(thermal_hot_ && windows_ - last_step_window_ < kHotHoldWindows)) {
+    } else if (battery_hot_ && !battery_stepped_ && step_ < lowest_ && hold_ == 0 && probe_left_ == 0) {
+      // Session 112: the battery reached its limit (OnBatteryTemp) - one step down, now, without the
+      // minute-long wait the headroom step needs: the battery is a physical temperature, not a forecast
+      // that reads hot from the first seconds. Only once per hot episode. Unlike a frame step it is NOT
+      // judged by check_after_down_: that judge measures frame/GPU speed, but a heat step sheds GPU work
+      // (fewer pixels shaded), which cools the phone even when the vblank-quantised frame time cannot
+      // drop - judging it would undo every heat step taken while the frames are on time, which is exactly
+      // when one is needed. The probe-up below puts the step back once the battery cools.
+      battery_stepped_ = true;
+      Apply(step_ + 1, avg);
+      cooldown_ = 1;
+      over_ = under_ = 0;
+    } else if (under_ >= probe_wait_ && step_ > 0 && !battery_hot_ &&
+               !(thermal_hot_ && windows_ - last_step_window_ < kHotHoldWindows)) {
       Apply(step_ - 1, avg);
       probe_left_ = kProbeWindows;
       cooldown_ = 1;
@@ -256,6 +300,7 @@ class Controller {
   static constexpr uint64_t kHotHoldWindows = 120;  // Session 95: windows are ~1 s
   static constexpr double kGpuNearFraction = 0.8;  // Session 95: GPU at or over 80% of the budget before a step = GPU time judges it
   static constexpr double kGpuLightFraction = 0.5;  // Session 95: GPU under half the frame budget = not GPU-bound
+  static constexpr float kBatteryHysteresisC = 2.0f;  // Session 112: step back up only 2 C below the limit
 
   int Height(int step) const {
     const int h = int(std::lround(base_ * kSteps[step] / 2.0)) * 2;
@@ -297,6 +342,8 @@ class Controller {
   int probe_wait_ = kProbeWaitStart, probe_left_ = 0;
   bool check_after_down_ = false;
   bool thermal_hot_ = false;  // Session 93: android_thermal.h
+  bool battery_hot_ = false;      // Session 112: the battery reached its limit (OnBatteryTemp)
+  bool battery_stepped_ = false;  // Session 112: the battery step already fired this hot episode
   double before_down_ms_ = 0.0;
   uint64_t windows_ = 0, changes_ = 0;
 };

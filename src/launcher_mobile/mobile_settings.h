@@ -162,6 +162,9 @@ struct Settings {
   bool text_probe = false;
   // Session 73: dynamic resolution (src\dynamic_res.h): a step smaller while the phone cannot keep up.
   bool dynamic_res = true;
+  // Session 112: dynamic resolution's battery-temperature limit in degrees C (src\dynamic_res.h): at or
+  // above it the picture steps down one level, and it probes back up once the battery cools 2 C below it.
+  int battery_temp_limit_c = 42;
   // CHEATS tab (the in-game panel's CHEATS tab, src/cheats_tick.h): all off by default. The launcher passes
   // them as --wwe2k14_cheat_* flags and the panel's toggles write the same keys, so one side never drops the other's.
   bool cheat_inf_finisher = false;
@@ -258,6 +261,7 @@ inline Settings LoadSettings(const fs::path& p) {
     Get(j, "driver", s.driver);
     Get(j, "drivers_ok", s.drivers_ok), Get(j, "drivers_bad", s.drivers_bad);
     Get(j, "dynamic_res", s.dynamic_res);
+    Get(j, "battery_temp_limit_c", s.battery_temp_limit_c);
     Get(j, "cheat_inf_finisher", s.cheat_inf_finisher);  // CHEATS tab (a missing key = off)
     Get(j, "cheat_inf_signature", s.cheat_inf_signature);
     Get(j, "cheat_cpu_passive", s.cheat_cpu_passive);
@@ -279,6 +283,7 @@ inline Settings LoadSettings(const fs::path& p) {
   } catch (...) {
   }
   s.crowd_density = (std::clamp(s.crowd_density, 0, 100) + 5) / 10 * 10;  // Session 85
+  s.battery_temp_limit_c = std::clamp(s.battery_temp_limit_c, 35, 50);  // Session 112
   if (s.frame_rate < 0 || s.frame_rate > 3) s.frame_rate = 1;
   s.render_percent = ClampRenderPercent(s.render_percent);  // v0.6.0 (RENDER SCALE)
   s.fps_lock = ClampFpsLock(s.fps_lock);  // v0.6.0 (FPS LOCK): a hand-edited value that is not a choice reads as off
@@ -365,7 +370,8 @@ inline bool SaveSettings(const fs::path& p, const Settings& s) {
                             {"touch_opacity", s.touch_opacity}, {"touch_vibrate", s.touch_vibrate},
                            {"menu_touch", s.menu_touch},
                             {"check_updates", s.check_updates}, {"text_probe", s.text_probe}, {"driver", s.driver},
-                            {"dynamic_res", s.dynamic_res},     {"sgsr", s.sgsr},
+                            {"dynamic_res", s.dynamic_res},     {"battery_temp_limit_c", s.battery_temp_limit_c},
+                            {"sgsr", s.sgsr},
                             {"cheat_inf_finisher", s.cheat_inf_finisher},  // CHEATS tab (the launcher's save keeps the panel's keys)
                             {"cheat_inf_signature", s.cheat_inf_signature},
                             {"cheat_cpu_passive", s.cheat_cpu_passive},
@@ -552,6 +558,10 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
   // Restored in v0.6.2 at the player's request: Session 100 removed it (Jarrod 2026-11-11: "should be removed"),
   // but the GPU stretches in the match logs get no relief without it. On = the flag, off = not sent (the game's default is off).
   if (s.dynamic_res) f.push_back("--wwe2k14_dynamic_res=true");
+  // Session 112: the battery-temperature limit, only when it differs from the default (and only with
+  // dynamic resolution on - without it the controller never runs, so the limit means nothing).
+  if (s.dynamic_res && s.battery_temp_limit_c != 42)
+    f.push_back("--wwe2k14_dynamic_res_battery_temp_c=" + std::to_string(s.battery_temp_limit_c));
   // CHEATS tab (src/cheats_tick.h): the toggles as flags, so a toggle picked last run is already on when the game starts.
   if (s.cheat_inf_finisher) f.push_back("--wwe2k14_cheat_inf_finisher=true");
   if (s.cheat_inf_signature) f.push_back("--wwe2k14_cheat_inf_signature=true");

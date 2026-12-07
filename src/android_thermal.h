@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <climits>  // INT_MIN, for the battery temperature's "no value yet" sentinel
 #include <cmath>
 #include <cstdint>
 
@@ -37,6 +38,14 @@ inline std::atomic<float> g_headroom{std::nanf("")};
 
 // The latest headroom reading: 0 cool, 1 throttling point, NaN = none (switch off, API missing, or no reading yet).
 inline float Headroom() { return g_headroom.load(std::memory_order_relaxed); }
+
+// The battery's temperature in tenths of a degree C, pushed in from Java (GameActivity.java's battery
+// broadcast -> nativeBatteryTemperature, perf_overlay.h's JNI setter): INT_MIN = no value yet. The thermal
+// reader owns it because it is a thermal signal; the overlay only displays it.
+inline std::atomic<int> g_battery_tenths{INT_MIN};
+
+// The latest battery temperature in tenths of a degree C (INT_MIN = none yet).
+inline int BatteryTenths() { return g_battery_tenths.load(std::memory_order_relaxed); }
 
 class Reader {
  public:
@@ -65,6 +74,17 @@ class Reader {
                   hot_ ? "yes" : "no");
     }
     Judge(headroom);
+    // Session 112: the battery's temperature, once a second with the headroom read. The Java broadcast
+    // is sticky (it fires at start and on changes), so a value should arrive in the first seconds;
+    // without one the battery step never fires and nothing changes.
+    const int tenths = BatteryTenths();
+    if (tenths != INT_MIN) {
+      if (!battery_logged_) {
+        battery_logged_ = true;
+        REXLOG_INFO("[pace][thermal] battery {:.1f} C (first reading)", tenths / 10.0);
+      }
+      dynres::g_controller.OnBatteryTemp(tenths / 10.0f);
+    }
   }
 
  private:
@@ -113,7 +133,7 @@ class Reader {
   void* manager_ = nullptr;
   HeadroomFn get_headroom_ = nullptr;
   std::chrono::steady_clock::time_point next_{};
-  bool nan_logged_ = false, hot_ = false;
+  bool nan_logged_ = false, hot_ = false, battery_logged_ = false;
   int above_ = 0, since_step_ = 0;
   uint32_t reads_ = 0;
   float max_ = 0.0f;

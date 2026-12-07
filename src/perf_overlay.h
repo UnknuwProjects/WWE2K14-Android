@@ -62,6 +62,7 @@
 
 #include "gfx_settings.h"     // the meter bits, launcher_settings.json's path and text reads/writes
 #include "renderer/overlay.h"  // Session 100: rdr::g_presented; the GPU time (g_gpu_last_us)
+#include "android_thermal.h"   // Session 112: the battery temperature's home (the thermal reader owns it)
 
 #include <imgui.h>
 
@@ -83,7 +84,6 @@ inline constexpr uint32_t kHistory = 120;  // frames in the graph (2 s at 60 fps
 struct Data {
   std::array<std::atomic<float>, kHistory> ms{};  // a ring of the game's frame times
   std::atomic<uint32_t> next{0};                   // frames pushed so far
-  std::atomic<int> battery_tenths{INT_MIN};        // Android: the battery's temperature, tenths of a degree C
   std::atomic<int> ram_pct{-1};                    // Java: ActivityManager used %, -1 = no value yet
   std::atomic<int> power_mw{-1};                   // Java: BatteryManager watts in mW, -1 = no value yet
 };
@@ -521,7 +521,7 @@ class Overlay final : public rex::ui::ImGuiDialog {
       segments.push_back({"CPU ", v, white});
     }
     if (meters & gfxs::kPerfMeterBatteryTemp) {
-      const int tenths = d.battery_tenths.load(std::memory_order_relaxed);
+      const int tenths = wwe2k14::android_thermal::BatteryTenths();  // Session 112: the thermal reader owns it now
       char v[16];
       if (tenths != INT_MIN) std::snprintf(v, sizeof(v), "%.1f C", tenths / 10.0);
       else std::snprintf(v, sizeof(v), "--.- C");
@@ -720,7 +720,7 @@ inline void Install(rex::ui::ImGuiDrawer* drawer, std::function<void(std::functi
 // GameActivity.java: Android's battery broadcast (EXTRA_TEMPERATURE, tenths of a degree C), at start and on changes.
 extern "C" JNIEXPORT void JNICALL Java_com_unknuw_wwe2k14_unofficial_GameActivity_nativeBatteryTemperature(JNIEnv*, jclass,
                                                                                                          jint tenths) {
-  wwe2k14::perf_overlay::D().battery_tenths.store(int(tenths), std::memory_order_relaxed);
+  wwe2k14::android_thermal::g_battery_tenths.store(int(tenths), std::memory_order_relaxed);  // Session 112: the thermal reader owns it now
 }
 // GameActivity.java: the ActivityManager's used % (0-100) and the BatteryManager's watts in mW, pushed every
 // 2 s while the game runs. Java sends nothing when it has no value, so -1 here stays "no value yet".

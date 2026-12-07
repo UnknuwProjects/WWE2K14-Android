@@ -131,6 +131,12 @@ REXCVAR_DEFINE_INT32(wwe2k14_dynamic_res_min_percent, 60, "wwe2k14",
 REXCVAR_DEFINE_DOUBLE(wwe2k14_dynamic_res_target_ms, 0.0, "wwe2k14",
                       "Session 73: dynamic resolution's frame time target in ms (0 = 16.7, or 33.3 with "
                       "--wwe2k14_step_hz=30); a test may set it low to force steps");
+REXCVAR_DEFINE_INT32(wwe2k14_dynamic_res_battery_temp_c, 42, "wwe2k14",
+                     "Session 112: dynamic resolution's battery-temperature limit in degrees C: at or above it the "
+                     "picture steps down one level (one step per hot episode), and it probes back up once the "
+                     "battery cools 2 C below it. The battery's temperature comes from Android's battery broadcast "
+                     "(GameActivity.java -> nativeBatteryTemperature); with no reading the limit never fires.")
+    .range(35, 50);
 
 //@ src/entrance_music.h | - | -
 REXCVAR_DEFINE_DOUBLE(wwe2k14_entrance_music_volume, 1.0, "wwe2k14",

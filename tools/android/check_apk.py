@@ -40,15 +40,21 @@ CONFIG_BITS = {
 def version_code(version: str) -> int:
     """S112 HOTFIXVER (Jarrod: hotfixes get a real four-part number): android-vMAJOR.MINOR.PATCH[.HOTFIX] (HOTFIX 1-9, absent = 0)
     -> major*100000 + minor*1000 + patch*10 + hotfix. The one rule: build_apk.ps1 and bump_version.ps1 ask `--version-code`;
-    tools\\build_stamp.cmake (WWE2K14_BUILD_APK) carries the same sum, tools\\android\\test_version_code.py holds the two together."""
-    m = re.fullmatch(r'android-v(\d+)\.(\d+)\.(\d+)(?:\.([1-9]))?', version)
+    tools\\build_stamp.cmake (WWE2K14_BUILD_APK) carries the same sum, tools\\android\\test_version_code.py holds the two together.
+    S115 BETA: android-vMAJOR.MINOR.PATCH-beta.N (N 1-9, never together with a hotfix) -> the release sum minus 10 plus N, so a
+    beta always sits below its release (0.7.0-beta.1 is 6991, the 0.7.0 release is 7000) and above the previous release, and the
+    phone can always update from the beta to the release. Known wart: 0.7.1-beta.1 lands on the same code as the 0.7.0.1 hotfix
+    (7001); the two never form an update path (the launcher compares version names, not codes), so it is accepted."""
+    m = re.fullmatch(r'android-v(\d+)\.(\d+)\.(\d+)(?:\.([1-9])|-beta\.([1-9]))?', version)
     if not m:
-        raise ValueError(f'android\\VERSION is not android-vMAJOR.MINOR.PATCH[.HOTFIX] (hotfix 1-9): {version!r}')
+        raise ValueError(f'android\\VERSION is not android-vMAJOR.MINOR.PATCH[.HOTFIX] or -beta.N (hotfix and beta 1-9, never both): {version!r}')
     major, minor, patch = (int(g) for g in m.groups()[:3])
     hotfix = int(m.group(4) or 0)
+    beta = int(m.group(5) or 0)
     if minor > 99 or patch > 99:
         raise ValueError(f'android\\VERSION: minor and patch must stay under 100: {version!r}')
-    return major * 100000 + minor * 1000 + patch * 10 + hotfix
+    base = major * 100000 + minor * 1000 + patch * 10
+    return base - 10 + beta if beta else base + hotfix
 
 
 def parse_manifest(text: str):

@@ -1,8 +1,18 @@
 # WWE 2K14 Android APK build + automatic releases (like Black).
 #
-# Two ways to run:
+# Three ways to run:
 #   - Manual (Actions > Android > Run workflow): dev build, the APK becomes
 #     an artifact. No release.
+#   - New tag android-vX.Y.Z-beta.N (e.g. android-v0.7.0-beta.1): beta build.
+#     Same as a release build (-Release, signed with the release keystore, so
+#     the APK installs over the release APK and keeps the saves) but NO GitHub
+#     Release is created: the APK lives only as an artifact, and the artifact
+#     expires after 7 days. The tag MUST match android/VERSION, and the
+#     versionCode comes from tools/android/check_apk.py, where a beta sits
+#     below its release (beta.1 of 0.7.0 is 6991, the 0.7.0 release is 7000),
+#     so the phone can always update from the beta to the release. The
+#     launcher never offers the beta: it reads the releases list, and no
+#     release exists for a beta tag.
 #   - New tag android-vX.Y.Z (e.g. android-v0.5.1): release build (-Release)
 #     then automatically creates a GitHub Release holding the APK — a full
 #     release, the Latest one — with release notes whose what's-new comes
@@ -422,19 +432,22 @@ jobs:
           Add-Content $env:GITHUB_OUTPUT "apk_name=$($apk.Name)"
           "APK: $($apk.Name) ({0:N1} MB)" -f ($apk.Length / 1MB)
 
+      # The APK is an artifact on every build. A beta artifact expires after
+      # 7 days (a beta is a test build, not a release); dev and release
+      # artifacts keep the 30 days they always had.
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.apk.outputs.apk_name }}
           path: ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ contains(github.ref_name, '-beta') && 7 || 30 }}
 
       # The release version, without the tag prefix: android-v0.6.3 -> v0.6.3.
       # The tag was already checked against android/VERSION by the Build
       # Android step, so this is the same version the APK is named after.
       - name: Release version
         id: version
-        if: startsWith(github.ref, 'refs/tags/android-v')
+        if: startsWith(github.ref, 'refs/tags/android-v') && !contains(github.ref_name, '-beta')
         shell: bash
         run: |
           ver="${GITHUB_REF_NAME#android-}"
@@ -449,7 +462,7 @@ jobs:
       # written. The commit-subject changelog this step replaces produced
       # raw subjects under "Other" (v0.6.2 proved it) and is gone.
       - name: Release changes
-        if: startsWith(github.ref, 'refs/tags/android-v')
+        if: startsWith(github.ref, 'refs/tags/android-v') && !contains(github.ref_name, '-beta')
         shell: bash
         run: |
           version="${{ steps.version.outputs.version }}"
@@ -469,7 +482,7 @@ jobs:
       # CHANGELOG.md section for this version (from the Release changes step)
       # + the APK's name/size/SHA-256.
       - name: Release notes
-        if: startsWith(github.ref, 'refs/tags/android-v')
+        if: startsWith(github.ref, 'refs/tags/android-v') && !contains(github.ref_name, '-beta')
         shell: bash
         env:
           CHANGES_FILE: ${{ runner.temp }}/changes.md
@@ -494,7 +507,7 @@ jobs:
       # The Android launcher checks android-v* tags + wwe2k14-android-*.apk
       # assets, so this is the release it offers as an update on the phone.
       - name: GitHub Release
-        if: startsWith(github.ref, 'refs/tags/android-v')
+        if: startsWith(github.ref, 'refs/tags/android-v') && !contains(github.ref_name, '-beta')
         uses: softprops/action-gh-release@v3
         with:
           name: WWE 2K14 Android ${{ steps.version.outputs.version }}

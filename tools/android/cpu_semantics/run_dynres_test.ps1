@@ -27,6 +27,7 @@ struct ShimRange { ShimRange range(int, int) const { return *this; } };
 #define SHIM_DEFAULT_wwe2k14_dynamic_res_min_percent 60
 #define SHIM_DEFAULT_wwe2k14_dynamic_res_owned true
 #define SHIM_DEFAULT_wwe2k14_dynamic_res_target_ms 0.0
+#define SHIM_DEFAULT_wwe2k14_dynamic_res_battery_temp_c 42
 '@
 Set-Content -Encoding ascii "$d\shim\rex\logging.h" @'
 #pragma once

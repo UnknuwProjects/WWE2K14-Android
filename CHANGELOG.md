@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.0-beta.1] - 2026-12-07
+
+### Added
+
+- Thermal-aware dynamic resolution. The battery temperature now feeds the dynamic-resolution controller: when the battery reaches 42 °C the render height steps down one level, and it steps back up once the battery cools below 40 °C. The limit is a setting (GRAPHICS → UPSCALING → battery temperature limit, 35–50 °C, default 42 °C), and the game logs each crossing. The old thermal-headroom step is unchanged. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. The 42 °C default is a first estimate from a single observed value (40.4 °C); the phone run decides whether it holds.
+
 ## [v0.6.9] - 2026-12-06
 
 ### Added

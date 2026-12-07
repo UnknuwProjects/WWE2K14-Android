@@ -31,4 +31,5 @@ inline void SetFlagByName(const std::string& n, const std::string& v) { Flags()[
 #define SHIM_DEFAULT_wwe2k14_dynamic_res_min_percent 60
 #define SHIM_DEFAULT_wwe2k14_dynamic_res_owned true
 #define SHIM_DEFAULT_wwe2k14_dynamic_res_target_ms 0.0
+#define SHIM_DEFAULT_wwe2k14_dynamic_res_battery_temp_c 42
 #define SHIM_DEFAULT_wwe2k14_android_thermal false

@@ -1,6 +1,6 @@
 // v0.6.2 (dynamic resolution restored): the wiring end to end at host level — the launcher's
 // dynamic_res setting -> the --wwe2k14_dynamic_res flag -> the game cvar -> the controller's Start()
-// and the thermal OnThermal path. Built like dynres_test.cpp (run_dynres_test.ps1): the real
+// and the thermal OnThermal path and the battery OnBatteryTemp path (Session 112). Built like dynres_test.cpp (run_dynres_test.ps1): the real
 // src/dynamic_res.h and src/android_thermal.h against small shims of rex/cvar.h and rex/logging.h
 // (tools/tests/shim/rex/), plus the real src/launcher_mobile/mobile_settings.h against a small shim
 // of nlohmann/json (tools/tests/shim/nlohmann/; the SDK's header is not on this host and the test
@@ -51,6 +51,7 @@ static void Fresh() {
   cvar_wwe2k14_dynamic_res_min_percent = 60;
   cvar_wwe2k14_dynamic_res_owned = true;
   cvar_wwe2k14_dynamic_res_target_ms = 0.0;
+  cvar_wwe2k14_dynamic_res_battery_temp_c = 42;
   wwe2k14::g_frame_word = 60;
   test_log::Clear();
 }
@@ -197,6 +198,105 @@ int main() {
     cvar_wwe2k14_dynamic_res = true;
     Feed(3.0, 20.0);
     CHECK(Rows() == 432, "live flip: on again steps down 480 -> 432");
+  }
+
+  // 12. Battery, switch on, at the limit: one step down even with the frames on time (Session 112) —
+  // the heat step sheds GPU work, so it is not judged by the frame-speed check that would undo a step
+  // the frames cannot get faster than.
+  {
+    Fresh();
+    cvar_wwe2k14_dynamic_res = true;
+    wwe2k14::dynres::g_controller.OnBatteryTemp(42.0f);
+    CHECK(test_log::Contains("battery 42.0 C at or above 42 C"), "battery at the limit -> the heat step is logged");
+    FeedG(3.0, 16.7, 8.0, 3.0);
+    CHECK(Rows() == 432, "battery at the limit, on-time frames -> one step down 480 -> 432");
+  }
+
+  // 13. Battery, still hot: one step per episode, and no probe back up while hot — twelve seconds of
+  // on-time frames (past the 10 s probe wait) leave the picture stepped down.
+  {
+    Fresh();
+    cvar_wwe2k14_dynamic_res = true;
+    wwe2k14::dynres::g_controller.OnBatteryTemp(42.0f);
+    FeedG(12.0, 16.7, 8.0, 3.0);
+    CHECK(Rows() == 432, "battery still hot, 12 s on-time frames -> still one step down, no probe up");
+  }
+
+  // 14. Battery, cooled: below the limit minus 2 C the heat step is released and the probe-up path
+  // puts the full rows back.
+  {
+    Fresh();
+    cvar_wwe2k14_dynamic_res = true;
+    wwe2k14::dynres::g_controller.OnBatteryTemp(42.0f);
+    FeedG(3.0, 16.7, 8.0, 3.0);
+    CHECK(Rows() == 432, "battery hot -> stepped down first");
+    wwe2k14::dynres::g_controller.OnBatteryTemp(39.0f);
+    CHECK(test_log::Contains("battery 39.0 C below 40 C"), "battery cooled -> the release is logged");
+    FeedG(12.0, 16.7, 8.0, 3.0);
+    CHECK(Rows() == 480, "battery cooled, on-time frames -> the probe-up restores the full 480 rows");
+  }
+
+  // 15. Battery, just under the limit: 41.9 C steps nothing.
+  {
+    Fresh();
+    cvar_wwe2k14_dynamic_res = true;
+    wwe2k14::dynres::g_controller.OnBatteryTemp(41.9f);
+    CHECK(!test_log::Contains("at or above"), "battery 41.9 C -> no heat step is logged");
+    FeedG(3.0, 16.7, 8.0, 3.0);
+    CHECK(Rows() == 480, "battery 41.9 C -> on-time frames leave draw_rows at 480");
+  }
+
+  // 16. Battery, hysteresis: 41 C is still hot (the cool line is 40 C) — twelve on-time seconds leave
+  // the picture stepped down; only below 40 C does the release log.
+  {
+    Fresh();
+    cvar_wwe2k14_dynamic_res = true;
+    wwe2k14::dynres::g_controller.OnBatteryTemp(42.0f);
+    FeedG(3.0, 16.7, 8.0, 3.0);
+    CHECK(Rows() == 432, "battery hot -> stepped down first");
+    wwe2k14::dynres::g_controller.OnBatteryTemp(41.0f);
+    CHECK(!test_log::Contains("below 40 C"), "battery 41 C -> still hot, no release is logged");
+    FeedG(12.0, 16.7, 8.0, 3.0);
+    CHECK(Rows() == 432, "battery 41 C, 12 s on-time frames -> still stepped down");
+    wwe2k14::dynres::g_controller.OnBatteryTemp(39.9f);
+    CHECK(test_log::Contains("below 40 C"), "battery 39.9 C -> the release is logged");
+  }
+
+  // 17. Battery, no reading: OnBatteryTemp is never called, so nothing changes — the fail-safe for a
+  // phone that never reports a temperature.
+  {
+    Fresh();
+    cvar_wwe2k14_dynamic_res = true;
+    FeedG(3.0, 16.7, 8.0, 3.0);
+    CHECK(!test_log::Contains("battery"), "no battery reading -> no battery line at all");
+    CHECK(Rows() == 480, "no battery reading -> on-time frames leave draw_rows at 480");
+  }
+
+  // 18. Battery, switch off: OnBatteryTemp does nothing, like OnThermal (case 6).
+  {
+    Fresh();
+    wwe2k14::dynres::g_controller.OnBatteryTemp(45.0f);
+    CHECK(!test_log::Contains("[dynres]"), "switch off -> OnBatteryTemp logs nothing, changes nothing");
+    FeedG(3.0, 20.0, 15.0, 3.0);
+    CHECK(Rows() == 480, "switch off -> the unheard battery heat leaves draw_rows at 480");
+  }
+
+  // 19. The launcher setting: a non-default limit is passed as a flag; the default (42) is not sent
+  // (the cvar's default already is 42), and off sends nothing at all.
+  {
+    mlauncher::Settings s;
+    s.battery_temp_limit_c = 45;
+    const std::vector<std::string> args = mlauncher::GameArgs(s, c);
+    CHECK(HasFlag(args, "--wwe2k14_dynamic_res_battery_temp_c=45"),
+          "limit 45 -> --wwe2k14_dynamic_res_battery_temp_c=45 in GameArgs");
+    mlauncher::Settings d;  // the default limit (42) is not sent
+    const std::vector<std::string> dargs = mlauncher::GameArgs(d, c);
+    CHECK(!HasFlag(dargs, "--wwe2k14_dynamic_res_battery_temp_c=42"), "limit 42 (default) -> no flag in GameArgs");
+    mlauncher::Settings o;
+    o.dynamic_res = false;
+    o.battery_temp_limit_c = 45;
+    const std::vector<std::string> oargs = mlauncher::GameArgs(o, c);
+    CHECK(!HasDynresFlag(oargs), "dynamic_res off, limit 45 -> no --wwe2k14_dynamic_res flag in GameArgs");
   }
 
   std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);

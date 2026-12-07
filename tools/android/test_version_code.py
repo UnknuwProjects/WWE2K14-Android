@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """S112 HOTFIXVER twin: the phone's versionCode rule, android-vMAJOR.MINOR.PATCH[.HOTFIX] -> major*100000 + minor*1000 + patch*10 + hotfix.
+S115 BETA: android-vMAJOR.MINOR.PATCH-beta.N (N 1-9, never together with a hotfix) -> the release sum minus 10 plus N, so a beta
+sits below its release (0.7.0-beta.1 is 6991, the 0.7.0 release is 7000).
 
     py -I tools\\android\\test_version_code.py
 
-1. check_apk.version_code: the codes, the order of a release line (hotfixes between patches), every code above the highest code ever
-   shipped (LAST_SHIPPED_CODE = android-v0.5.2's 502 under the old sum), the refusals (hotfix 0 or 10, five numbers, minor 100).
+1. check_apk.version_code: the codes, the order of a release line (hotfixes between patches, betas below their release), every code above the highest code ever
+   shipped (LAST_SHIPPED_CODE = android-v0.5.2's 502 under the old sum), the refusals (hotfix 0 or 10, five numbers, minor 100, beta 0 or 10, bare -beta, hotfix with beta).
    Planted twin: the old three-part sum major*10000 + minor*100 + patch must FAIL the same cases.
 2. check_apk.py --version-code (what build_apk.ps1 and bump_version.ps1 call): exit 0 / 2 / 3.
 3. tools\\build_stamp.cmake (WWE2K14_BUILD_APK, the case zip's APK number) run as the build runs it (-P, -DIS_ANDROID=1) on a folder
@@ -26,10 +28,12 @@ sys.path.insert(0, str(HERE))
 import check_apk as c  # noqa: E402
 
 LINE = ['android-v0.5.2', 'android-v0.5.2.1', 'android-v0.5.2.2', 'android-v0.5.2.9', 'android-v0.5.3', 'android-v0.5.10',
-        'android-v0.6.0', 'android-v0.99.99.9', 'android-v1.0.0', 'android-v1.0.0.1', 'android-v1.1.0']
-CODES = {'android-v0.5.2': 5020, 'android-v0.5.2.1': 5021, 'android-v0.5.3': 5030, 'android-v1.0.0.1': 100001}
+        'android-v0.6.0', 'android-v0.7.0-beta.1', 'android-v0.7.0', 'android-v0.99.99.9', 'android-v1.0.0', 'android-v1.0.0.1', 'android-v1.1.0']
+CODES = {'android-v0.5.2': 5020, 'android-v0.5.2.1': 5021, 'android-v0.5.3': 5030, 'android-v1.0.0.1': 100001,
+         'android-v0.7.0-beta.1': 6991, 'android-v0.7.0-beta.9': 6999, 'android-v0.7.0': 7000, 'android-v0.7.0.1': 7001}
 REFUSED = ['android-v0.5.2.0', 'android-v0.5.2.10', 'android-v0.5.2.1.1', 'android-v0.100.0', 'android-v0.5.100', 'v0.5.2.1',
-           'android-0.5.2', 'android-v0.5']
+           'android-0.5.2', 'android-v0.5', 'android-v0.7.0-beta.0', 'android-v0.7.0-beta.10', 'android-v0.7.0-beta',
+           'android-v0.7.0.1-beta.1', 'android-v0.7.0-beta.1.1']
 
 
 def old_sum(version: str) -> int:
@@ -89,7 +93,8 @@ def main() -> int:
 
     # 2. the command build_apk.ps1 / bump_version.ps1 call
     cmd = [sys.executable, '-I', str(HERE / 'check_apk.py'), '--version-code']
-    for v, rc, out in (('android-v0.5.2.1', 0, '5021'), ('android-v0.0.1', 3, None), ('android-v0.5.2.0', 2, None)):
+    for v, rc, out in (('android-v0.5.2.1', 0, '5021'), ('android-v0.0.1', 3, None), ('android-v0.5.2.0', 2, None),
+                       ('android-v0.7.0-beta.1', 0, '6991'), ('android-v0.7.0-beta.0', 2, None)):
         r = subprocess.run(cmd + [v], capture_output=True, text=True)
         if r.returncode != rc or (out is not None and r.stdout.strip() != out):
             bad.append(f'--version-code {v}: exit {r.returncode} {r.stdout.strip()!r}, want exit {rc} {out!r}')

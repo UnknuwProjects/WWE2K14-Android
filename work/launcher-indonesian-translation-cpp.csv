@@ -93,6 +93,8 @@ Depth of field,src/launcher_mobile/mobile_main.cpp,1568,Depth of field,Graphics 
 Vintage look (retro arenas),src/launcher_mobile/mobile_main.cpp,1569,Tampilan vintage (arena retro),
 Crowd density,src/launcher_mobile/mobile_main.cpp,1570,Kepadatan penonton,
 100% is the normal look; 0% is an empty arena. Takes effect when the game starts.,src/launcher_mobile/mobile_main.cpp,1574,100% tampilan normal; 0% arena kosong. Berlaku saat game dimulai.,
+Battery temperature limit,src/launcher_mobile/mobile_main.cpp,1590,Batas suhu baterai,
+Steps the resolution down one step when the battery reaches this temperature; it steps back up once the battery cools 2 degrees below it. Only with Dynamic Resolution on. Takes effect when the game starts.,src/launcher_mobile/mobile_main.cpp,1594,Menurunkan resolusi selangkah saat baterai mencapai suhu ini; naik lagi setelah baterai dingin 2 derajat di bawahnya. Hanya bila Resolusi Dinamis menyala. Berlaku saat game dimulai.,
 LANGUAGE,src/launcher_mobile/mobile_main.cpp,1579,BAHASA,
 TEXTURE FILTERING,src/launcher_mobile/mobile_main.cpp,1595,FILTER TEKSTUR,
 STANDARD,src/launcher_mobile/mobile_main.cpp,1596,STANDAR,
