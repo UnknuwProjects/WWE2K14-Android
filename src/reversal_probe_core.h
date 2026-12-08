@@ -50,10 +50,22 @@
 //
 // Round 5 also corrects a count: sub_82655818 has 46 direct `bl` callers, not 47 (raw-word scan of .text, verified
 // against the emitted code; the hunt's 47 counted one caller twice).
+//
+// Session 118 (the pre-build Auto Reverse probe): the test return is 0/1 only — "2" is the return of the callee
+// sub_825DB0C0, not of the test (31/31 NONZERO lines return 1; the header comment in src/reversal_probe.h said
+// "0 / 1 / 2" and is fixed with this round). The handler site (lr 0x825517B0) now logs EVERY call including
+// return 0, with the right trigger as the game sees it, sub_825A0B50(a)/(d) (0 = human), the candidate RT-carrier
+// fields ([[a+0x24]], [d+0x28], [a+0x4C4], [d+0x4C4]) and the match clock; each NONZERO is correlated with the
+// pair assign that follows it (362/772, a 79x pair for case 3, or other); each char's move table
+// ([[char+0xC4C]+0x28] + count/base) is logged once per match; a per-match summary is logged at the next match.
+// No CONFIG thunk is added: sub_825A0B50 is already emitted (wwe2k14_recomp.79.cpp:5752, init.cpp:14881) and is
+// called through scene_director::Caller, the same save/restore pattern the director uses. Read-only throughout:
+// the probe writes nothing to the game and never assigns to the hook context.
 #pragma once
 
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -71,6 +83,12 @@ inline constexpr uint32_t kExecutorSite2 = 0x825FFD1Cu;  // bl at 0x825FFD18, mo
 inline std::string Hex(uint32_t v) {
   char buf[11];
   std::snprintf(buf, sizeof buf, "0x%08X", v);
+  return buf;
+}
+// The same, with a narrower width (p24 is one byte: "0x00".."0xFF").
+inline std::string Hex(uint32_t v, int width) {
+  char buf[11];
+  std::snprintf(buf, sizeof buf, "0x%0*X", width, v);
   return buf;
 }
 
@@ -128,5 +146,191 @@ inline std::string PairAssignText(uint32_t a, uint32_t b, uint32_t move_x, uint3
   return "pair assign 824EEAB8: a=" + Hex(a) + " b=" + Hex(b) + " moves " + std::to_string(move_x) + "/" + std::to_string(move_y) +
          " caller " + Hex(lr);
 }
+
+// Session 118 (the pre-build Auto Reverse probe): the per-handler-call trace. The hook (src/reversal_probe.h) feeds
+// each test call from the handler (lr 0x825517B0, including return 0) plus each pair assignment into a ProbeSession;
+// the session keeps the correlation (which pair followed a nonzero test), the case-3 count, the per-char move tables
+// and the per-match summary. Pure: no SDK, no game — host-tested by tools/reversal/reversal_probe_test.cpp.
+// The handler line replaces the old NONZERO line for this site (it carries the same a/d/b/result, plus RT, human/CPU
+// and the candidate fields); the pair line is unchanged, so the old grep recipes for pair assigns still work.
+inline constexpr uint32_t kHandlerSite = 0x825517B0u;   // the handler's `bl sub_82655818` return address (flat)
+inline constexpr uint32_t kHandlerPairSite = 0x82551894u;  // the handler's `bl sub_824EEAB8` return address (flat; case 0/4/5)
+inline constexpr uint32_t kMatchClock = 0x836F3928u;    // the match clock, frames since the bell; resets to 0 at each bell
+inline bool IsHandlerSite(uint32_t lr) { return lr == kHandlerSite; }
+// Case 3 (handler case 3 -> sub_82671568) assigns a 79x move: 795/797/799/796+772, 798/772, 789/790, 785/786,
+// 782/783 (analysis §2.3). 793 is the single-move path (sub_824F37B0), so it never appears in a pair assign —
+// a handler NONZERO with no 362/772 and no 79x pair after it is an "other" outcome, not a missed case 3.
+inline bool IsCase3Move(uint32_t move) {
+  switch (move) {
+    case 782: case 783: case 785: case 786: case 789: case 790: case 793:
+    case 795: case 796: case 797: case 798: case 799: return true;
+    default: return false;
+  }
+}
+inline bool IsCase3Pair(uint32_t move_x, uint32_t move_y) { return IsCase3Move(move_x) || IsCase3Move(move_y); }
+inline bool IsReversalPair(uint32_t move_x, uint32_t move_y) { return move_x == 362 && move_y == 772; }
+// The grapple-lock step nested inside a 362/772 assignment (772/772, caller 0x8254E7A0): it exits — and logs —
+// before the 362/772 pair, so a pending handler NONZERO survives it and is consumed by the pair after.
+inline bool IsLockPair(uint32_t move_x, uint32_t move_y) { return move_x == 772 && move_y == 772; }
+
+// One handler test call: a/d are the call's r3/r6 (the two wrestlers), b is r4 (kind flag), result is r3 after
+// the original (0/1). rt is the right trigger as the game sees it (0-255, -1 = no pad); com_a/com_d are
+// sub_825A0B50(a)/(d) (0 = human); p24 is the byte at [[a+0x24]] (p24_ok false = the pointer was not readable);
+// d28/a4c4/d4c4 are the [d+0x28]/[a+0x4C4]/[d+0x4C4] words; clock is frames since the bell.
+struct HandlerEvent {
+  uint32_t a = 0, d = 0, b = 0, result = 0;
+  int rt = -1;
+  uint32_t com_a = 0, com_d = 0;
+  uint8_t p24 = 0;
+  bool p24_ok = false;
+  uint32_t d28 = 0, a4c4 = 0, d4c4 = 0;
+  uint32_t clock = 0;
+};
+// One char's move table (Q8): holder = [[char+0xC4C]+0x28], count = [holder+0], base = [holder+4].
+// ok false = the chain was not readable at some step (the values are 0 then).
+struct HolderInfo {
+  uint32_t holder = 0, count = 0, base = 0;
+  bool ok = false;
+};
+
+inline std::string HandlerCallText(const HandlerEvent& ev) {
+  return "82655818 handler from " + Hex(kHandlerSite) + ": a=" + Hex(ev.a) + " d=" + Hex(ev.d) + " b=" + std::to_string(ev.b) +
+         " -> " + std::to_string(ev.result) + " rt=" + std::to_string(ev.rt) + " com_a=" + std::to_string(ev.com_a) +
+         " com_d=" + std::to_string(ev.com_d) + " p24=" +
+         (ev.p24_ok ? Hex(ev.p24, 2) : std::string("xx")) + " d28=" + Hex(ev.d28) + " a4c4=" + Hex(ev.a4c4) +
+         " d4c4=" + Hex(ev.d4c4) + " clk=" + std::to_string(ev.clock);
+}
+inline std::string HolderText(uint32_t ch, const HolderInfo& info) {
+  if (!info.ok) return "reversal probe char " + Hex(ch) + ": holder unreadable";
+  return "reversal probe char " + Hex(ch) + ": holder " + Hex(info.holder) + " count " + std::to_string(info.count) +
+         " base " + Hex(info.base);
+}
+
+// The per-match state of the Session 118 trace. The hook owns one (function-local static) and feeds it every
+// handler test call and every pair assignment; the match clock marks match boundaries — it resets to 0 at each
+// bell, so a clock smaller than the last one seen is a new match. All methods lock internally (the two hooks
+// share this state); the host test drives one single-threaded.
+struct ProbeSession {
+  // The liveness header, once per process (the first handler call proves the probe runs).
+  std::string Announce() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (announced_) return "";
+    announced_ = true;
+    return "reversal probe handler trace on (S118): every call from 0x825517B0 incl. return 0, with RT + human/CPU + holder";
+  }
+  // The match boundary: call with the clock before each handler call. When the clock shows a new match, returns
+  // the previous match's summary line ("" otherwise) and resets the counters for the new match. A clock of 0
+  // (before the bell) is ignored — it must not mask the boundary the next grapple reveals.
+  std::string CheckBoundary(uint32_t clock) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (clock == 0) return "";
+    if (last_clock_ > 0 && clock < last_clock_) {
+      std::string summary = SummaryLocked();
+      ResetLocked();
+      last_clock_ = clock;
+      return summary;
+    }
+    last_clock_ = clock;
+    return "";
+  }
+  // One handler test call (return 0 included). Counts it, records a pending NONZERO for the pair correlation,
+  // and returns the per-call line.
+  std::string HandlerCall(const HandlerEvent& ev) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++calls_;
+    if (ev.result != 0) {
+      ++nonzero_;
+      if (pending_) ++out_none_;  // the previous NONZERO never got its pair (replaced, not lost: counted)
+      pending_ = true;
+      pending_a_ = ev.a;
+      pending_d_ = ev.d;
+    }
+    if (ev.rt > 0) {
+      ++rt_gt0_;
+      if (prev_rt_ <= 0) ++rt_presses_;  // an edge as the probe sees it (first sight of rt > 0 counts)
+    }
+    prev_rt_ = ev.rt;
+    return HandlerCallText(ev);
+  }
+  // One pair assignment (every hit). A pending handler NONZERO is consumed by the pair after it, except the
+  // nested 772/772 lock step, which it survives. Returns the outcome line when a pending NONZERO is consumed.
+  std::string PairAssign(uint32_t move_x, uint32_t move_y, uint32_t lr) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (IsCase3Pair(move_x, move_y)) ++case3_pairs_;
+    if (!pending_) return "";
+    if (IsLockPair(move_x, move_y)) return "";  // the nested lock step: the outcome pair comes next
+    const uint32_t a = pending_a_, d = pending_d_;
+    pending_ = false;
+    if (IsReversalPair(move_x, move_y)) {
+      ++out_362_;
+      return "82655818 handler outcome 362/772 (case 0/4/5) caller " + Hex(lr) + " for NONZERO a=" + Hex(a) +
+             " d=" + Hex(d);
+    }
+    if (IsCase3Pair(move_x, move_y)) {
+      ++out_79x_;
+      return "82655818 handler outcome 79x (case 3) moves " + std::to_string(move_x) + "/" + std::to_string(move_y) +
+             " caller " + Hex(lr) + " for NONZERO a=" + Hex(a) + " d=" + Hex(d);
+    }
+    ++out_other_;
+    return "82655818 handler outcome OTHER moves " + std::to_string(move_x) + "/" + std::to_string(move_y) +
+           " caller " + Hex(lr) + " for NONZERO a=" + Hex(a) + " d=" + Hex(d);
+  }
+  // One char's move table, once per char per match (the cache clears at the boundary). Returns the holder
+  // line the first time, "" after.
+  std::string Holder(uint32_t ch, const HolderInfo& info) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!holders_.emplace(ch, info).second) return "";
+    return HolderText(ch, info);
+  }
+  // The per-match summary, from the counters as they stand now. A pending NONZERO still open counts as
+  // "none" (its pair never arrived before the summary). The holder list is the chars seen this match.
+  std::string Summary() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return SummaryLocked();
+  }
+  // Counters, for the host test.
+  uint32_t calls() const { return calls_; }
+  uint32_t nonzero() const { return nonzero_; }
+  uint32_t rt_presses() const { return rt_presses_; }
+  uint32_t out_362() const { return out_362_; }
+  uint32_t out_79x() const { return out_79x_; }
+  uint32_t out_other() const { return out_other_; }
+  uint32_t out_none() const { return out_none_ + (pending_ ? 1 : 0); }
+  uint32_t case3_pairs() const { return case3_pairs_; }
+
+ private:
+  std::string SummaryLocked() const {
+    std::string s = "reversal probe match summary: handler calls " + std::to_string(calls_) + ", nonzero " +
+                    std::to_string(nonzero_) + ", rt>0 " + std::to_string(rt_gt0_) + ", rt presses " +
+                    std::to_string(rt_presses_) + ", outcomes 362/772 " + std::to_string(out_362_) + ", case3 " +
+                    std::to_string(out_79x_) + ", other " + std::to_string(out_other_) + ", none " +
+                    std::to_string(out_none_ + (pending_ ? 1 : 0)) + "; chars:";
+    if (holders_.empty()) return s + " none";
+    for (const auto& [ch, info] : holders_) {
+      s += " " + Hex(ch) + " holder ";
+      s += info.ok ? Hex(info.holder) + " count " + std::to_string(info.count) + " base " + Hex(info.base)
+                   : std::string("unreadable");
+      s += ";";
+    }
+    return s;
+  }
+  void ResetLocked() {
+    calls_ = nonzero_ = rt_gt0_ = rt_presses_ = 0;
+    out_362_ = out_79x_ = out_other_ = out_none_ = case3_pairs_ = 0;
+    pending_ = false;
+    pending_a_ = pending_d_ = 0;
+    prev_rt_ = 0;
+    holders_.clear();
+  }
+  mutable std::mutex mutex_;
+  bool announced_ = false;
+  uint32_t last_clock_ = 0;
+  uint32_t calls_ = 0, nonzero_ = 0, rt_gt0_ = 0, rt_presses_ = 0;
+  uint32_t out_362_ = 0, out_79x_ = 0, out_other_ = 0, out_none_ = 0, case3_pairs_ = 0;
+  bool pending_ = false;
+  uint32_t pending_a_ = 0, pending_d_ = 0;
+  int prev_rt_ = 0;
+  std::map<uint32_t, HolderInfo> holders_;
+};
 
 }  // namespace wwe2k14::reversal_probe

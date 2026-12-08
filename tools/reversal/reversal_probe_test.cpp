@@ -73,6 +73,100 @@ int main() {
             Has(PairAssignText(0x10000000u, 0x20000000u, 332, 333, 0x82554134u), "caller 0x82554134"),
         "the pair line shows another pair and its caller");
 
+  // Session 118 (the pre-build Auto Reverse probe): the handler site, the case-3 moves, the per-call line,
+  // the holder line, and the session (correlation + per-match summary).
+  Check(IsHandlerSite(0x825517B0u) && !IsHandlerSite(0x825541A8u) && !IsHandlerSite(0x8267D350u),
+        "only the handler site (0x825517B0) is a handler site");
+  Check(kHandlerPairSite == 0x82551894u, "the handler pair-assign site is 0x82551894 (case 0/4/5)");
+  Check(IsCase3Move(782) && IsCase3Move(783) && IsCase3Move(785) && IsCase3Move(786) && IsCase3Move(789) &&
+            IsCase3Move(790) && IsCase3Move(793) && IsCase3Move(795) && IsCase3Move(796) && IsCase3Move(797) &&
+            IsCase3Move(798) && IsCase3Move(799),
+        "every 79x move of case 3 passes (782..799 as listed in analysis 2.3)");
+  Check(!IsCase3Move(362) && !IsCase3Move(772) && !IsCase3Move(781) && !IsCase3Move(784) && !IsCase3Move(800) &&
+            !IsCase3Move(323) && !IsCase3Move(815),
+        "no other move passes (not 362/772, not the gaps 781/784/800, not 323/815)");
+  Check(IsCase3Pair(795, 772) && IsCase3Pair(782, 783) && !IsCase3Pair(362, 772) && !IsCase3Pair(323, 772) &&
+            !IsCase3Pair(772, 772),
+        "a case-3 pair passes, a reversal / grapple / lock pair does not");
+  Check(IsReversalPair(362, 772) && !IsReversalPair(772, 362) && !IsReversalPair(362, 771),
+        "only 362/772 is the reversal pair");
+  Check(IsLockPair(772, 772) && !IsLockPair(362, 772), "only 772/772 is the lock step");
+
+  const HandlerEvent ev{0x456BAF10u, 0x45577710u, 1, 0, 0, 0, 1, 0x00, true, 0, 0x1234u, 0x5678u, 3804};
+  Check(HandlerCallText(ev) == "82655818 handler from 0x825517B0: a=0x456BAF10 d=0x45577710 b=1 -> 0 rt=0 com_a=0 "
+                               "com_d=1 p24=0x00 d28=0x00000000 a4c4=0x00001234 d4c4=0x00005678 clk=3804",
+        "the handler per-call line (return 0, RT 0, human a, CPU d)");
+  HandlerEvent ev_rt = ev;
+  ev_rt.result = 1;
+  ev_rt.rt = 255;
+  ev_rt.p24_ok = false;
+  Check(Has(HandlerCallText(ev_rt), "-> 1 rt=255") && Has(HandlerCallText(ev_rt), "p24=xx"),
+        "the handler line shows a nonzero result, RT 255, and an unreadable p24 as xx");
+  HandlerEvent ev_nopad = ev;
+  ev_nopad.rt = -1;
+  Check(Has(HandlerCallText(ev_nopad), "rt=-1"), "the handler line shows rt=-1 when there is no pad");
+  const HolderInfo holder_ok{0x12345678u, 839, 0x87654321u, true};
+  Check(HolderText(0x456BAF10u, holder_ok) == "reversal probe char 0x456BAF10: holder 0x12345678 count 839 base 0x87654321",
+        "the holder line (count/base for Q8)");
+  Check(HolderText(0x456BAF10u, HolderInfo{}) == "reversal probe char 0x456BAF10: holder unreadable",
+        "the holder line says unreadable when the chain breaks");
+
+  // the session: one match, two handler calls (one nonzero with RT), two chars, lock step then 362/772.
+  ProbeSession s;
+  Check(Has(s.Announce(), "S118") && s.Announce().empty(), "the liveness header fires once");
+  Check(s.CheckBoundary(0).empty(), "a clock of 0 (before the bell) is ignored, not a boundary");
+  Check(s.CheckBoundary(100).empty(), "the first clock of the match is not a boundary");
+  const HandlerEvent c1{0x456BAF10u, 0x45577710u, 1, 0, 0, 0, 1, 0x00, true, 0, 0, 0, 3804};
+  const HandlerEvent c2{0x45577710u, 0x456BAF10u, 1, 1, 255, 1, 0, 0x00, true, 0, 0, 0, 3810};
+  Check(Has(s.HandlerCall(c1), "-> 0 rt=0") && Has(s.HandlerCall(c2), "-> 1 rt=255"),
+        "the session logs both handler calls (return 0, then nonzero with RT)");
+  Check(Has(s.Holder(0x456BAF10u, HolderInfo{0x33333333u, 839, 0x44444444u, true}), "holder 0x33333333") &&
+            s.Holder(0x456BAF10u, HolderInfo{0x33333333u, 839, 0x44444444u, true}).empty() &&
+            Has(s.Holder(0x45577710u, HolderInfo{0x11111111u, 839, 0x22222222u, true}), "holder 0x11111111"),
+        "each char's holder is logged once per match");
+  Check(s.PairAssign(772, 772, 0x8254E7A0u).empty(), "the nested lock step does not consume the pending NONZERO");
+  const std::string outcome = s.PairAssign(362, 772, 0x82551894u);
+  Check(outcome == "82655818 handler outcome 362/772 (case 0/4/5) caller 0x82551894 for NONZERO a=0x45577710 d=0x456BAF10",
+        "the pending NONZERO is consumed by the 362/772 pair after the lock step");
+  Check(s.calls() == 2 && s.nonzero() == 1 && s.rt_presses() == 1 && s.out_362() == 1 && s.out_79x() == 0 &&
+            s.out_other() == 0 && s.out_none() == 0,
+        "the session counters after the reversal (2 calls, 1 nonzero, 1 RT press, 1 outcome 362/772)");
+  Check(s.CheckBoundary(3810).empty(), "the clock advances within the match (last handler clock)");
+  const std::string summary = s.CheckBoundary(200);
+  Check(Has(summary, "reversal probe match summary:") &&
+            Has(summary, "handler calls 2, nonzero 1, rt>0 1, rt presses 1") &&
+            Has(summary, "outcomes 362/772 1, case3 0, other 0, none 0") &&
+            Has(summary, "0x45577710 holder 0x11111111 count 839 base 0x22222222") &&
+            Has(summary, "0x456BAF10 holder 0x33333333 count 839 base 0x44444444"),
+        "the boundary flushes the previous match's summary (counters + both holders)");
+  Check(s.calls() == 0 && s.CheckBoundary(300).empty(), "the counters reset for the new match");
+
+  // case 3, other, and none outcomes.
+  ProbeSession s3;
+  s3.Announce();
+  s3.CheckBoundary(100);
+  const HandlerEvent n3{0x456BAF10u, 0x45577710u, 1, 1, 255, 0, 1, 0, true, 0, 0, 0, 4000};
+  Check(Has(s3.HandlerCall(n3), "-> 1"), "case-3 session: the NONZERO is logged");
+  Check(s3.PairAssign(795, 772, 0x8266C800u) ==
+            "82655818 handler outcome 79x (case 3) moves 795/772 caller 0x8266C800 for NONZERO a=0x456BAF10 d=0x45577710",
+        "a 79x pair after the NONZERO is the case-3 outcome");
+  Check(s3.out_79x() == 1 && s3.case3_pairs() == 1, "the case-3 counters");
+  ProbeSession so;
+  so.Announce();
+  so.CheckBoundary(100);
+  Check(Has(so.HandlerCall(n3), "-> 1"), "other session: the NONZERO is logged");
+  Check(Has(so.PairAssign(323, 772, 0x826BE9E4u), "OTHER moves 323/772") && so.out_other() == 1,
+        "an unexpected pair after the NONZERO is the other outcome");
+  ProbeSession sn;
+  sn.Announce();
+  sn.CheckBoundary(100);
+  sn.HandlerCall(n3);
+  sn.HandlerCall(n3);
+  Check(sn.out_none() == 2, "a NONZERO replaced before its pair counts as none (plus the still-pending one)");
+  Check(Has(sn.PairAssign(362, 772, 0x82551894u), "362/772"), "the second NONZERO is consumed by its pair");
+  Check(sn.out_none() == 1 && sn.out_362() == 1, "only the replaced NONZERO stays none");
+  Check(Has(sn.Summary(), "none 1"), "the summary counts the replaced NONZERO as none");
+
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;
 }

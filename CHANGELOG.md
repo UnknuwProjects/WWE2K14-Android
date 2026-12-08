@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.0-beta.3] - 2026-12-08
+
+### Added
+
+- The pre-build Auto Reverse probe: the reversal probe now logs every interaction-test call from the handler, including return 0, with the right trigger as the game sees it, whether each wrestler is human or CPU, the candidate fields that could carry the trigger, and the match clock; each nonzero test is correlated with the pair assignment that follows it (362/772, a 79x pair for case 3, or other); each wrestler's move table is logged once per match; and a per-match summary is logged at the next match. This answers, before any forcing hook is built, whether the trigger is a press or a hold, how often case 3 runs, whether the human identity is as assumed, and whether the move table is shared across wrestlers. Nothing in gameplay changes: the probe is read-only and has no setting. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days.
+
 ## [v0.7.0-beta.2] - 2026-12-08
 
 ### Added

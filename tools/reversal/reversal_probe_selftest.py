@@ -29,6 +29,15 @@ PLANTS = [
     ('move_note_always', r'return seen\.emplace\(std::string\(fn\), move\)\.second;', 'return true;'),
     ('nonzero_text', r'"82655818 NONZERO from ', '"82655818 NONZERO frm '),
     ('pair_text', r'"pair assign 824EEAB8: ', '"pair assign 824EEAB9: '),
+    # Session 118 (the pre-build Auto Reverse probe): the handler site, the case-3 set, the reversal pair, the
+    # handler line, the outcome line, the summary line, and the match-boundary direction.
+    ('handler_site', r'kHandlerSite = 0x825517B0u;', 'kHandlerSite = 0x825517B4u;'),
+    ('case3_782', r'case 782: case 783:', 'case 781: case 783:'),
+    ('reversal_pair', r'return move_x == 362 && move_y == 772;', 'return move_x == 363 && move_y == 772;'),
+    ('handler_text', r'"82655818 handler from " \+ Hex\(kHandlerSite\)', '"82655818 handler frm " + Hex(kHandlerSite)'),
+    ('outcome_text', r'"82655818 handler outcome 362/772 \(case 0/4/5\) caller "', '"82655818 handler outcome 362/772 (case 0/4/4) caller "'),
+    ('summary_text', r'"reversal probe match summary: handler calls "', '"reversal probe match summari: handler calls "'),
+    ('boundary_dir', r'if \(last_clock_ > 0 && clock < last_clock_\) \{', 'if (last_clock_ > 0 && clock > last_clock_) {'),
 ]
 
 
@@ -107,6 +116,19 @@ def main():
         director = read('src/situation_director.h')
         check(len(re.findall(r'#include "reversal_probe\.h"', director)) == 1,
               'situation_director.h includes reversal_probe.h (its one includer)')
+        # Session 118: the human/CPU predicate is declared once (already emitted, no CONFIG entry); the probe reads
+        # the trigger through the input override; and the probe never assigns to the hook context (read-only: no
+        # force anywhere in the probe).
+        check(len(re.findall(r'REX_EXTERN\(__imp__sub_825A0B50\);', hook)) == 1,
+              'one REX_EXTERN for sub_825A0B50 in reversal_probe.h')
+        check(len(re.findall(r'RightTriggerNow\(\)', hook)) == 1, 'the probe reads RT through RightTriggerNow()')
+        check(not re.search(r'ctx\.(r3|lr)(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook),
+              'the probe never assigns to the hook context (ctx.r3 / ctx.lr)')
+        script = read('src/input_script.h')
+        check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
+              'one RightTriggerNow() in input_script.h')
+        check('XamInputGetStateOverride(0, 0, ppc_ptr_t<rex::input::X_INPUT_STATE>::from_host(&state))' in script,
+              'RightTriggerNow() polls the same override the game polls')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if problems:

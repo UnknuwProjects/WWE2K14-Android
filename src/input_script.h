@@ -3215,6 +3215,19 @@ inline uint32_t XamInputGetStateOverride(uint32_t user_index, uint32_t flags,
   return result;
 }
 
+// Session 118 (the reversal probe): the right trigger as the game sees it right now — the same override the game
+// polls (replay + input script + pad filters included), user 0, gamepad query. The override is the only honest
+// source: the touch RT button reaches the game through the pad filter (mouse_menu.h's ListPadFilter sets
+// right_trigger = 255 there), so polling the raw entry would miss it. Returns 0-255, or -1 when the pad is not
+// connected. Read-only: polling the pad twice returns the same state (the touch filter holds a press for 60 ms,
+// so a press is visible to this poll only while the game would see it too). With input recording on, this poll
+// is also recorded, like the game's own polls.
+inline int RightTriggerNow() {
+  rex::input::X_INPUT_STATE state{};
+  const uint32_t r = XamInputGetStateOverride(0, 0, ppc_ptr_t<rex::input::X_INPUT_STATE>::from_host(&state));
+  return r == kXamSuccess ? int(state.gamepad.right_trigger) : -1;
+}
+
 inline uint32_t XamInputGetCapabilitiesOverride(uint32_t user_index, uint32_t flags,
                                                 ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
   return replay::g_replay.Caps(user_index, flags, caps,
