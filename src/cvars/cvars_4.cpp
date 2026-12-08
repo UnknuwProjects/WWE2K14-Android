@@ -21,6 +21,12 @@ REXCVAR_DEFINE_STRING(wwe2k14_audio_capture, "", "wwe2k14",
                       "Write the game's final audio mix (stereo 48 kHz 16-bit) to FILE.wav + FILE.stamps.csv (guest "
                       "frame of each audio frame). Session 18; see src/audio_capture.h");
 
+//@ src/audio_health.h | - | -
+REXCVAR_DEFINE_BOOL(wwe2k14_audio_health, true, "wwe2k14",
+                    "S116 AUDHEALTH (Android): the audio health line (one line every 10 s: frames the device asked vs the game gave, the silence "
+                    "inserted, the picture's drift) and the audio threads' raise to Android's audio priority (src/audio_health.h). False = the "
+                    "stall log alone, as before");
+
 //@ src/bink_serve.h | - | -
 REXCVAR_DEFINE_STRING(wwe2k14_bink_selftest, "", "wwe2k14",
                       "S112 BINKSERVE1: a headless self-test of the game's own Bink (no window, GPU, audio or game thread): decode the first "

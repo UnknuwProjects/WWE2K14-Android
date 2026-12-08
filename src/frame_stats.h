@@ -83,6 +83,7 @@
 
 #if defined(__ANDROID__)
 #include "android_perf_hint.h"  // Session 64: each frame's length to the phone's CPU governor
+#include "perf_hint_work.h"  // S116 HEATCLOCK: each frame's work (its length less the vblank-tick wait) to the governor
 #include "android_pace.h"       // Session 93: present pacing, thermal headroom, the M5c pace gate switch
 #include "android_driver.h"     // Session 72: the custom driver's trial file goes after a few hundred frames
 #include "android_frame_rate.h"  // Session 73: the screen's refresh rate set for a 60 fps source
@@ -279,8 +280,13 @@ class FrameStats {
     // Session 73 (moved below the GPU read in Session 95): dynamic resolution judges on the GPU time too.
     if (!g_frame_time_ignore_next.load(std::memory_order_relaxed)) dynres::g_controller.OnFrame(ms, last_gpu_ms_, game_cpu_ms);
 #if defined(__ANDROID__)
-    // The frame's length and the GPU's time (b77: the hint session reports GPU time too where Android has it, API 35).
-    if (!g_frame_time_ignore_next.load(std::memory_order_relaxed)) perf_hint::g_perf_hint.OnFrame(ms, last_gpu_ms_);
+    // The frame's work and the GPU's time (b77: the hint session reports GPU time too where Android has it, API 35). S116 HEATCLOCK: the work is the frame's
+    // length less the swap thread's wait for our vblank tick, at least the render host's CPU (perf_hint_work.h); before, the whole length (always about the target).
+    {
+      const frame_split::WaitsMs waits = frame_split::TakeWaits();
+      const double hint_ms = perf_hint::g_perf_hint.Reporting() ? perf_hint_work::g_work.Take(ms, waits.fence, record_thread_ms) : ms;
+      if (!g_frame_time_ignore_next.load(std::memory_order_relaxed)) perf_hint::g_perf_hint.OnFrame(hint_ms, last_gpu_ms_);
+    }
     android_pace::OnFrame();  // Session 93: present pacing's frame rate, the thermal headroom (all off by default)
 #endif
     KeepWarm(now, ms);

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.0-beta.2] - 2026-12-08
+
+### Added
+
+- Upstream performance round, cherry-picked from v0.5.4 / v0.5.4.1 (not a merge). The performance hint is now told each frame's real work instead of its full 16.7 ms length, so the governor can lower the clocks on light frames; when the phone refuses every hint session, the busy threads fall back to the faster cores instead of staying on the slowest cluster; the audio threads run at Android's audio priority, with a health line every 10 s (frames asked vs given, silence inserted, picture drift); and the owner-timing thread sleeps to the next vblank instead of waking every 200 µs. The audio mix-ahead stays at 16 frames (~85 ms), above upstream's 12 — that part was not copied. Each item has an off switch (--wwe2k14_android_perf_hint_work=false, --wwe2k14_audio_health=false, --wwe2k14_android_perf_hint=false, --wwe2k14_owner_timing=false). This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. None of this is measured on a phone yet; the phone run decides.
+
 ## [v0.7.0-beta.1] - 2026-12-07
 
 ### Added

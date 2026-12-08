@@ -312,6 +312,13 @@ REXCVAR_DEFINE_BOOL(wwe2k14_pacing_log, true, "wwe2k14",
                     "the frame rate, and the late-frame threshold (log only; the timeline events need "
                     "--wwe2k14_timeline=true)");
 
+//@ src/perf_hint_work.h | - | defined(__ANDROID__)
+#if defined(__ANDROID__)
+REXCVAR_DEFINE_BOOL(wwe2k14_android_perf_hint_work, true, "wwe2k14",
+                    "S116 HEATCLOCK (Android): the performance hint is told each frame's work (its length less the wait for the vblank "
+                    "tick, at least the render host's CPU) instead of its whole length (src/perf_hint_work.h)");
+#endif
+
 //@ src/photo_mode.h | - | -
 REXCVAR_DEFINE_BOOL(wwe2k14_photo_pause_item, true, "wwe2k14",
                     "Session 33: with --wwe2k14_photo_mode, a PHOTO MODE row in the match's pause menu (before QUIT "

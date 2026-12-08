@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <string>
 
+#include "audio_health.h"  // S116 AUDHEALTH: the audio health line, once per guest frame
 #include "frame_stats.h"
 #include "input_script.h"
 #include "bookmark.h"  // Session 29: the "that, just now" key (frame-time ring always on, the key in harness runs)
@@ -398,6 +399,7 @@ inline void VdSwapOverride(mapped_void buffer_ptr, mapped_void fetch_ptr, mapped
   victory_theme::OnFrame(REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(0));  // no-op unless a manager theme of ours plays (S112 VICTORYMGR)
   ultrawide::OnFrame(REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(0), g_guest_frame);  // no-op at 16:9
   perf_report::OnFrame();  // no-op unless --wwe2k14_perf_report (after step_rate: its scene flags)
+  wwe2k14::audio_health::OnSwap();  // S116 AUDHEALTH: the audio health line + the audio threads' priority scan
   ProfilerOnSwap();
   rex::kernel::xboxkrnl::VdSwap_entry(buffer_ptr, fetch_ptr, unk2, unk3, unk4, frontbuffer_ptr,
                                       texture_format_ptr, color_space_ptr, width, height);

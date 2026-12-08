@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../thread_cpu.h"  // S105 A10: the Threads section
+#include "../audio_health_core.h"  // S116 AUDHEALTH: the Audio section
 
 namespace mlauncher::report {
 
@@ -84,6 +85,8 @@ struct GameLog {
   std::vector<std::string> readback_notes, slot_notes, window_notes, rank_notes;  // latch / slot failures / window on-off + wide resolves / rank
   int readback_seen = 0, slot_seen = 0, window_seen = 0, rank_seen = 0;
   std::vector<wwe2k14::thread_cpu::Window> threads;  // S105 A10: "[wwe2k14][perf][threads] t=" lines, one per 10 s
+  std::vector<wwe2k14::audio_health::Window> audio;  // S116 AUDHEALTH: "[wwe2k14][audio] t=" lines, one per 10 s
+  std::vector<std::string> audio_notes;              // S116 AUDHEALTH: "[wwe2k14][audio] priority" lines (capped)
   std::map<long, std::string> slow;  // "slow frame N:" -> the text after "ms (t=...):"
 };
 
@@ -175,6 +178,14 @@ inline void ReadGameLog(const fs::path& file, GameLog& g) {
     }
     if (wwe2k14::thread_cpu::Window tw; wwe2k14::thread_cpu::ParseLine(line, "[wwe2k14][perf][threads] ", tw)) {  // S105 A10
       g.threads.push_back(std::move(tw));
+      continue;
+    }
+    if (wwe2k14::audio_health::Window aw; wwe2k14::audio_health::ParseLine(line, aw)) {  // S116 AUDHEALTH
+      g.audio.push_back(aw);
+      continue;
+    }
+    if (const size_t at = line.find(wwe2k14::audio_health::kPrioKey); at != std::string::npos) {
+      if (g.audio_notes.size() < 6) g.audio_notes.push_back(Trim(line.substr(at)));
       continue;
     }
     if (line.find("[wwe2k14][warm] keep-warm") != std::string::npos) {
@@ -492,6 +503,7 @@ inline std::string Build(const Inputs& in) {
     }
     r += wwe2k14::thread_cpu::Section(g.threads, launcher_threads);
   }
+  r += wwe2k14::audio_health::Section(g.audio, g.audio_notes);  // S116 AUDHEALTH: silence inserted, picture drift, the audio threads' priority
 
   // 6. The GPU's clock (b77: each entrance's first seconds ran the GPU slowly in Jarrod's b76 log).
   r += "\nGPU\n---\n";

@@ -113,6 +113,7 @@
 #include "scene_live/liquid_contrib.h"  // S103 SWF: RegisterLiquid (the wrestlers' liquid maps: sweat / blood items at the sweat node's entry), wired in OnPostSetup
 REXCVAR_DECLARE(bool, wwe2k14_rdr_liquid_map);
 #include "audio_capture.h"  // --wwe2k14_audio_capture (Session 18, sound for re-shoots, default off)
+#include "audio_health.h"  // S116 AUDHEALTH: the audio health line + the audio threads' priority raise (default on)
 #include "audio_underrun.h"  // perf fixes (v0.6.1): the audio producer stall log (always on)
 #include "precompile.h"     // --wwe2k14_precompile (Session 70: the launcher's precompile, default off)
 #include "native_frame.h"   // --wwe2k14_native_frame (Session 79: the HD 520 arc's switch, default off)
@@ -1229,6 +1230,7 @@ class Wwe2k14App : public rex::ReXApp {
     wwe2k14::precompile::Install();   // no-op unless --wwe2k14_precompile (Session 70: the launcher's precompile)
     wwe2k14::audio_capture::Install();  // no-op unless --wwe2k14_audio_capture (Session 18)
     wwe2k14::audio_underrun::Install();  // perf fixes (v0.6.1): the audio stall log (always on; forwards to the capture above)
+    wwe2k14::audio_health::Install();  // S116 AUDHEALTH: the health line + the audio priority scan (off with --wwe2k14_audio_health=false)
     wwe2k14::g_input_script.Init();
     wwe2k14::live::Install();  // no-op unless --wwe2k14_live (Session 29)
   }

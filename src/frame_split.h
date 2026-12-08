@@ -5,6 +5,8 @@
 //   * the scene-live EndFrame, the replay walk, the fence waits and the frame-barrier wait: a steady_clock pair each, per frame / per wait (not per draw or per
 //     record), taken only while g_on is set (one relaxed load otherwise). The sums are thread_local: OnSwap runs on the swap thread, so another thread's waits
 //     (the update thread's own fence waits) never reach the row.
+// S116 HEATCLOCK: the fence pairs are also taken ALWAYS, into t_waits (below), so the performance hint can be told the frame's work (its length less
+// the fence wait, perf_hint_work.h).
 // Instruments never change the game's device or hot path: nothing here touches a guest register or memory.
 #pragma once
 
@@ -34,6 +36,29 @@ struct ThreadSums {
   bool in_walk = false;
 };
 inline thread_local ThreadSums t_sums;
+
+// S116 HEATCLOCK: where the swap thread spends a frame off its own CPU in GPU fence waits, counted ALWAYS, not only with the csv split on.
+// FrameStats::OnSwap takes the waits since its last swap (TakeWaits) and reports the frame without them (perf_hint_work.h). Cumulative
+// wall-time ns, this thread only (another thread's waits never reach it). Only the fence is taken: the barrier and the present hooks stay
+// split-only, as before (HEATCLOCK reads the fence alone).
+struct WaitTotals {
+  uint64_t fence = 0, fence_start = 0;
+  uint64_t taken_fence = 0;  // the total at this thread's last TakeWaits
+};
+inline thread_local WaitTotals t_waits;
+
+// The waits since THIS thread's last take, ms. The snapshot lives in the thread_local, so a VdSwap on another thread takes that thread's own waits and never diffs one
+// thread's totals against another's.
+struct WaitsMs {
+  double fence = 0;
+};
+inline WaitsMs TakeWaits() {
+  WaitTotals& w = t_waits;
+  WaitsMs r;
+  r.fence = double(w.fence - w.taken_fence) / 1e6;
+  w.taken_fence = w.fence;
+  return r;
+}
 
 // sub_82BB5BE8's hook (replay_watch.h): once per frame.
 inline void WalkAddReader(ThreadSums& s) {  // F1: the reader's draw / present time that ran since the walk's start / last cut
@@ -73,15 +98,24 @@ struct WalkScope {
   WalkScope& operator=(const WalkScope&) = delete;
 };
 
-// gpu_timeline.h's gwait_b / gwait_e (a wait: per frame a handful).
+// gpu_timeline.h's gwait_b / gwait_e (a wait: per frame a handful). S116 HEATCLOCK: t_waits always; t_sums only with the split on.
 inline void FenceBegin() {
+  const uint64_t now = NowNs();
+  t_waits.fence_start = now;
   if (!g_on.load(std::memory_order_relaxed)) return;
-  t_sums.fence_start = NowNs();
+  t_sums.fence_start = now;
 }
 inline void FenceEnd() {
+  WaitTotals& w = t_waits;
   ThreadSums& s = t_sums;
+  if (!w.fence_start && !s.fence_start) return;
+  const uint64_t now = NowNs();
+  if (w.fence_start) {
+    w.fence += now - w.fence_start;
+    w.fence_start = 0;
+  }
   if (!s.fence_start) return;
-  const uint64_t d = NowNs() - s.fence_start;
+  const uint64_t d = now - s.fence_start;
   s.fence_start = 0;
   s.c.fence += d;
   if (s.in_walk) s.c.fence_in_walk += d;

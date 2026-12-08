@@ -18,7 +18,8 @@
 //
 // The tap has one slot, shared with the WAV capture (audio_capture.h): this module owns the
 // registration, and forwards every frame to the capture while it is open, so the capture's
-// reshoot audio keeps working with the stall log on. Do not register a second tap.
+// reshoot audio keeps working with the stall log on. The audio health line's meter
+// (audio_health.h, S116 AUDHEALTH) rides the same tap the same way. Do not register a second tap.
 #pragma once
 
 #include <rex/cvar.h>
@@ -31,6 +32,7 @@
 #include <mutex>
 
 #include "audio_capture.h"  // g_capture: forwarded every tapped frame while it is open
+#include "audio_health.h"  // S116 AUDHEALTH: g_meter rides the same tap (one slot: this module owns it)
 
 REXCVAR_DECLARE(int32_t, audio_maxqframes);
 
@@ -97,6 +99,10 @@ inline void OnTap(void* user, const void* frame, uint32_t samples, uint32_t chan
   }
   // Outside the lock: the capture takes its own (its OnFrame is the same call the tap used to make).
   if (audio_capture::g_capture.IsOpen()) audio_capture::g_capture.OnFrame(frame, samples, channels, frequency);
+  // S116 AUDHEALTH: the health line's meter rides the same tap, one frame at a time, only while armed.
+  if (audio_health::g_tap_on.load(std::memory_order_relaxed))
+    audio_health::g_meter.OnFrame(samples, frequency,
+                                  std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
 }
 
 inline void Install() {
