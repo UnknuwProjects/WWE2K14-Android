@@ -28,9 +28,9 @@ sys.path.insert(0, str(HERE))
 import check_apk as c  # noqa: E402
 
 LINE = ['android-v0.5.2', 'android-v0.5.2.1', 'android-v0.5.2.2', 'android-v0.5.2.9', 'android-v0.5.3', 'android-v0.5.10',
-        'android-v0.6.0', 'android-v0.7.0-beta.1', 'android-v0.7.0-beta.2', 'android-v0.7.0-beta.3', 'android-v0.7.0', 'android-v0.99.99.9', 'android-v1.0.0', 'android-v1.0.0.1', 'android-v1.1.0']
+        'android-v0.6.0', 'android-v0.7.0-beta.1', 'android-v0.7.0-beta.2', 'android-v0.7.0-beta.3', 'android-v0.7.0-beta.4', 'android-v0.7.0', 'android-v0.99.99.9', 'android-v1.0.0', 'android-v1.0.0.1', 'android-v1.1.0']
 CODES = {'android-v0.5.2': 5020, 'android-v0.5.2.1': 5021, 'android-v0.5.3': 5030, 'android-v1.0.0.1': 100001,
-         'android-v0.7.0-beta.1': 6991, 'android-v0.7.0-beta.2': 6992, 'android-v0.7.0-beta.3': 6993, 'android-v0.7.0-beta.9': 6999, 'android-v0.7.0': 7000, 'android-v0.7.0.1': 7001}
+         'android-v0.7.0-beta.1': 6991, 'android-v0.7.0-beta.2': 6992, 'android-v0.7.0-beta.3': 6993, 'android-v0.7.0-beta.4': 6994, 'android-v0.7.0-beta.9': 6999, 'android-v0.7.0': 7000, 'android-v0.7.0.1': 7001}
 REFUSED = ['android-v0.5.2.0', 'android-v0.5.2.10', 'android-v0.5.2.1.1', 'android-v0.100.0', 'android-v0.5.100', 'v0.5.2.1',
            'android-0.5.2', 'android-v0.5', 'android-v0.7.0-beta.0', 'android-v0.7.0-beta.10', 'android-v0.7.0-beta',
            'android-v0.7.0.1-beta.1', 'android-v0.7.0-beta.1.1']
@@ -94,7 +94,7 @@ def main() -> int:
     # 2. the command build_apk.ps1 / bump_version.ps1 call
     cmd = [sys.executable, '-I', str(HERE / 'check_apk.py'), '--version-code']
     for v, rc, out in (('android-v0.5.2.1', 0, '5021'), ('android-v0.0.1', 3, None), ('android-v0.5.2.0', 2, None),
-                       ('android-v0.7.0-beta.1', 0, '6991'), ('android-v0.7.0-beta.2', 0, '6992'), ('android-v0.7.0-beta.3', 0, '6993'), ('android-v0.7.0-beta.0', 2, None)):
+                       ('android-v0.7.0-beta.1', 0, '6991'), ('android-v0.7.0-beta.2', 0, '6992'), ('android-v0.7.0-beta.3', 0, '6993'), ('android-v0.7.0-beta.4', 0, '6994'), ('android-v0.7.0-beta.0', 2, None)):
         r = subprocess.run(cmd + [v], capture_output=True, text=True)
         if r.returncode != rc or (out is not None and r.stdout.strip() != out):
             bad.append(f'--version-code {v}: exit {r.returncode} {r.stdout.strip()!r}, want exit {rc} {out!r}')

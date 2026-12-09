@@ -113,7 +113,7 @@ int main() {
 
   // the session: one match, two handler calls (one nonzero with RT), two chars, lock step then 362/772.
   ProbeSession s;
-  Check(Has(s.Announce(), "S118") && s.Announce().empty(), "the liveness header fires once");
+  Check(Has(s.Announce(), "S119") && s.Announce().empty(), "the liveness header fires once");
   Check(s.CheckBoundary(0).empty(), "a clock of 0 (before the bell) is ignored, not a boundary");
   Check(s.CheckBoundary(100).empty(), "the first clock of the match is not a boundary");
   const HandlerEvent c1{0x456BAF10u, 0x45577710u, 1, 0, 0, 0, 1, 0x00, true, 0, 0, 0, 3804};
@@ -135,11 +135,39 @@ int main() {
   const std::string summary = s.CheckBoundary(200);
   Check(Has(summary, "reversal probe match summary:") &&
             Has(summary, "handler calls 2, nonzero 1, rt>0 1, rt presses 1") &&
+            Has(summary, "rt presses 1, forced 0, outcomes 362/772 1") &&
             Has(summary, "outcomes 362/772 1, case3 0, other 0, none 0") &&
             Has(summary, "0x45577710 holder 0x11111111 count 839 base 0x22222222") &&
             Has(summary, "0x456BAF10 holder 0x33333333 count 839 base 0x44444444"),
         "the boundary flushes the previous match's summary (counters + both holders)");
   Check(s.calls() == 0 && s.CheckBoundary(300).empty(), "the counters reset for the new match");
+
+  // Session 119 (Auto Reverse, the force): a forced call is a NONZERO with rt=0 (no press — that is the point
+  // of the force) and a human reverser (com_d=0); the line marks it forced=1, the session counts it, and the
+  // pair after it is the outcome like any other NONZERO.
+  const HandlerEvent f1{0x45577710u, 0x456BAF10u, 1, 1, 0, 1, 0, 0x00, true, 0, 0, 0, 3810, true};
+  Check(Has(HandlerCallText(f1), "-> 1 rt=0") && Has(HandlerCallText(f1), "com_d=0") &&
+            Has(HandlerCallText(f1), "forced=1"),
+        "the forced handler line (nonzero, no RT, human reverser, forced=1)");
+  Check(!Has(HandlerCallText(ev), "forced="), "an unforced line carries no forced marker (S118 lines unchanged)");
+  ProbeSession sf;
+  sf.Announce();
+  sf.CheckBoundary(100);
+  Check(Has(sf.HandlerCall(f1), "forced=1"), "the forced session: the NONZERO is logged as forced");
+  Check(sf.forced() == 1 && sf.nonzero() == 1 && sf.rt_presses() == 0,
+        "the forced counters (1 forced, 1 nonzero, 0 RT presses)");
+  Check(sf.PairAssign(362, 772, 0x82551894u) ==
+            "82655818 handler outcome 362/772 (case 0/4/5) caller 0x82551894 for NONZERO a=0x45577710 d=0x456BAF10",
+        "the forced NONZERO is consumed by the 362/772 pair after it");
+  Check(sf.out_362() == 1 && Has(sf.Summary(), "forced 1, outcomes 362/772 1"),
+        "the summary counts the forced reversal (forced 1, outcomes 362/772 1)");
+  ProbeSession sf2;
+  sf2.Announce();
+  sf2.CheckBoundary(100);
+  sf2.HandlerCall(f1);               // clk 3810
+  sf2.CheckBoundary(3810);           // the match clock advances (no boundary)
+  const std::string fsummary = sf2.CheckBoundary(200);  // a smaller clock is a new match
+  Check(Has(fsummary, "forced 1") && sf2.forced() == 0, "the forced counter resets for the new match");
 
   // case 3, other, and none outcomes.
   ProbeSession s3;

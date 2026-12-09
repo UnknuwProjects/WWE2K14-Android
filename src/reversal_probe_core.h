@@ -59,8 +59,13 @@
 // pair assign that follows it (362/772, a 79x pair for case 3, or other); each char's move table
 // ([[char+0xC4C]+0x28] + count/base) is logged once per match; a per-match summary is logged at the next match.
 // No CONFIG thunk is added: sub_825A0B50 is already emitted (wwe2k14_recomp.79.cpp:5752, init.cpp:14881) and is
-// called through scene_director::Caller, the same save/restore pattern the director uses. Read-only throughout:
-// the probe writes nothing to the game and never assigns to the hook context.
+// called through scene_director::Caller, the same save/restore pattern the director uses.
+//
+// Session 119 (Auto Reverse, the force): the probe's answer is that there is no trigger press to wait for, so the
+// force flips a 0 to a 1 on the handler's call itself, toggle-gated and human-reverser only (src/reversal_probe.h).
+// The probe stays read-only while the toggle is off (the default); with it on, the single guarded assignment
+// (ctx.r3.u32 = 1) is the only write, and the forced calls are marked `forced=1` on the handler line, logged once
+// each as `[wwe2k14][director] auto reverse forced`, and counted as `forced N` in the per-match summary.
 #pragma once
 
 #include <cstdint>
@@ -176,7 +181,8 @@ inline bool IsLockPair(uint32_t move_x, uint32_t move_y) { return move_x == 772 
 // One handler test call: a/d are the call's r3/r6 (the two wrestlers), b is r4 (kind flag), result is r3 after
 // the original (0/1). rt is the right trigger as the game sees it (0-255, -1 = no pad); com_a/com_d are
 // sub_825A0B50(a)/(d) (0 = human); p24 is the byte at [[a+0x24]] (p24_ok false = the pointer was not readable);
-// d28/a4c4/d4c4 are the [d+0x28]/[a+0x4C4]/[d+0x4C4] words; clock is frames since the bell.
+// d28/a4c4/d4c4 are the [d+0x28]/[a+0x4C4]/[d+0x4C4] words; clock is frames since the bell; forced is true
+// when the hook flipped the original's 0 to 1 (Session 119, toggle on, reverser human) — then result is 1.
 struct HandlerEvent {
   uint32_t a = 0, d = 0, b = 0, result = 0;
   int rt = -1;
@@ -185,6 +191,7 @@ struct HandlerEvent {
   bool p24_ok = false;
   uint32_t d28 = 0, a4c4 = 0, d4c4 = 0;
   uint32_t clock = 0;
+  bool forced = false;
 };
 // One char's move table (Q8): holder = [[char+0xC4C]+0x28], count = [holder+0], base = [holder+4].
 // ok false = the chain was not readable at some step (the values are 0 then).
@@ -194,11 +201,13 @@ struct HolderInfo {
 };
 
 inline std::string HandlerCallText(const HandlerEvent& ev) {
-  return "82655818 handler from " + Hex(kHandlerSite) + ": a=" + Hex(ev.a) + " d=" + Hex(ev.d) + " b=" + std::to_string(ev.b) +
-         " -> " + std::to_string(ev.result) + " rt=" + std::to_string(ev.rt) + " com_a=" + std::to_string(ev.com_a) +
-         " com_d=" + std::to_string(ev.com_d) + " p24=" +
-         (ev.p24_ok ? Hex(ev.p24, 2) : std::string("xx")) + " d28=" + Hex(ev.d28) + " a4c4=" + Hex(ev.a4c4) +
-         " d4c4=" + Hex(ev.d4c4) + " clk=" + std::to_string(ev.clock);
+  std::string s = "82655818 handler from " + Hex(kHandlerSite) + ": a=" + Hex(ev.a) + " d=" + Hex(ev.d) +
+                  " b=" + std::to_string(ev.b) + " -> " + std::to_string(ev.result) + " rt=" + std::to_string(ev.rt) +
+                  " com_a=" + std::to_string(ev.com_a) + " com_d=" + std::to_string(ev.com_d) + " p24=" +
+                  (ev.p24_ok ? Hex(ev.p24, 2) : std::string("xx")) + " d28=" + Hex(ev.d28) + " a4c4=" + Hex(ev.a4c4) +
+                  " d4c4=" + Hex(ev.d4c4) + " clk=" + std::to_string(ev.clock);
+  if (ev.forced) s += " forced=1";  // only on a forced call: an unforced line stays byte-identical to S118
+  return s;
 }
 inline std::string HolderText(uint32_t ch, const HolderInfo& info) {
   if (!info.ok) return "reversal probe char " + Hex(ch) + ": holder unreadable";
@@ -216,7 +225,8 @@ struct ProbeSession {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (announced_) return "";
     announced_ = true;
-    return "reversal probe handler trace on (S118): every call from 0x825517B0 incl. return 0, with RT + human/CPU + holder";
+    return "reversal probe handler trace on (S119): every call from 0x825517B0 incl. return 0, with RT + human/CPU + holder; "
+           "AUTO REVERSE flips a 0 to a 1 for a human reverser while its toggle is on (forced=1, one [director] line each)";
   }
   // The match boundary: call with the clock before each handler call. When the clock shows a new match, returns
   // the previous match's summary line ("" otherwise) and resets the counters for the new match. A clock of 0
@@ -234,10 +244,11 @@ struct ProbeSession {
     return "";
   }
   // One handler test call (return 0 included). Counts it, records a pending NONZERO for the pair correlation,
-  // and returns the per-call line.
+  // and returns the per-call line. A forced call is a NONZERO by construction (the flip sets result to 1).
   std::string HandlerCall(const HandlerEvent& ev) {
     const std::lock_guard<std::mutex> lock(mutex_);
     ++calls_;
+    if (ev.forced) ++forced_;
     if (ev.result != 0) {
       ++nonzero_;
       if (pending_) ++out_none_;  // the previous NONZERO never got its pair (replaced, not lost: counted)
@@ -291,6 +302,7 @@ struct ProbeSession {
   // Counters, for the host test.
   uint32_t calls() const { return calls_; }
   uint32_t nonzero() const { return nonzero_; }
+  uint32_t forced() const { return forced_; }
   uint32_t rt_presses() const { return rt_presses_; }
   uint32_t out_362() const { return out_362_; }
   uint32_t out_79x() const { return out_79x_; }
@@ -302,9 +314,9 @@ struct ProbeSession {
   std::string SummaryLocked() const {
     std::string s = "reversal probe match summary: handler calls " + std::to_string(calls_) + ", nonzero " +
                     std::to_string(nonzero_) + ", rt>0 " + std::to_string(rt_gt0_) + ", rt presses " +
-                    std::to_string(rt_presses_) + ", outcomes 362/772 " + std::to_string(out_362_) + ", case3 " +
-                    std::to_string(out_79x_) + ", other " + std::to_string(out_other_) + ", none " +
-                    std::to_string(out_none_ + (pending_ ? 1 : 0)) + "; chars:";
+                    std::to_string(rt_presses_) + ", forced " + std::to_string(forced_) + ", outcomes 362/772 " +
+                    std::to_string(out_362_) + ", case3 " + std::to_string(out_79x_) + ", other " +
+                    std::to_string(out_other_) + ", none " + std::to_string(out_none_ + (pending_ ? 1 : 0)) + "; chars:";
     if (holders_.empty()) return s + " none";
     for (const auto& [ch, info] : holders_) {
       s += " " + Hex(ch) + " holder ";
@@ -315,7 +327,7 @@ struct ProbeSession {
     return s;
   }
   void ResetLocked() {
-    calls_ = nonzero_ = rt_gt0_ = rt_presses_ = 0;
+    calls_ = nonzero_ = forced_ = rt_gt0_ = rt_presses_ = 0;
     out_362_ = out_79x_ = out_other_ = out_none_ = case3_pairs_ = 0;
     pending_ = false;
     pending_a_ = pending_d_ = 0;
@@ -325,7 +337,7 @@ struct ProbeSession {
   mutable std::mutex mutex_;
   bool announced_ = false;
   uint32_t last_clock_ = 0;
-  uint32_t calls_ = 0, nonzero_ = 0, rt_gt0_ = 0, rt_presses_ = 0;
+  uint32_t calls_ = 0, nonzero_ = 0, forced_ = 0, rt_gt0_ = 0, rt_presses_ = 0;
   uint32_t out_362_ = 0, out_79x_ = 0, out_other_ = 0, out_none_ = 0, case3_pairs_ = 0;
   bool pending_ = false;
   uint32_t pending_a_ = 0, pending_d_ = 0;

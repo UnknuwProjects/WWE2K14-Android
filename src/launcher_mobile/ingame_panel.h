@@ -154,6 +154,7 @@ struct Values {
   bool cheat_inf_signature = false;
   bool cheat_cpu_passive = false;
   bool cheat_omg_ring = false;
+  bool cheat_auto_reverse = false;
 };
 
 // The launcher's tables, mirrored (mobile_settings.h / presets.h). The panel keeps its own copies because the
@@ -361,6 +362,7 @@ inline void Load(Values& v) {
   if (gfxs::GetBool(json, "cheat_inf_signature", b)) v.cheat_inf_signature = b;
   if (gfxs::GetBool(json, "cheat_cpu_passive", b)) v.cheat_cpu_passive = b;
   if (gfxs::GetBool(json, "cheat_omg_ring", b)) v.cheat_omg_ring = b;
+  if (gfxs::GetBool(json, "cheat_auto_reverse", b)) v.cheat_auto_reverse = b;
 }
 
 // The keys one preset writes (the resolution pair, the slider cleared, the tier, the rest of the bundle).
@@ -592,7 +594,7 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     // the panel is opened once (the launcher also passes them as flags, which the cheats tick seeds from at its
     // first frame). Applying the file's values here covers a direct start without the launcher.
     wwe2k14::cheats::ApplyAll(s.cur.cheat_inf_finisher, s.cur.cheat_inf_signature, s.cur.cheat_cpu_passive,
-                              s.cur.cheat_omg_ring);
+                              s.cur.cheat_omg_ring, s.cur.cheat_auto_reverse);
     s.slider_percent = s.cur.render_percent != 0 ? s.cur.render_percent
                                                  : RenderPercentFromDrawHeight(EffectiveDrawHeight(s.cur));
     s.low_prev_crowd = -1;
@@ -1270,6 +1272,12 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     }
     Note("%s", T("Arms the OMG ring break for your wrestler when the game allows it. Only super heavyweights can break the ring, and it costs 3 finisher stock.",
                  "Mengaktifkan OMG ring break untuk pegulatmu saat game mengizinkannya. Hanya super heavyweight yang bisa menghancurkan ring, dan biayanya 3 stok finisher."));
+    if (ToggleRow(T("AUTO REVERSE", "AUTO REVERSE"), &cur.cheat_auto_reverse)) {
+      wwe2k14::cheats::SetAutoReverse(cur.cheat_auto_reverse);
+      SaveBool("cheat_auto_reverse", cur.cheat_auto_reverse);
+    }
+    Note("%s", T("Your wrestler reverses on his own whenever the game opens a reversal window - no trigger press needed. It only fires for a human wrestler, and only in a window the game itself opened.",
+                 "Pegulatmu membalikkan serangan sendiri setiap kali game membuka jendela reversal - tanpa perlu menekan trigger. Hanya berlaku untuk pegulat manusia, dan hanya di jendela yang dibuka game sendiri."));
   }
 
   void DrawFooter(State& s, float scale) {

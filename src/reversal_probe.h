@@ -1,9 +1,10 @@
-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): four read-only hooks that name the game's reversal decision from
-// a phone match. Included once, from src/situation_director.h, next to the OMG hook. Every hook calls the original and only reads
-// and logs; nothing is written to the game, so a match with the probe plays exactly like a match without it. Each log fires only
-// when a reversal is actually happening (the executor's two calls, a move-1250 start), so an ordinary match stays
-// quiet. The constants, the filters and the log lines are src/reversal_probe_core.h; the exact phone procedure is
-// work/auto-reverse-report.md. Once the trace names the target, this probe comes out and the real Auto Reverse hook goes in.
+// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): four hooks that name the game's reversal decision from
+// a phone match. Included once, from src/situation_director.h, next to the OMG hook. With the AUTO REVERSE toggle off
+// (the default) every hook calls the original and only reads and logs; nothing is written to the game, so a match with
+// the probe plays exactly like a match without it. Each log fires only when a reversal is actually happening (the
+// executor's two calls, a move-1250 start), so an ordinary match stays quiet. The constants, the filters and the log
+// lines are src/reversal_probe_core.h; the exact phone procedure is work/auto-reverse-report.md. The trace named the
+// target in session 119, so the real Auto Reverse force rides on the same hook now (below), and the probe stays as its log.
 // v0.6.7: a fourth hook (the state match, sub_825DB0C0) was here and is gone — its CONFIG thunk aborted the game on every
 // match entrance, so the address left the manifest and the hook went with it. See work/v066-crash-report.md.
 // v0.6.7 re-addressing: the three hook addresses below are codegen VAs (flat mapping: VA = image base + file offset).
@@ -31,11 +32,22 @@
 // correlated with the pair assign that follows it, each char's move table is logged once per match, and a per-match
 // summary is logged at the next match. No new hook and no CONFIG thunk: sub_825A0B50 is already emitted
 // (wwe2k14_recomp.79.cpp:5752, init.cpp:14881) and is called through scene_director::Caller (save/restore of every
-// register, the director's pattern). The probe is read-only throughout: it never writes to the game and never
-// assigns to the hook context. Gating: none — like the reversal probe since round 5, this logs whenever the game
+// register, the director's pattern). Gating: none — like the reversal probe since round 5, this logs whenever the game
 // runs (the "Lacak teks game" toggle gates only the text/tip probe, not this one). The session state and all line
 // formats are src/reversal_probe_core.h; the phone procedure is in the probe round's report
 // (AUTO-REVERSE-PROBE-REPORT.md, scratch, not the repo).
+//
+// Session 119 (Auto Reverse, the force): the probe's answer is that there is no trigger press to wait for —
+// run 034 proved a human reversal never carries one (rt=0 in every call of its bursts) and the test, the handler
+// and their chain read no controller state at all. So the force does not wait for a press: the handler's call IS
+// the game's reversal window (the handler only calls the test while its gate [H+0x2C] is open and its timer has
+// passed the threshold), and with the toggle on, a 0 from the original is flipped to 1 when the reverser (d) is
+// human. Original-first, handler-site only, human-reverser only, toggle-gated; the dispatcher and helper sites
+// never reach the force, and the toggle off (the default) leaves the probe read-only. One assignment to the hook
+// context (the return register r3 set to 1, below) — the only write in this file, and only on that guarded path. The force is
+// written after the last scene_director::Caller call in OnInteractionTest: the Caller snapshots the context at
+// construction and restores it after each call, so a force written before one would be wiped by the restore.
+// The full proof is AUTO-REVERSE-ROUND2-REPORT.md (scratch).
 //
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
@@ -47,6 +59,7 @@
 
 #include <cstdint>
 
+#include "cheats.h"         // g_auto_reverse (the AUTO REVERSE switch; the panel and the launcher write it)
 #include "guest_call.h"   // scene_director::Caller (save/restore around a game call)
 #include "guest_mem.h"    // scenario::U32/U8 (guest reads)
 #include "input_script.h"  // wwe2k14::RightTriggerNow (the RT as the game sees it)
@@ -88,9 +101,12 @@ inline HolderInfo ReadHolder(uint32_t ch) {
 }
 
 // A test call from the handler (lr 0x825517B0), return 0 included: the RT question is decided by the return-0
-// lines, not the NONZERO ones. Reads only — the original already ran, and nothing here writes to the game or
-// to the hook context (the Caller restores every register around each sub_825A0B50 call).
-inline void OnHandlerCall(PPCContext& ctx, uint8_t* base, uint32_t a, uint32_t b, uint32_t d, uint32_t result) {
+// lines, not the NONZERO ones. com_a/com_d are the human/CPU readings taken by the caller, so the force decision
+// and this log use the same reading; forced is true when the caller flipped the original's 0 to 1 (Session 119),
+// so the line below logs the result the game acts on. No Caller runs after the flip, so the 1 survives into the
+// handler; this function only reads guest memory and logs.
+inline void OnHandlerCall(PPCContext& ctx, uint8_t* base, uint32_t a, uint32_t b, uint32_t d, uint32_t result,
+                          uint32_t com_a, uint32_t com_d, bool forced) {
   ProbeSession& s = Session();
   const uint32_t clock = ReadU32(kMatchClock);
   if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
@@ -101,33 +117,50 @@ inline void OnHandlerCall(PPCContext& ctx, uint8_t* base, uint32_t a, uint32_t b
   // filters included — the touch RT button only reaches the game through the pad filter, so polling the raw
   // entry would miss it. -1 = no pad.
   const int rt = wwe2k14::RightTriggerNow();
-  // Human/CPU per participant, through the game's own predicate (already emitted; the Caller saves and
-  // restores every register around each call, so the hook context comes back as the original left it).
-  scene_director::Caller call(ctx, base);
-  const uint32_t com_a = call(__imp__sub_825A0B50, {a});
-  const uint32_t com_d = call(__imp__sub_825A0B50, {d});
   // The candidate RT-carrier fields (analysis §4.3): the byte at [[a+0x24]] ([a+0x24] is a pointer), the
   // [d+0x28] word, and the [a+0x4C4]/[d+0x4C4] state ids. The field that moves with RT is its carrier.
   const uint32_t p24_ptr = ReadU32(a + 0x24);
   const bool p24_ok = Plausible(p24_ptr);
   const uint8_t p24 = p24_ok ? ReadU8(p24_ptr) : 0;
   const HandlerEvent ev{a, d, b, result, rt, com_a, com_d, p24, p24_ok,
-                        ReadU32(d + 0x28), ReadU32(a + 0x4C4), ReadU32(d + 0x4C4), clock};
+                        ReadU32(d + 0x28), ReadU32(a + 0x4C4), ReadU32(d + 0x4C4), clock, forced};
   if (const std::string holder_a = s.Holder(a, ReadHolder(a)); !holder_a.empty())
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", holder_a);
   if (const std::string holder_d = s.Holder(d, ReadHolder(d)); !holder_d.empty())
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", holder_d);
   REXLOG_INFO("[wwe2k14][reversal-probe] {}", s.HandlerCall(ev));
+  if (forced)
+    REXLOG_INFO("[wwe2k14][director] auto reverse forced: d={} (human) reverses a={} clock {}", Hex(d), Hex(a), clock);
 }
 
 inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
   const uint32_t lr = uint32_t(ctx.lr);
   const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64), c = uint32_t(ctx.r5.u64), d = uint32_t(ctx.r6.u64),
                  e = uint32_t(ctx.r7.u64);
-  __imp__sub_82655818(ctx, base);
-  const uint32_t result = ctx.r3.u32;
+  __imp__sub_82655818(ctx, base);  // the original first: its side effects already happened before any force
+  uint32_t result = ctx.r3.u32;
   if (IsHandlerSite(lr)) {
-    OnHandlerCall(ctx, base, a, b, d, result);
+    // Human/CPU per participant, through the game's own predicate (already emitted; the Caller saves and
+    // restores every register around each call, so the hook context comes back as the original left it).
+    scene_director::Caller call(ctx, base);
+    const uint32_t com_a = call(__imp__sub_825A0B50, {a});
+    const uint32_t com_d = call(__imp__sub_825A0B50, {d});
+    // Session 119 (Auto Reverse, the force): the handler's call IS the game's reversal window — the handler
+    // only calls the test while its gate [H+0x2C] is open and its timer has passed the threshold — so a 0 here,
+    // with the toggle on and the reverser human, is flipped to 1. No trigger press is read: run 034 proved a
+    // human reversal never carries one, and the test, the handler and their chain read no controller state at
+    // all. The flip only changes what the handler does with the answer; the dispatcher and helper sites never
+    // reach this branch, and a CPU reverser (com_d != 0) is never flipped. The force is written AFTER the last
+    // Caller call above: the Caller snapshots the context at construction and restores it after each call, so
+    // a force written before one would be wiped by the restore. Nothing after the flip touches the context
+    // (OnHandlerCall only reads guest memory and logs), so the 1 survives into the handler.
+    bool forced = false;
+    if (result == 0 && com_d == 0 && cheats::g_auto_reverse.load(std::memory_order_acquire)) {
+      ctx.r3.u32 = 1;
+      result = 1;
+      forced = true;
+    }
+    OnHandlerCall(ctx, base, a, b, d, result, com_a, com_d, forced);
     return;
   }
   if (IsExecutorReversalSite(lr)) {
@@ -170,7 +203,8 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
 
 }  // namespace wwe2k14::reversal_probe
 
-// ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs).
+// ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs, except the one guarded
+// Session 119 force in OnInteractionTest, which flips a 0 to a 1 for a human reverser with the toggle on).
 REX_HOOK_RAW(sub_82655818) { wwe2k14::reversal_probe::OnInteractionTest(ctx, base); }
 REX_HOOK_RAW(sub_825370C8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_825370C8, "825370C8", false); }
 REX_HOOK_RAW(sub_82537040) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537040, "82537040", true); }

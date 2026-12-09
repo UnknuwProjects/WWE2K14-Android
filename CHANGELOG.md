@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.0-beta.4] - 2026-12-09
+
+### Added
+
+- AUTO REVERSE, the fifth CHEATS toggle (off by default, live, in-match only). The reversal probe's answer to its own pre-build question is that there is no trigger press to wait for — a human reversal never carries one — so the cheat does not wait for a press: when the game opens a reversal window, the interaction test's 0 is flipped to 1 for a human reverser, and the game runs its own reversal from there. It never fires for a CPU wrestler, never outside a window the game opened, and never while the toggle is off. Each forced reversal is logged once as `[wwe2k14][director] auto reverse forced`, marked `forced=1` on the probe's handler line, and counted as `forced N` in the per-match summary; the probe itself is unchanged while the toggle is off. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides whether the reversal lands cleanly and how often case 3 (the 79x pair) shows up under force.
+
 ## [v0.7.0-beta.3] - 2026-12-08
 
 ### Added

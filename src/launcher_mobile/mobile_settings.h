@@ -171,6 +171,7 @@ struct Settings {
   bool cheat_inf_signature = false;
   bool cheat_cpu_passive = false;
   bool cheat_omg_ring = false;
+  bool cheat_auto_reverse = false;
   // Session 94 (Jarrod): PERFORMANCE MODE, SAFE SHADERS and BIG CORES are gone (old files still load; the keys are ignored).
   // Session 73 (Jarrod's ideas 1, 2, 4 of the fourth ten): Snapdragon Game Super Resolution 1 from the game's picture
   // to the screen (SDK present_effect=sgsr) instead of a plain stretch; PERFORMANCE MODE (the scene drawn at 540p at
@@ -266,6 +267,7 @@ inline Settings LoadSettings(const fs::path& p) {
     Get(j, "cheat_inf_signature", s.cheat_inf_signature);
     Get(j, "cheat_cpu_passive", s.cheat_cpu_passive);
     Get(j, "cheat_omg_ring", s.cheat_omg_ring);
+    Get(j, "cheat_auto_reverse", s.cheat_auto_reverse);
     Get(j, "sgsr", s.sgsr), Get(j, "fast_shaders", s.fast_shaders);
     Get(j, "perf_overlay", s.perf_overlay);
     Get(j, "perf_meters", s.perf_meters);
@@ -376,6 +378,7 @@ inline bool SaveSettings(const fs::path& p, const Settings& s) {
                             {"cheat_inf_signature", s.cheat_inf_signature},
                             {"cheat_cpu_passive", s.cheat_cpu_passive},
                             {"cheat_omg_ring", s.cheat_omg_ring},
+                            {"cheat_auto_reverse", s.cheat_auto_reverse},
                             {"fast_shaders", s.fast_shaders},
                             {"drivers_ok", s.drivers_ok},       {"drivers_bad", s.drivers_bad},
                             {"perf_overlay", s.perf_overlay},   {"perf_meters", s.perf_meters}, {"perf_pinned", s.perf_pinned},
@@ -567,6 +570,7 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
   if (s.cheat_inf_signature) f.push_back("--wwe2k14_cheat_inf_signature=true");
   if (s.cheat_cpu_passive) f.push_back("--wwe2k14_cheat_cpu_passive=true");
   if (s.cheat_omg_ring) f.push_back("--wwe2k14_cheat_omg_ring=true");
+  if (s.cheat_auto_reverse) f.push_back("--wwe2k14_cheat_auto_reverse=true");
   if (s.perf_overlay) f.push_back("--wwe2k14_perf_overlay=" + std::to_string(s.perf_overlay));  // Session 80
   // The bar's meters, pin and position (src\perf_overlay.h): only what differs from the defaults is sent.
   if (s.perf_meters != 511) f.push_back("--wwe2k14_perf_meters=" + std::to_string(s.perf_meters));

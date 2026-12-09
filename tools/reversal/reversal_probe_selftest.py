@@ -38,6 +38,11 @@ PLANTS = [
     ('outcome_text', r'"82655818 handler outcome 362/772 \(case 0/4/5\) caller "', '"82655818 handler outcome 362/772 (case 0/4/4) caller "'),
     ('summary_text', r'"reversal probe match summary: handler calls "', '"reversal probe match summari: handler calls "'),
     ('boundary_dir', r'if \(last_clock_ > 0 && clock < last_clock_\) \{', 'if (last_clock_ > 0 && clock > last_clock_) {'),
+    # Session 119 (Auto Reverse, the force): the forced marker on the handler line, the forced count in the
+    # summary, and the counter that feeds it.
+    ('forced_text', r's \+= " forced=1";', 's += " forced=2";'),
+    ('forced_summary', r'", forced " \+ std::to_string\(forced_\)', '", forced " + std::to_string(nonzero_)'),
+    ('forced_count', r'if \(ev\.forced\) \+\+forced_;', 'if (ev.forced) ++nonzero_;'),
 ]
 
 
@@ -117,13 +122,22 @@ def main():
         check(len(re.findall(r'#include "reversal_probe\.h"', director)) == 1,
               'situation_director.h includes reversal_probe.h (its one includer)')
         # Session 118: the human/CPU predicate is declared once (already emitted, no CONFIG entry); the probe reads
-        # the trigger through the input override; and the probe never assigns to the hook context (read-only: no
-        # force anywhere in the probe).
+        # the trigger through the input override; and the probe's one write is the Session 119 force alone.
         check(len(re.findall(r'REX_EXTERN\(__imp__sub_825A0B50\);', hook)) == 1,
               'one REX_EXTERN for sub_825A0B50 in reversal_probe.h')
         check(len(re.findall(r'RightTriggerNow\(\)', hook)) == 1, 'the probe reads RT through RightTriggerNow()')
-        check(not re.search(r'ctx\.(r3|lr)(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook),
-              'the probe never assigns to the hook context (ctx.r3 / ctx.lr)')
+        check(len(re.findall(r'#include "cheats\.h"', hook)) == 1,
+              'reversal_probe.h includes cheats.h (the AUTO REVERSE switch)')
+        # Session 119: exactly one assignment to the hook context (ctx.r3.u32 = 1), and it sits in the guarded
+        # force branch (the original said 0, the reverser is human, the toggle is on); ctx.lr is never assigned.
+        check(len(re.findall(r'ctx\.r3(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook)) == 1,
+              'exactly one assignment to ctx.r3 in reversal_probe.h (the Session 119 force)')
+        check('ctx.r3.u32 = 1;' in hook, 'the one assignment is ctx.r3.u32 = 1')
+        check(not re.search(r'ctx\.lr(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook),
+              'the probe never assigns to ctx.lr')
+        check(re.search(r'if \(result == 0 && com_d == 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',
+                        hook) is not None,
+              'the force assignment sits in the guarded branch (result 0, human reverser, toggle on)')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

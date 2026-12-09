@@ -48,6 +48,10 @@ REXCVAR_DEFINE_BOOL(wwe2k14_cheat_omg_ring, false, "wwe2k14",
                     "CHEATS tab: OMG ring break - the ring-break wish is armed for the first human seat (the director's `omg SLOT ring`); "
                     "the game's own gates still decide (super heavyweight only, 3 finisher stock). The panel's toggle, and the launcher's flag; "
                     "default off");
+REXCVAR_DEFINE_BOOL(wwe2k14_cheat_auto_reverse, false, "wwe2k14",
+                    "CHEATS tab: auto reverse - the interaction test (sub_82655818) returns 1 for a human reverser "
+                    "when the game's own reversal window is open, so the reversal fires without a trigger press. "
+                    "The panel's toggle, and the launcher's flag; default off");
 
 //@ src/cinecam.h | - | -
 REXCVAR_DEFINE_BOOL(wwe2k14_cinecam_test_camwrite, false, "wwe2k14",
