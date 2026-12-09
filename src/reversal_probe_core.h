@@ -162,6 +162,22 @@ inline constexpr uint32_t kHandlerSite = 0x825517B0u;   // the handler's `bl sub
 inline constexpr uint32_t kHandlerPairSite = 0x82551894u;  // the handler's `bl sub_824EEAB8` return address (flat; case 0/4/5)
 inline constexpr uint32_t kMatchClock = 0x836F3928u;    // the match clock, frames since the bell; resets to 0 at each bell
 inline bool IsHandlerSite(uint32_t lr) { return lr == kHandlerSite; }
+// Session 120 (the dispatcher gate): the grapple reversal gate sub_8254E608 (flat) is asked by the dispatcher
+// before it assigns 362/772; the dispatcher's `bl` return address is kDispatcherGateSite (flat).
+inline constexpr uint32_t kDispatcherGateSite = 0x826BE770u;  // PAIR-DISP-378's `bl sub_8254E608` return address (flat)
+inline bool IsDispatcherGateSite(uint32_t lr) { return lr == kDispatcherGateSite; }
+// First-seen notes for the gate (round 3): true the first time a gate caller is seen, false after.
+// Shares NoteTestSite's set: a gate caller (a return address of `bl sub_8254E608`) can never coincide with
+// a test caller (a return address of `bl sub_82655818`), so the shared set keeps the per-caller first-seen
+// meaning for both — and keeps the selftest's one-match plant working (a second copy of the same return
+// statement would make the plant match twice).
+inline bool NoteGateSite(uint32_t lr) { return NoteTestSite(lr); }
+// A gate call: the caller, the partner char, its human/CPU reading, the result the game acts on, and whether
+// the hook flipped a 0 to a 1 (Session 120, toggle on, dispatcher site, partner human).
+inline std::string GateCallText(uint32_t lr, uint32_t partner, uint32_t com, uint32_t result, bool forced) {
+  return "8254E608 gate from " + Hex(lr) + ": partner=" + Hex(partner) + " com=" + std::to_string(com) +
+         " -> " + std::to_string(result) + (forced ? " forced=1" : "");
+}
 // Case 3 (handler case 3 -> sub_82671568) assigns a 79x move: 795/797/799/796+772, 798/772, 789/790, 785/786,
 // 782/783 (analysis §2.3). 793 is the single-move path (sub_824F37B0), so it never appears in a pair assign —
 // a handler NONZERO with no 362/772 and no 79x pair after it is an "other" outcome, not a missed case 3.

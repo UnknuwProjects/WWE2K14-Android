@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.0-beta.5] - 2026-12-09
+
+### Added
+
+- AUTO REVERSE, second force site (the dispatcher gate). The beta.4 phone run proved the handler force never fires when the user stands still: the CPU's grapples on a passive user run through the move dispatchers, which assign pairs directly and never create the handler's interaction object with a human defender. The only reversal branch in that path is the dispatcher's: it asks the grapple reversal gate before assigning 362/772, and assigns the pair only on nonzero. The gate hook flips a 0 to a 1 the same way the handler hook does — original first, dispatcher site only, toggle on, partner human — and logs every gate call it forces or answers nonzero, plus once per caller otherwise, so one phone match shows whether the gate fires during CPU grapples at all. The handler force is unchanged (it still covers active play). This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides whether the gate fires and whether the forced 362/772 lands cleanly.
+
 ## [v0.7.0-beta.4] - 2026-12-09
 
 ### Added

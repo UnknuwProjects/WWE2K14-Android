@@ -1,4 +1,4 @@
-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): four hooks that name the game's reversal decision from
+// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): five hooks that name the game's reversal decision from
 // a phone match. Included once, from src/situation_director.h, next to the OMG hook. With the AUTO REVERSE toggle off
 // (the default) every hook calls the original and only reads and logs; nothing is written to the game, so a match with
 // the probe plays exactly like a match without it. Each log fires only when a reversal is actually happening (the
@@ -49,6 +49,17 @@
 // construction and restores it after each call, so a force written before one would be wiped by the restore.
 // The full proof is AUTO-REVERSE-ROUND2-REPORT.md (scratch).
 //
+// Session 120 (Auto Reverse, the dispatcher gate): the handler hook (Session 119) only fires while an H object
+// exists with a human defender, and run 038 proved the CPU's grapples on a passive user never create one — they
+// run through the move dispatchers, which assign pairs directly. The only reversal branch in that path is the
+// dispatcher's: PAIR-DISP-378 asks the grapple reversal gate sub_8254E608(partner) before it assigns 362/772,
+// and assigns the pair only when the gate returns nonzero. So the force rides the gate the same way it rides the
+// test: original first, and a 0 is flipped to 1 only when the call came from the dispatcher, the toggle is on,
+// and the partner (the would-be reverser) is human. The flip is written after the last Caller call, for the
+// same restore reason as Session 119. The gate is logged on every call it forces or answers nonzero, and once
+// per caller otherwise, so one phone match shows whether it fires during CPU grapples at all. The full proof is
+// AUTO-REVERSE-ROUND3-REPORT.md (scratch).
+//
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
 #pragma once
@@ -70,6 +81,7 @@ REX_EXTERN(__imp__sub_825370C8);  // start a move: (char, ?, move in r5) -> the 
 REX_EXTERN(__imp__sub_82537040);  // start a move, variant byte in r6: (char, ?, move in r5, variant in r6) -> the move
 REX_EXTERN(__imp__sub_824EEAB8);  // assign a paired move: (first char, second char, move in r5, move in r6) -> the pair
 REX_EXTERN(__imp__sub_825A0B50);  // Session 118: human (0) or CPU (nonzero) for a char (char) -> COM word; already emitted, no CONFIG entry
+REX_EXTERN(__imp__sub_8254E608);  // Session 120: the grapple reversal gate: (partner char) -> 0 / 1; the dispatcher asks it before assigning 362/772
 
 namespace wwe2k14::reversal_probe {
 
@@ -201,11 +213,40 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
   REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveStartText(fn, ch, target, variant, lr));
 }
 
+// Session 120 (Auto Reverse, the dispatcher gate): the handler hook only fires while an H object exists with a
+// human defender, and run 038 proved the CPU's grapples on a passive user never create one. The dispatcher's
+// reversal branch asks the gate sub_8254E608(partner) and assigns 362/772 only on nonzero, so the force rides
+// the gate: original first, and a 0 is flipped to 1 only when the call came from the dispatcher, the toggle is
+// on, and the partner (the would-be reverser) is human. The flip is written after the Caller call, for the same
+// restore reason as Session 119; the gate call is logged on every force or nonzero, and once per caller
+// otherwise, so the phone run shows whether the gate fires during CPU grapples at all.
+inline void OnGrappleGate(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  const uint32_t partner = uint32_t(ctx.r3.u64);
+  __imp__sub_8254E608(ctx, base);  // the original first
+  uint32_t result = ctx.r3.u32;
+  scene_director::Caller call(ctx, base);
+  const uint32_t com = call(__imp__sub_825A0B50, {partner});
+  bool forced = false;
+  if (result == 0 && IsDispatcherGateSite(lr) && com == 0 && cheats::g_auto_reverse.load(std::memory_order_acquire)) {
+    ctx.r3.u32 = 1;
+    result = 1;
+    forced = true;
+  }
+  if (forced)
+    REXLOG_INFO("[wwe2k14][director] auto reverse forced (gate): partner={} (human) reverses, caller {}", Hex(partner),
+                Hex(lr));
+  if (forced || result != 0 || NoteGateSite(lr))
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", GateCallText(lr, partner, com, result, forced));
+}
+
 }  // namespace wwe2k14::reversal_probe
 
-// ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs, except the one guarded
-// Session 119 force in OnInteractionTest, which flips a 0 to a 1 for a human reverser with the toggle on).
+// ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs, except the two guarded
+// forces — Session 119 in OnInteractionTest and Session 120 in OnGrappleGate — which flip a 0 to a 1 for a human
+// reverser with the toggle on).
 REX_HOOK_RAW(sub_82655818) { wwe2k14::reversal_probe::OnInteractionTest(ctx, base); }
 REX_HOOK_RAW(sub_825370C8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_825370C8, "825370C8", false); }
 REX_HOOK_RAW(sub_82537040) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537040, "82537040", true); }
 REX_HOOK_RAW(sub_824EEAB8) { wwe2k14::reversal_probe::OnPairAssign(ctx, base); }
+REX_HOOK_RAW(sub_8254E608) { wwe2k14::reversal_probe::OnGrappleGate(ctx, base); }

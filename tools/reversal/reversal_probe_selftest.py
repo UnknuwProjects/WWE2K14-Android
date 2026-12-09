@@ -4,7 +4,7 @@
 
 Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
 (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
-sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 in src/*.h, in src/reversal_probe.h; every hook calls the original;
+sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 / sub_8254E608 in src/*.h, in src/reversal_probe.h; every hook calls the original;
 situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
 """
 import os
@@ -106,13 +106,13 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 4, 'four hooks total in reversal_probe.h')
+        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 5, 'five hooks total in reversal_probe.h')
         # the interaction-test hook calls the original by name; the two move-start hooks pass it to OnMoveStart, which calls it;
-        # the pair-assign hook calls the original by name inside OnPairAssign
-        for fn in ('sub_82655818', 'sub_824EEAB8'):
+        # the pair-assign hook calls the original by name inside OnPairAssign; the gate hook calls it by name inside OnGrappleGate
+        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
         for fn in ('sub_825370C8', 'sub_82537040'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
@@ -128,16 +128,21 @@ def main():
         check(len(re.findall(r'RightTriggerNow\(\)', hook)) == 1, 'the probe reads RT through RightTriggerNow()')
         check(len(re.findall(r'#include "cheats\.h"', hook)) == 1,
               'reversal_probe.h includes cheats.h (the AUTO REVERSE switch)')
-        # Session 119: exactly one assignment to the hook context (ctx.r3.u32 = 1), and it sits in the guarded
-        # force branch (the original said 0, the reverser is human, the toggle is on); ctx.lr is never assigned.
-        check(len(re.findall(r'ctx\.r3(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook)) == 1,
-              'exactly one assignment to ctx.r3 in reversal_probe.h (the Session 119 force)')
-        check('ctx.r3.u32 = 1;' in hook, 'the one assignment is ctx.r3.u32 = 1')
+        # Session 119 + Session 120: exactly two assignments to the hook context (ctx.r3.u32 = 1), one per
+        # force — the handler force (Session 119) and the dispatcher-gate force (Session 120) — and each sits
+        # in its guarded force branch (the original said 0, the reverser is human, the toggle is on);
+        # ctx.lr is never assigned.
+        check(len(re.findall(r'ctx\.r3(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook)) == 2,
+              'exactly two assignments to ctx.r3 in reversal_probe.h (the Session 119 + 120 forces)')
+        check(len(re.findall(r'ctx\.r3\.u32 = 1;', hook)) == 2, 'both assignments are ctx.r3.u32 = 1')
         check(not re.search(r'ctx\.lr(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook),
               'the probe never assigns to ctx.lr')
         check(re.search(r'if \(result == 0 && com_d == 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',
                         hook) is not None,
-              'the force assignment sits in the guarded branch (result 0, human reverser, toggle on)')
+              'the handler force assignment sits in the guarded branch (result 0, human reverser, toggle on)')
+        check(re.search(r'if \(result == 0 && IsDispatcherGateSite\(lr\) && com == 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',
+                        hook) is not None,
+              'the gate force assignment sits in the guarded branch (result 0, dispatcher site, human partner, toggle on)')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

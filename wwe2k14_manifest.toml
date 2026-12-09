@@ -77,3 +77,7 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 0x82655818 = {} # Interaction test; 46 direct bl callers.
 0x825370C8 = {} # Reversal-move starter; 68 direct bl callers.
 0x82537040 = {} # Reversal-move starter; 295 direct bl callers.
+0x8254E608 = {} # Grapple reversal gate (S120); 5 direct bl callers, incl. the dispatcher's at 0x826BE76C.
+#   A real function entry (own prologue + epilogue) that sits inside the .pdata entry 0x82552E90-0x82553EC0,
+#   so the bl-target discovery path never registers it — the run #30 precedent, not the 0x825DB0C0 failure
+#   (that address was mid-switch, not an entry, and listing it split the switch function).
