@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.0-beta.6] - 2026-12-09
+
+### Added
+
+- The strike-reversal probe: Auto Reverse still only covers grapple reversals, because the user's RT reversals leave no trace in any hook — a strike reversal is a different mechanic and its deciding site is still unnamed. This beta only makes it visible: the cheats tick logs each RT press edge with the match clock, and a base move (under 1000) is logged on every start instead of first-seen only, so one phone match names the move that starts right after an RT edge and the caller that started it. No new hook, no new setting, nothing in gameplay changes. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides whether the strike reversal's site can be named.
+
 ## [v0.7.0-beta.5] - 2026-12-09
 
 ### Added

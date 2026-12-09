@@ -202,7 +202,13 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
     const uint32_t ch = uint32_t(ctx.r3.u64), target = uint32_t(ctx.r4.u64), variant = has_variant ? uint32_t(ctx.r6.u64) : 0,
                    lr = uint32_t(ctx.lr);
     original(ctx, base);
-    if (NoteMoveStart(fn, move)) {
+    // Session 122 (the strike probe): a base move (< 1000) is logged on EVERY start, not first-seen — a
+    // strike reversal starts a base move on the user, and first-seen hides it when that move already started
+    // earlier in the match for another reason. Moves >= 1000 keep the first-seen line (the 50k+ moves would
+    // spam); grapple pairs never reach here (they are instantiated via sub_82670268, not started).
+    if (move < 1000) {
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveStartEveryHitText(fn, move, ch, target, variant, lr));
+    } else if (NoteMoveStart(fn, move)) {
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveFirstSeenText(fn, move, ch, target, variant, lr));
     }
     return;
@@ -220,6 +226,13 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
 // on, and the partner (the would-be reverser) is human. The flip is written after the Caller call, for the same
 // restore reason as Session 119; the gate call is logged on every force or nonzero, and once per caller
 // otherwise, so the phone run shows whether the gate fires during CPU grapples at all.
+//
+// Session 122 (the strike probe): the user's RT reversals leave no trace in any hook — a strike reversal is a
+// different mechanic from the grapple reversal, and its deciding site is still unnamed (AUTO-REVERSE-ROUND4-REPORT.md).
+// This round only makes it visible: the cheats tick logs each RT press edge with the match clock (src/cheats_tick.h),
+// and OnMoveStart below logs a base move (< 1000) on every start instead of first-seen only, so one phone match
+// names the move that starts right after an RT edge and the caller that started it. No new hook, no new CONFIG
+// entry, no new cvar; the forces stay as they are.
 inline void OnGrappleGate(PPCContext& ctx, uint8_t* base) {
   const uint32_t lr = uint32_t(ctx.lr);
   const uint32_t partner = uint32_t(ctx.r3.u64);

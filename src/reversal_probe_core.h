@@ -66,6 +66,13 @@
 // The probe stays read-only while the toggle is off (the default); with it on, the single guarded assignment
 // (ctx.r3.u32 = 1) is the only write, and the forced calls are marked `forced=1` on the handler line, logged once
 // each as `[wwe2k14][director] auto reverse forced`, and counted as `forced N` in the per-match summary.
+//
+// Session 122 (the strike probe): the user's RT reversals leave no trace in any hook — a strike reversal is a
+// different mechanic from the grapple reversal, and its deciding site is still unnamed (AUTO-REVERSE-ROUND4-REPORT.md).
+// This round only makes it visible: the cheats tick logs each RT press edge with the match clock (src/cheats_tick.h),
+// and a base move (< 1000) is logged on every start instead of first-seen only (src/reversal_probe.h), so one phone
+// match names the move that starts right after an RT edge and the caller that started it. No new hook, no new
+// CONFIG entry, no new cvar; the forces stay as they are.
 #pragma once
 
 #include <cstdint>
@@ -111,6 +118,15 @@ inline std::string ExecutorSiteText(uint32_t lr, uint32_t a, uint32_t b, uint32_
 inline std::string MoveStartText(const char* fn, uint32_t ch, uint32_t target, uint32_t variant, uint32_t lr) {
   return std::string("move 1250 started by ") + fn + ": char " + Hex(ch) + " target " + Hex(target) + " variant " + Hex(variant) +
          " caller " + Hex(lr);
+}
+// Session 122 (the strike probe): a base move started — every hit, not first-seen — so one phone match shows
+// which move starts right after the user presses RT. Same fields as the first-seen line, so the next round can
+// read the deciding caller straight off it. Only moves < 1000 take this path (base moves: strikes 100-104,
+// 740/741, 800-810, 822, 901); grapple pairs never start here (they are instantiated, not started).
+inline std::string MoveStartEveryHitText(const char* fn, uint32_t move, uint32_t ch, uint32_t target, uint32_t variant,
+                                         uint32_t lr) {
+  return "move " + std::to_string(move) + " started by " + fn + ": char " + Hex(ch) + " target " + Hex(target) +
+         " variant " + Hex(variant) + " caller " + Hex(lr);
 }
 
 // First-seen notes for the widened probe (round 4): true the first time a test site or a move start is seen, false after.
@@ -177,6 +193,12 @@ inline bool NoteGateSite(uint32_t lr) { return NoteTestSite(lr); }
 inline std::string GateCallText(uint32_t lr, uint32_t partner, uint32_t com, uint32_t result, bool forced) {
   return "8254E608 gate from " + Hex(lr) + ": partner=" + Hex(partner) + " com=" + std::to_string(com) +
          " -> " + std::to_string(result) + (forced ? " forced=1" : "");
+}
+// Session 122 (the strike probe): one RT press edge — the trigger as the game sees it (0-255) and the match
+// clock, so a phone run can name the move that starts right after the user presses RT. The caller logs only
+// rising edges (released -> pressed), so holding RT costs no lines.
+inline std::string RTEdgeText(int rt, uint32_t clock) {
+  return "RT edge: rt=" + std::to_string(rt) + " clk=" + std::to_string(clock);
 }
 // Case 3 (handler case 3 -> sub_82671568) assigns a 79x move: 795/797/799/796+772, 798/772, 789/790, 785/786,
 // 782/783 (analysis §2.3). 793 is the single-move path (sub_824F37B0), so it never appears in a pair assign —

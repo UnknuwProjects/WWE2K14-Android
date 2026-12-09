@@ -169,6 +169,17 @@ int main() {
   const std::string fsummary = sf2.CheckBoundary(200);  // a smaller clock is a new match
   Check(Has(fsummary, "forced 1") && sf2.forced() == 0, "the forced counter resets for the new match");
 
+  // Session 122 (the strike probe): the RT press edge and the every-hit base-move start — the two lines one
+  // phone match uses to name the strike reversal's move and caller (AUTO-REVERSE-ROUND4-REPORT.md section 6).
+  Check(RTEdgeText(255, 3804) == "RT edge: rt=255 clk=3804", "the RT edge line (trigger 255, match clock 3804)");
+  Check(RTEdgeText(0, 0) == "RT edge: rt=0 clk=0", "the RT edge line shows 0 values as 0");
+  const std::string every = MoveStartEveryHitText("82537040", 102, 0x10000000u, 0x20000000u, 0x7u, 0x826A4010u);
+  Check(every == "move 102 started by 82537040: char 0x10000000 target 0x20000000 variant 0x00000007 caller 0x826A4010",
+        "the every-hit base-move line (strike 102, with the variant byte)");
+  Check(Has(MoveStartEveryHitText("825370C8", 740, 0x10000000u, 0x20000000u, 0, 0x826BA078u), "move 740 started by 825370C8") &&
+            Has(MoveStartEveryHitText("825370C8", 740, 0x10000000u, 0x20000000u, 0, 0x826BA078u), "variant 0x00000000"),
+        "the every-hit line names the move and the entry, and shows variant 0");
+
   // case 3, other, and none outcomes.
   ProbeSession s3;
   s3.Announce();

@@ -43,6 +43,9 @@ PLANTS = [
     ('forced_text', r's \+= " forced=1";', 's += " forced=2";'),
     ('forced_summary', r'", forced " \+ std::to_string\(forced_\)', '", forced " + std::to_string(nonzero_)'),
     ('forced_count', r'if \(ev\.forced\) \+\+forced_;', 'if (ev.forced) ++nonzero_;'),
+    # Session 122 (the strike probe): the RT edge line and the every-hit base-move line.
+    ('rt_edge_text', r'"RT edge: rt=" \+ std::to_string\(rt\)', '"RT edge: rt==" + std::to_string(rt)'),
+    ('every_hit_text', r'"move " \+ std::to_string\(move\) \+ " started by "', '"move " + std::to_string(move) + " started bi "'),
 ]
 
 
@@ -143,6 +146,19 @@ def main():
         check(re.search(r'if \(result == 0 && IsDispatcherGateSite\(lr\) && com == 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',
                         hook) is not None,
               'the gate force assignment sits in the guarded branch (result 0, dispatcher site, human partner, toggle on)')
+        # Session 122 (the strike probe): OnMoveStart logs every base-move start (move < 1000) with the
+        # every-hit line, and the cheats tick samples RT once per frame and logs only a rising edge.
+        check(re.search(r'if \(move < 1000\) \{\s*\n\s*REXLOG_INFO\("\[wwe2k14\]\[reversal-probe\] \{\}", '
+                        r'MoveStartEveryHitText\(fn, move, ch, target, variant, lr\)\);',
+                        hook) is not None,
+              'OnMoveStart logs every base-move start (move < 1000) with the every-hit line')
+        tick = read('src/cheats_tick.h')
+        check(len(re.findall(r'wwe2k14::RightTriggerNow\(\)', tick)) == 1,
+              'the cheats tick samples RT through RightTriggerNow() once per frame')
+        check(re.search(r'if \(prev_rt <= 0 && now > 0 && clock != 0\)', tick) is not None,
+              'the tick logs only a rising RT edge in a match (0 -> >0, nonzero clock)')
+        check('reversal_probe::RTEdgeText(now, clock)' in tick,
+              'the tick logs the edge with RTEdgeText (rt + match clock)')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')
