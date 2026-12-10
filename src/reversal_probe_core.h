@@ -230,6 +230,21 @@ inline bool IsDispatcherGateSite(uint32_t lr) { return lr == kDispatcherGateSite
 // AUTO-REVERSE-ROUND12-REPORT.md (scratch).
 inline constexpr uint32_t kValiditySite = 0x8267D350u;  // the validity caller's `bl sub_82655818` return address (flat)
 inline bool IsValiditySite(uint32_t lr) { return lr == kValiditySite; }
+// Session 137 (beta.2, the CPU block): the second reversal site that gates on the test result and installs a
+// counter pair — the single-char counter site, return address flat 0x825D5F30 (PE 0x825DAD30, the test call
+// inside the fragment PE 0x825DACB0..0x825DAD38). On a nonzero test it starts a move on the other char through
+// the third starter (PE 0x8253C080) and sets move 772 on that char and move 595 on the test's a through the
+// single-char setter (PE 0x824F37B0) — the same counter pair the decider installs, invisible to the
+// pair-assign hook. Session 054 proved it on the phone: a NONZERO for a=Taker (CPU) at 05:56:23.402 was
+// followed 1 ms later by a move-809 start whose caller (flat 0x825D5F54) is the return address of the
+// starter `bl` on the site's nonzero path (PE 0x825DAD50). The branch right after the test call is
+// `cmpwi r3,0; beq 0x825DAD90`, so a 1 flipped to 0 takes the site's zero path (cleanup, return 0) and no
+// counter is installed — the mirror of the handler force, and the test's a is the reverser here, so the
+// block guards on com_a exactly like the handler. The validity site is NOT blocked: its caller does not
+// gate the decider on r3 (S130, re-proven S137), so a flip there changes nothing. The full proof is
+// AUTO-REVERSE-ROUND18-REPORT.md (scratch).
+inline constexpr uint32_t kCounterSite = 0x825D5F30u;  // the counter site's `bl sub_82655818` return address (flat)
+inline bool IsCounterSite(uint32_t lr) { return lr == kCounterSite; }
 // First-seen notes for the gate (round 3): true the first time a gate caller is seen, false after.
 // Shares NoteTestSite's set: a gate caller (a return address of `bl sub_8254E608`) can never coincide with
 // a test caller (a return address of `bl sub_82655818`), so the shared set keeps the per-caller first-seen
@@ -241,6 +256,16 @@ inline bool NoteGateSite(uint32_t lr) { return NoteTestSite(lr); }
 inline std::string GateCallText(uint32_t lr, uint32_t partner, uint32_t com, uint32_t result, bool forced) {
   return "8254E608 gate from " + Hex(lr) + ": partner=" + Hex(partner) + " com=" + std::to_string(com) +
          " -> " + std::to_string(result) + (forced ? " forced=1" : "");
+}
+// Session 137 (beta.2, the CPU block): the line for a blocked CPU reversal — the mirror of the forced line
+// in src/reversal_probe.h, with (cpu) in place of (human). The handler form names the victim d; the counter
+// site's test is called with d=0, so its form names the site instead. One grep for "auto reverse blocked:"
+// finds both.
+inline std::string BlockedText(uint32_t a, uint32_t d, uint32_t clock) {
+  return "auto reverse blocked: a=" + Hex(a) + " (cpu) reverses d=" + Hex(d) + " clock " + std::to_string(clock);
+}
+inline std::string CounterBlockedText(uint32_t a, uint32_t clock) {
+  return "auto reverse blocked: a=" + Hex(a) + " (cpu) site 0x825D5F30 clock " + std::to_string(clock);
 }
 // Session 122 (the strike probe): one RT press edge — the trigger as the game sees it (0-255) and the match
 // clock, so a phone run can name the move that starts right after the user presses RT. The caller logs only

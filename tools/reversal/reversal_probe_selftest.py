@@ -59,6 +59,11 @@ PLANTS = [
     ('validity_summary', r'"; validity calls " \+ std::to_string\(validity_calls_\)', '"; validity call " + std::to_string(validity_calls_)'),
     ('validity_zero_cap', r'if \(result == 0 && validity_zero_examples_ < 3\) \{', 'if (result == 0 && validity_zero_examples_ < 2) {'),
     ('validity_window_count', r'\+\+window\.first;', '++window.second;'),
+    # Session 137 (beta.2, the CPU block): the counter site, and the two blocked lines.
+    ('counter_site', r'kCounterSite = 0x825D5F30u;', 'kCounterSite = 0x825D5F34u;'),
+    ('blocked_text', r'"auto reverse blocked: a=" \+ Hex\(a\) \+ " \(cpu\) reverses d="', '"auto reverse blocked: a=" + Hex(a) + " (cpu) reverses e="'),
+    ('counter_blocked_text', r'"auto reverse blocked: a=" \+ Hex\(a\) \+ " \(cpu\) site 0x825D5F30 clock "',
+     '"auto reverse blocked: a=" + Hex(a) + " (cpu) site 0x825D5F34 clock "'),
 ]
 
 
@@ -156,9 +161,14 @@ def main():
         # force — the handler force (Session 119) and the dispatcher-gate force (Session 120) — and each sits
         # in its guarded force branch (the original said 0, the reverser is human, the toggle is on);
         # ctx.lr is never assigned.
-        check(len(re.findall(r'ctx\.r3(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook)) == 2,
-              'exactly two assignments to ctx.r3 in reversal_probe.h (the Session 119 + 120 forces)')
-        check(len(re.findall(r'ctx\.r3\.u32 = 1;', hook)) == 2, 'both assignments are ctx.r3.u32 = 1')
+        # Session 137 (beta.2, the CPU block): two more assignments (ctx.r3.u32 = 0), one per block — the
+        # handler block and the counter-site block — each in its guarded block branch (the original said 1,
+        # the reverser is CPU, the toggle is on). Four assignments total, two of each value; a fifth of
+        # either value, or a block outside its guard, fails this check.
+        check(len(re.findall(r'ctx\.r3(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook)) == 4,
+              'exactly four assignments to ctx.r3 in reversal_probe.h (the Session 119 + 120 forces and the two Session 137 blocks)')
+        check(len(re.findall(r'ctx\.r3\.u32 = 1;', hook)) == 2, 'both force assignments are ctx.r3.u32 = 1')
+        check(len(re.findall(r'ctx\.r3\.u32 = 0;', hook)) == 2, 'both block assignments are ctx.r3.u32 = 0')
         check(not re.search(r'ctx\.lr(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook),
               'the probe never assigns to ctx.lr')
         # Session 134: the reverser is a (test r3), not d — the guard reads com_a. S119 wrote com_d and
@@ -169,6 +179,18 @@ def main():
         check(re.search(r'if \(result == 0 && IsDispatcherGateSite\(lr\) && com == 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',
                         hook) is not None,
               'the gate force assignment sits in the guarded branch (result 0, dispatcher site, human partner, toggle on)')
+        # Session 137 (beta.2, the CPU block): the mirror of the two forces — a 1 flipped to 0 for a CPU
+        # reverser, toggle on — at the handler and at the counter site. Each assignment sits in its guarded
+        # branch; a block with the wrong guard (a human reverser, a 0 result, the toggle unread) fails here.
+        check(re.search(r'if \(result == 1 && com_a != 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 0;',
+                        hook) is not None,
+              'the handler block assignment sits in the guarded branch (result 1, CPU reverser, toggle on)')
+        check(hook.count('if (result == 1 && com_a != 0 && cheats::g_auto_reverse.load(std::memory_order_acquire)) {') == 2,
+              'both block branches (handler + counter site) carry the same guard (result 1, CPU reverser, toggle on)')
+        check('} else if (IsCounterSite(lr)) {' in hook,
+              'OnInteractionTest routes the counter site through its own branch')
+        check('CounterBlockedText(a, ReadU32(kMatchClock))' in hook,
+              'the counter-site branch logs the blocked line with the counter-site text')
         # Session 122 (the strike probe): OnMoveStart logs every base-move start (move < 1000) with the
         # every-hit line, and the cheats tick samples RT once per frame and logs only a rising edge.
         check(re.search(r'if \(move < 1000\) \{\s*\n\s*REXLOG_INFO\("\[wwe2k14\]\[reversal-probe\] \{\}", '
@@ -199,8 +221,8 @@ def main():
               'OnInteractionTest routes the validity site through its own branch')
         check('s.ValidityCall(b, c, result, a, d, e, clock)' in hook,
               'the validity branch feeds the call to the session (counters + first-seen + examples)')
-        check(hook.count('NonzeroTestText(lr, a, b, c, d, e, result)') == 2,
-              'both the validity branch and the generic branch log a NONZERO every hit')
+        check(hook.count('NonzeroTestText(lr, a, b, c, d, e, result)') == 3,
+              'the validity, counter-site and generic branches log a NONZERO every hit')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

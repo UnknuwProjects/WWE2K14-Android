@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.1-beta.2] - 2026-12-11
+
+### Added
+
+- Auto Reverse, CPU block (Session 137): session 054 proved the direction fix (10/10 forced reversals are the user's) but also proved CPU reversals still slip through — two through the validity site, and a third the pair log never saw, through the single-char counter site (lr 0x825D5F30), which installs 595 on a CPU reverser plus 772 on the other wrestler. The block is the mirror of the handler force: a 1 from the interaction test with a CPU reverser is flipped to 0, with the toggle on, at the two sites whose caller gates on the test result and whose test r3 is the reverser — the handler and the counter site — so the CPU takes the site's zero path and installs no counter. The validity site is deliberately not blocked: its caller does not gate the decider on the test result, so a flip there changes nothing, and the two validity lolos (one grapple, one strike) stay open until their deciding site is named. The nearest-opponent helper (lr 0x825541A8) is mapped and left alone: its 362/772 pair has never fired on the phone and its reverser is r31, not the test's a. Gate force, validity probe, and tip probe unchanged. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides whether any CPU reversal still slips through.
+
 ## [v0.7.1-beta.1] - 2026-12-11
 
 ### Added

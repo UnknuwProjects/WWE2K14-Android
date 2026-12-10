@@ -74,6 +74,21 @@
 // handler (Session 119) and gate (Session 120) forces are untouched. The full proof is
 // AUTO-REVERSE-ROUND12-REPORT.md (scratch).
 //
+// Session 137 (beta.2, the CPU block): session 054 proved the direction fix (10/10 forced reversals are
+// the user's) but also proved two CPU reversals still slip through the validity site — and the S137
+// disassembly found a third one the pair log never saw. The handler force only ever helped the user, so
+// its mirror is the block: a 1 from the test with a CPU reverser is flipped to 0, with the toggle on, at
+// the two sites whose caller gates on r3 and whose test r3 is the reverser — the handler (its branch is
+// `cmpwi r3,0; beq 0x825566C0`, PE) and the single-char counter site (lr 0x825D5F30, its branch is
+// `cmpwi r3,0; beq 0x825DAD90`, PE; session 054 proved it installs 595 on a CPU a). The validity site is
+// NOT blocked: its caller does not gate the decider on r3 (S130, re-proven S137), so a flip there changes
+// nothing — the two validity lolos (one grapple, one strike) stay open until their deciding site is named.
+// Two more test-gated sites were mapped and left alone: the nearest-opponent helper (lr 0x825541A8) holds a
+// 362/772 pair-assign gated on the gate function, but that pair has never fired on the phone (the gate
+// always returned 0) and its reverser is r31, not the test's a, so a com_a guard would block the wrong
+// char; the 0x825D6624 / 0x8253F018 / 0x826BECB4 sites gate on r3 but install no pair (or never returned
+// nonzero). The full proof is AUTO-REVERSE-ROUND18-REPORT.md (scratch).
+//
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
 #pragma once
@@ -187,11 +202,54 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
       result = 1;
       forced = true;
     }
+    // Session 137 (beta.2, the CPU block): the mirror of the force above. The handler's branch right
+    // after the test call is `cmpwi r3,0; beq 0x825566C0` (PE), so a 1 here with a CPU reverser is a CPU
+    // reversal the handler is about to install (362/772 or a 79x pair) — with the toggle on it is flipped
+    // to 0 and the handler takes its zero path (closes the gate, installs no pair). The force and the
+    // block are mutually exclusive (result 0 + human vs result 1 + CPU); the block is written AFTER the
+    // last Caller call above, for the same restore reason as the force. The handler line below logs the
+    // result the game acts on (0), and the blocked line names the CPU reverser. Session 051 proved the
+    // path exists on the phone (4 CPU reversals before the direction fix); session 054 had no CPU handler
+    // window, so the phone test decides whether the block fires there.
+    bool blocked = false;
+    if (result == 1 && com_a != 0 && cheats::g_auto_reverse.load(std::memory_order_acquire)) {
+      ctx.r3.u32 = 0;
+      result = 0;
+      blocked = true;
+    }
     OnHandlerCall(ctx, base, a, b, d, result, com_a, com_d, forced);
+    if (blocked)
+      REXLOG_INFO("[wwe2k14][director] {}", BlockedText(a, d, ReadU32(kMatchClock)));
     return;
   }
   if (IsExecutorReversalSite(lr)) {
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", ExecutorSiteText(lr, a, b, c, d, e, result));
+  } else if (IsCounterSite(lr)) {
+    // Session 137 (beta.2, the CPU block): the counter site (lr 0x825D5F30). Its branch right after the
+    // test call is `cmpwi r3,0; beq 0x825DAD90` (PE), so a 1 here with a CPU reverser installs the counter
+    // pair (595 on a, 772 on the other char) through the single-char setter — with the toggle on it is
+    // flipped to 0 and the site takes its zero path (cleanup, return 0). The test's a is the reverser
+    // here, so the block guards on com_a exactly like the handler. The flip is written AFTER the Caller
+    // call below, for the same restore reason as the handler force. The logging below runs on the result
+    // the game acts on, so a blocked call logs as a first-seen 0 (if first) and never as a NONZERO.
+    // Session 054 proved the path on the phone: a NONZERO for a=Taker (CPU) was followed 1 ms later by
+    // a move start whose caller is the return address of the starter `bl` on the site's nonzero path.
+    scene_director::Caller call(ctx, base);
+    const uint32_t com_a = call(__imp__sub_825A0B50, {a});
+    bool blocked = false;
+    if (result == 1 && com_a != 0 && cheats::g_auto_reverse.load(std::memory_order_acquire)) {
+      ctx.r3.u32 = 0;
+      result = 0;
+      blocked = true;
+    }
+    if (blocked)
+      REXLOG_INFO("[wwe2k14][director] {}", CounterBlockedText(a, ReadU32(kMatchClock)));
+    const bool first = NoteTestSite(lr);
+    if (result != 0) {
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", NonzeroTestText(lr, a, b, c, d, e, result));
+    } else if (first) {
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", TestSiteFirstSeenText(lr, a, b, c, d, e, result));
+    }
   } else if (IsValiditySite(lr)) {
     // Session 130 (beta.8, the validity-site liveness probe): the validity site is counted on
     // every call, first-seen per (b, c, result), and the first three result-0 examples per

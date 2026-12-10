@@ -291,6 +291,20 @@ int main() {
   Check(sv.ValidityCall(0, 0, 1, 0x10000000u, 0x20000000u, 0x5u, 250).empty(),
         "the (b, c, result) first-seen set survives the boundary (per process, like NoteTestSite)");
 
+  // Session 137 (beta.2, the CPU block): the counter site gates on the test result and installs 595/772
+  // through the single-char setter, so a 1 with a CPU reverser is flipped to 0 there just like at the
+  // handler. The blocked line mirrors the forced line, with (cpu) in place of (human); the counter site's
+  // test is called with d=0, so its form names the site instead of a victim.
+  Check(IsCounterSite(0x825D5F30u) && !IsCounterSite(0x825517B0u) && !IsCounterSite(0x8267D350u),
+        "only the counter site (0x825D5F30) is a counter site");
+  Check(kCounterSite == 0x825D5F30u, "the counter site is the single-char counter site's return address (flat)");
+  Check(BlockedText(0x45577710u, 0x456BAF10u, 3810) ==
+            "auto reverse blocked: a=0x45577710 (cpu) reverses d=0x456BAF10 clock 3810",
+        "the blocked handler line (CPU reverser, victim, clock)");
+  Check(CounterBlockedText(0x45577710u, 3810) ==
+            "auto reverse blocked: a=0x45577710 (cpu) site 0x825D5F30 clock 3810",
+        "the blocked counter-site line (CPU reverser, site, clock)");
+
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;
 }
