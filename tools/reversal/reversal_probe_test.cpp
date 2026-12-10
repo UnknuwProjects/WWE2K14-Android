@@ -210,9 +210,10 @@ int main() {
   // session, and a move that starts within 120 frames after it is logged every hit whatever its id. The
   // window line reuses the every-hit text plus the frame distance from the edge (frames, not ms: the clock
   // counts frames and the frame rate varies). The caller below is the real return address after branch A's
-  // `bl sub_8253C080` (PE 0x825DA9F0, flat 0x825D5BF4) — the third starter's first live site.
-  const std::string window = MoveStartEdgeWindowText("8253C080", 51311, 0x10000000u, 0x20000000u, 0x0u, 0x825D5BF4u, 105);
-  Check(window == "move 51311 started by 8253C080: char 0x10000000 target 0x20000000 variant 0x00000000 caller 0x825D5BF4 (edge+105f)",
+  // `bl` to the third starter (call at PE 0x825DA9F0, return flat 0x825D5BF4) — the third starter's first
+  // live site. The fn label is the flat name (Session 125: the PE name links nothing).
+  const std::string window = MoveStartEdgeWindowText("82537280", 51311, 0x10000000u, 0x20000000u, 0x0u, 0x825D5BF4u, 105);
+  Check(window == "move 51311 started by 82537280: char 0x10000000 target 0x20000000 variant 0x00000000 caller 0x825D5BF4 (edge+105f)",
         "the edge-window line (a 50k move through the third starter, 105 frames after the edge)");
   ProbeSession sw;
   Check(!sw.InEdgeWindow(1000) && sw.EdgeAge(1000) == 0, "no window before any edge");

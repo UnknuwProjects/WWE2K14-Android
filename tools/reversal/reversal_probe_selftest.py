@@ -4,7 +4,7 @@
 
 Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
 (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
-sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 / sub_8254E608 / sub_8253C080 in src/*.h, in src/reversal_probe.h; every hook calls the original;
+sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 / sub_8254E608 / sub_82537280 in src/*.h, in src/reversal_probe.h; every hook calls the original;
 situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
 """
 import os
@@ -114,15 +114,23 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_8253C080'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
         check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 6, 'six hooks total in reversal_probe.h')
+        # Session 125: hook names are the FLAT addresses codegen emits under — the third starter was first
+        # hooked under its PE name (sub_8253C080) and run #42 failed to link on __imp__sub_8253C080, which
+        # no codegen defines. The PE name must not come back as a hook, an extern, or an original argument
+        # (comments may still cite it — the check below only pins code, not prose).
+        check(len(re.findall(r'REX_HOOK_RAW\(sub_8253C080\)', hook)) == 0 and
+              len(re.findall(r'REX_EXTERN\(__imp__sub_8253C080\)', hook)) == 0 and
+              'OnMoveStart(ctx, base, __imp__sub_8253C080' not in hook,
+              'no hook, extern or original uses the PE name sub_8253C080 (flat sub_82537280 only)')
         # the interaction-test hook calls the original by name; the three move-start hooks pass it to OnMoveStart, which calls it;
         # the pair-assign hook calls the original by name inside OnPairAssign; the gate hook calls it by name inside OnGrappleGate
         for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
-        for fn in ('sub_825370C8', 'sub_82537040', 'sub_8253C080'):
+        for fn in ('sub_825370C8', 'sub_82537040', 'sub_82537280'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
                   'the %s hook passes the original to OnMoveStart' % fn)
         check(len(re.findall(r'original\(ctx, base\);', hook)) == 2, 'OnMoveStart calls the original on both paths')

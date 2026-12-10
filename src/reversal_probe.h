@@ -82,7 +82,7 @@ REX_EXTERN(__imp__sub_82537040);  // start a move, variant byte in r6: (char, ?,
 REX_EXTERN(__imp__sub_824EEAB8);  // assign a paired move: (first char, second char, move in r5, move in r6) -> the pair
 REX_EXTERN(__imp__sub_825A0B50);  // Session 118: human (0) or CPU (nonzero) for a char (char) -> COM word; already emitted, no CONFIG entry
 REX_EXTERN(__imp__sub_8254E608);  // Session 120: the grapple reversal gate: (partner char) -> 0 / 1; the dispatcher asks it before assigning 362/772
-REX_EXTERN(__imp__sub_8253C080);  // Session 124: the third move starter: (char, target, move in r5, variant in r6, flag in r7) -> the move; 56 direct bl callers
+REX_EXTERN(__imp__sub_82537280);  // Session 124: the third move starter: (char, target, move in r5, variant in r6, flag in r7) -> the move; 56 direct bl callers. Session 125: the name is the FLAT address — codegen names functions flat (PE 0x8253C080); the PE name defined no symbol and run #42 failed to link on it.
 
 namespace wwe2k14::reversal_probe {
 
@@ -233,14 +233,16 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
 // in two ways. First, a strike reversal that starts a move over 1000 twice is hidden after its first start
 // (first-seen only), so OnMoveStart above now logs every hit for any move that starts within 120 frames
 // after an RT edge, with its frame distance from the edge; the tick records each edge into the session
-// (src/cheats_tick.h). Second, a whole third move starter was never hooked: sub_8253C080 (flat 0x82537280)
+// (src/cheats_tick.h). Second, a whole third move starter was never hooked: sub_82537280 (flat; PE 0x8253C080)
 // starts the slot-59/63 moves — including the two test-gated slot-63 branches, one of which ran in run 042 —
 // and no move that starts through it ever reached a log. It is hooked below the same way as the other two
 // starters (same OnMoveStart, variant in r6 — proven from the disassembly: every call site sets r6 before
 // the call, and the starter saves r6 and passes it back as the core's fourth argument). The entry is
 // INTERIOR in .pdata 0x8253BF58-0x8253C0E8 and its epilogue sits at the next entry's start, so the emitted
-// code must be verified before this ships (see wwe2k14_manifest.toml); if the emit is not whole, this hook
-// and its CONFIG line go together, and the window probe above still stands on its own.
+// code was verified whole before this shipped (see wwe2k14_manifest.toml). Session 125: the hook was first
+// written with the PE name (sub_8253C080) and run #42 failed to link — undefined symbol __imp__sub_8253C080.
+// Codegen names functions by their FLAT address, so the hook, the REX_EXTERN and the log label all use
+// 0x82537280; the CONFIG entry was flat all along, which is why the thunk itself was emitted fine.
 //
 // Session 120 (Auto Reverse, the dispatcher gate): the handler hook only fires while an H object exists with a
 // human defender, and run 038 proved the CPU's grapples on a passive user never create one. The dispatcher's
@@ -286,4 +288,4 @@ REX_HOOK_RAW(sub_825370C8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __i
 REX_HOOK_RAW(sub_82537040) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537040, "82537040", true); }
 REX_HOOK_RAW(sub_824EEAB8) { wwe2k14::reversal_probe::OnPairAssign(ctx, base); }
 REX_HOOK_RAW(sub_8254E608) { wwe2k14::reversal_probe::OnGrappleGate(ctx, base); }
-REX_HOOK_RAW(sub_8253C080) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_8253C080, "8253C080", true); }
+REX_HOOK_RAW(sub_82537280) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537280, "82537280", true); }
