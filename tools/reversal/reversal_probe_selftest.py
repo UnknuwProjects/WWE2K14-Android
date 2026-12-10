@@ -161,7 +161,9 @@ def main():
         check(len(re.findall(r'ctx\.r3\.u32 = 1;', hook)) == 2, 'both assignments are ctx.r3.u32 = 1')
         check(not re.search(r'ctx\.lr(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook),
               'the probe never assigns to ctx.lr')
-        check(re.search(r'if \(result == 0 && com_d == 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',
+        # Session 134: the reverser is a (test r3), not d — the guard reads com_a. S119 wrote com_d and
+        # the force helped the CPU instead of the user from beta.4 to beta.9.
+        check(re.search(r'if \(result == 0 && com_a == 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',
                         hook) is not None,
               'the handler force assignment sits in the guarded branch (result 0, human reverser, toggle on)')
         check(re.search(r'if \(result == 0 && IsDispatcherGateSite\(lr\) && com == 0 && cheats::g_auto_reverse\.load\(std::memory_order_acquire\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',

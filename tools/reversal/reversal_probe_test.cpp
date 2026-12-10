@@ -143,10 +143,12 @@ int main() {
   Check(s.calls() == 0 && s.CheckBoundary(300).empty(), "the counters reset for the new match");
 
   // Session 119 (Auto Reverse, the force): a forced call is a NONZERO with rt=0 (no press — that is the point
-  // of the force) and a human reverser (com_d=0); the line marks it forced=1, the session counts it, and the
-  // pair after it is the outcome like any other NONZERO.
-  const HandlerEvent f1{0x45577710u, 0x456BAF10u, 1, 1, 0, 1, 0, 0x00, true, 0, 0, 0, 3810, true};
-  Check(Has(HandlerCallText(f1), "-> 1 rt=0") && Has(HandlerCallText(f1), "com_d=0") &&
+  // of the force) and a human reverser (com_a=0); the line marks it forced=1, the session counts it, and the
+  // pair after it is the outcome like any other NONZERO. Session 134: the reverser is a (test r3), not d —
+  // the fixture below used to read a=Taker/d=Cena with com_d=0, the exact shape of the beta.4–beta.9 bug
+  // (the force helped the CPU); it now reads a=Cena/d=Taker with com_a=0.
+  const HandlerEvent f1{0x456BAF10u, 0x45577710u, 1, 1, 0, 0, 1, 0x00, true, 0, 0, 0, 3810, true};
+  Check(Has(HandlerCallText(f1), "-> 1 rt=0") && Has(HandlerCallText(f1), "com_a=0") &&
             Has(HandlerCallText(f1), "forced=1"),
         "the forced handler line (nonzero, no RT, human reverser, forced=1)");
   Check(!Has(HandlerCallText(ev), "forced="), "an unforced line carries no forced marker (S118 lines unchanged)");
@@ -157,7 +159,7 @@ int main() {
   Check(sf.forced() == 1 && sf.nonzero() == 1 && sf.rt_presses() == 0,
         "the forced counters (1 forced, 1 nonzero, 0 RT presses)");
   Check(sf.PairAssign(362, 772, 0x82551894u) ==
-            "82655818 handler outcome 362/772 (case 0/4/5) caller 0x82551894 for NONZERO a=0x45577710 d=0x456BAF10",
+            "82655818 handler outcome 362/772 (case 0/4/5) caller 0x82551894 for NONZERO a=0x456BAF10 d=0x45577710",
         "the forced NONZERO is consumed by the 362/772 pair after it");
   Check(sf.out_362() == 1 && Has(sf.Summary(), "forced 1, outcomes 362/772 1"),
         "the summary counts the forced reversal (forced 1, outcomes 362/772 1)");

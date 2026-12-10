@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.1-beta.1] - 2026-12-11
+
+### Added
+
+- Auto Reverse, arah force dibalik (Session 134): disassembly + video run 045 + hitung ulang sesi 051 membuktikan reverser adalah `a` (test r3), bukan `d` — sejak beta.4 syarat `com_d == 0` memeriksa attacker, sehingga force menyala tepat saat CPU yang membalik dan tidak pernah saat user yang membalik (ketujuh baris `auto reverse forced` yang pernah ada adalah reversal CPU). Syaratnya kini `com_a == 0`, label log dibalik menjadi `a={} (human) reverses d={}`, dan selftest mengunci pemetaan yang benar. Gate force, probe validitas, dan probe tip tidak berubah. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides whether the forced lines now read `a=Cena (human) reverses d=Taker`.
+
 ## [v0.7.0-beta.9] - 2026-12-10
 
 ### Added

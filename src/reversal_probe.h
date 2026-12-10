@@ -41,7 +41,7 @@
 // run 034 proved a human reversal never carries one (rt=0 in every call of its bursts) and the test, the handler
 // and their chain read no controller state at all. So the force does not wait for a press: the handler's call IS
 // the game's reversal window (the handler only calls the test while its gate [H+0x2C] is open and its timer has
-// passed the threshold), and with the toggle on, a 0 from the original is flipped to 1 when the reverser (d) is
+// passed the threshold), and with the toggle on, a 0 from the original is flipped to 1 when the reverser (a) is
 // human. Original-first, handler-site only, human-reverser only, toggle-gated; the dispatcher and helper sites
 // never reach the force, and the toggle off (the default) leaves the probe read-only. One assignment to the hook
 // context (the return register r3 set to 1, below) — the only write in this file, and only on that guarded path. The force is
@@ -157,7 +157,7 @@ inline void OnHandlerCall(PPCContext& ctx, uint8_t* base, uint32_t a, uint32_t b
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", holder_d);
   REXLOG_INFO("[wwe2k14][reversal-probe] {}", s.HandlerCall(ev));
   if (forced)
-    REXLOG_INFO("[wwe2k14][director] auto reverse forced: d={} (human) reverses a={} clock {}", Hex(d), Hex(a), clock);
+    REXLOG_INFO("[wwe2k14][director] auto reverse forced: a={} (human) reverses d={} clock {}", Hex(a), Hex(d), clock);
 }
 
 inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
@@ -177,12 +177,12 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
     // with the toggle on and the reverser human, is flipped to 1. No trigger press is read: run 034 proved a
     // human reversal never carries one, and the test, the handler and their chain read no controller state at
     // all. The flip only changes what the handler does with the answer; the dispatcher and helper sites never
-    // reach this branch, and a CPU reverser (com_d != 0) is never flipped. The force is written AFTER the last
+    // reach this branch, and a CPU reverser (com_a != 0) is never flipped. The force is written AFTER the last
     // Caller call above: the Caller snapshots the context at construction and restores it after each call, so
     // a force written before one would be wiped by the restore. Nothing after the flip touches the context
     // (OnHandlerCall only reads guest memory and logs), so the 1 survives into the handler.
     bool forced = false;
-    if (result == 0 && com_d == 0 && cheats::g_auto_reverse.load(std::memory_order_acquire)) {
+    if (result == 0 && com_a == 0 && cheats::g_auto_reverse.load(std::memory_order_acquire)) {
       ctx.r3.u32 = 1;
       result = 1;
       forced = true;
