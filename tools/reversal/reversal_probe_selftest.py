@@ -51,6 +51,14 @@ PLANTS = [
     # exactly once — the window helper reuses MoveStartEveryHitText instead of repeating its text.
     ('edge_window_text', r'" \(edge\+" \+ std::to_string\(age_frames\) \+ "f\)"', '" (edge==" + std::to_string(age_frames) + "f)"'),
     ('edge_window_frames', r'kEdgeWindowFrames = 120;', 'kEdgeWindowFrames = 121;'),
+    # Session 130 (beta.8, the validity-site liveness probe): the site constant, the two liveness
+    # lines, the summary segment, the result-0 example cap, and the per-window counting.
+    ('validity_site', r'kValiditySite = 0x8267D350u;', 'kValiditySite = 0x8267D354u;'),
+    ('validity_firstseen_text', r'"82655818 validity first seen b="', '"82655818 validity first see b="'),
+    ('validity_zero_text', r'"82655818 validity 0 example b="', '"82655818 validity 0 exampl b="'),
+    ('validity_summary', r'"; validity calls " \+ std::to_string\(validity_calls_\)', '"; validity call " + std::to_string(validity_calls_)'),
+    ('validity_zero_cap', r'if \(result == 0 && validity_zero_examples_ < 3\) \{', 'if (result == 0 && validity_zero_examples_ < 2) {'),
+    ('validity_window_count', r'\+\+window\.first;', '++window.second;'),
 ]
 
 
@@ -180,6 +188,17 @@ def main():
               'OnMoveStart logs every in-window move start (any id) with the edge-window line')
         check('reversal_probe::Session().NoteEdge(clock)' in tick,
               'the tick records each RT edge into the probe session (NoteEdge, same edge condition)')
+        # Session 130 (beta.8, the validity-site liveness probe): OnInteractionTest routes the
+        # validity site (lr 0x8267D350) through its own branch — the session's ValidityCall
+        # (counters + first-seen + result-0 examples) and the unchanged NONZERO line — and does
+        # NOT flip it. The exactly-two-ctx.r3-assignments check above already proves no third
+        # force exists anywhere in the file; the branch itself only reads and logs.
+        check('} else if (IsValiditySite(lr)) {' in hook,
+              'OnInteractionTest routes the validity site through its own branch')
+        check('s.ValidityCall(b, c, result, a, d, e, clock)' in hook,
+              'the validity branch feeds the call to the session (counters + first-seen + examples)')
+        check(hook.count('NonzeroTestText(lr, a, b, c, d, e, result)') == 2,
+              'both the validity branch and the generic branch log a NONZERO every hit')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

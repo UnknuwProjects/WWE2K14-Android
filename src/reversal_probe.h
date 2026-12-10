@@ -60,6 +60,20 @@
 // per caller otherwise, so one phone match shows whether it fires during CPU grapples at all. The full proof is
 // AUTO-REVERSE-ROUND3-REPORT.md (scratch).
 //
+// Session 130 (beta.8, the validity-site liveness probe): S128/S129 proved a NONZERO from the
+// validity site (lr 0x8267D350, the test call inside the validity-caller) precedes every user
+// reversal the phone logged (6/6), so the round set out to flip it into a force — but the S130
+// disassembly proves the flip does not drive the counter pair: the decider's counter/lock choice
+// reads a's move, [a+0x164] and [a+0x3A4], none of which the validity evaluation writes, and the
+// validity result's only downstream effects are a write-only counter ([a+0x820]++) and an effect
+// call, so the 6/6 is a common cause (the game's reversal-window state drives both the test and
+// the decider), not the test driving the decider. There is therefore NO force in this beta: the
+// validity site only gets a liveness probe (counters, first-seen per (b, c, result), the first
+// three result-0 examples per match, NONZERO every hit as before), so the next round can tell a
+// live site returning 0 from a site that never runs. No new hook, no CONFIG entry, no cvar; the
+// handler (Session 119) and gate (Session 120) forces are untouched. The full proof is
+// AUTO-REVERSE-ROUND12-REPORT.md (scratch).
+//
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
 #pragma once
@@ -178,6 +192,25 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
   }
   if (IsExecutorReversalSite(lr)) {
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", ExecutorSiteText(lr, a, b, c, d, e, result));
+  } else if (IsValiditySite(lr)) {
+    // Session 130 (beta.8, the validity-site liveness probe): the validity site is counted on
+    // every call, first-seen per (b, c, result), and the first three result-0 examples per
+    // match — but it is NOT forced. The S130 disassembly proves the flip does not drive the
+    // counter pair (the decider reads a's move/[a+0x164]/[a+0x3A4], none of which the validity
+    // evaluation writes), so a 0 here stays a 0. The NONZERO line below is unchanged (every
+    // hit, as before); the session's counters and the summary carry the 0-vs-1 split per
+    // window, so one phone match tells a live site returning 0 from a site that never runs.
+    // No new hook, no CONFIG entry, no cvar; the handler/gate forces are untouched.
+    ProbeSession& s = Session();
+    const uint32_t clock = ReadU32(kMatchClock);
+    if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+    if (const std::string announced = s.Announce(); !announced.empty())
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+    if (const std::string line = s.ValidityCall(b, c, result, a, d, e, clock); !line.empty())
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", line);
+    if (result != 0)
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", NonzeroTestText(lr, a, b, c, d, e, result));
   } else {
     const bool first = NoteTestSite(lr);
     if (result != 0) {

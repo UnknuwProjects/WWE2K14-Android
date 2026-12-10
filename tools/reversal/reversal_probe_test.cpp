@@ -234,6 +234,61 @@ int main() {
   Check(Has(wsummary, "reversal probe match summary:") && !sw2.InEdgeWindow(250) && sw2.last_edge_clock() == 0,
         "the window closes at the match boundary (edge clock reset)");
 
+  // Session 130 (beta.8, the validity-site liveness probe): the validity site is counted on
+  // every call (total, nonzero, per (b, c) window), first-seen once per (b, c, result) ever,
+  // and the first three result-0 examples per match — no force. The NONZERO line is unchanged.
+  Check(IsValiditySite(0x8267D350u) && !IsValiditySite(0x825517B0u) && !IsValiditySite(0x825FFBE4u),
+        "only the validity site (0x8267D350) is a validity site");
+  Check(kValiditySite == 0x8267D350u, "the validity site is the validity caller's return address (flat)");
+  const std::string vfirst = ValidityFirstSeenText(0, 0, 1, 0x10000000u, 0x20000000u, 0x5u, true, 12);
+  Check(vfirst == "82655818 validity first seen b=0 c=0 -> 1: a=0x10000000 d=0x20000000 e=0x00000005 (edge+12f)",
+        "the validity first-seen line (grapple window, nonzero, 12 frames after the edge)");
+  Check(Has(ValidityFirstSeenText(1, 1, 0, 0x10000000u, 0x20000000u, 0x5u, false, 0), "b=1 c=1 -> 0") &&
+            Has(ValidityFirstSeenText(1, 1, 0, 0x10000000u, 0x20000000u, 0x5u, false, 0), "(no edge)"),
+        "the validity first-seen line shows a strike window, a 0 result, and no edge");
+  const std::string vzero = ValidityZeroText(0, 0, 0x10000000u, 0x20000000u, 0x5u, 3804, true, 47);
+  Check(vzero == "82655818 validity 0 example b=0 c=0: a=0x10000000 d=0x20000000 e=0x00000005 clk=3804 (edge+47f)",
+        "the validity result-0 example line (grapple window, clock, 47 frames after the edge)");
+  ProbeSession sv;
+  sv.Announce();
+  sv.CheckBoundary(100);
+  sv.NoteEdge(3800);
+  sv.CheckBoundary(3812);  // the match clock advances (no boundary)
+  // Each ValidityCall below runs once and its line is kept: the call counts, so calling it
+  // twice in one check would move the counters and the example cap.
+  const std::string v1 = sv.ValidityCall(0, 0, 1, 0x10000000u, 0x20000000u, 0x5u, 3812);
+  Check(Has(v1, "validity first seen b=0 c=0 -> 1") && Has(v1, "(edge+12f)"),
+        "the first grapple NONZERO is a first-seen line with its edge distance");
+  Check(sv.ValidityCall(0, 0, 1, 0x10000000u, 0x20000000u, 0x5u, 3813).empty(),
+        "the second grapple NONZERO is counted, not logged again");
+  Check(Has(sv.ValidityCall(1, 1, 0, 0x10000000u, 0x20000000u, 0x5u, 3814), "validity first seen b=1 c=1 -> 0"),
+        "the first strike 0 is a first-seen line");
+  Check(Has(sv.ValidityCall(0, 0, 0, 0x10000000u, 0x20000000u, 0x5u, 3815), "validity first seen b=0 c=0 -> 0"),
+        "the first grapple 0 is a first-seen line (a new (b, c, result) combination)");
+  Check(Has(sv.ValidityCall(0, 0, 0, 0x10000000u, 0x20000000u, 0x5u, 3816), "validity 0 example b=0 c=0") &&
+            Has(sv.ValidityCall(0, 0, 0, 0x10000000u, 0x20000000u, 0x5u, 3817), "validity 0 example b=0 c=0"),
+        "the first two repeat grapple 0s are logged as result-0 examples");
+  const std::string v7 = sv.ValidityCall(0, 0, 0, 0x10000000u, 0x20000000u, 0x5u, 4000);
+  Check(Has(v7, "validity 0 example b=0 c=0") && Has(v7, "(no edge)"),
+        "the third result-0 example is logged, and outside the window it says no edge");
+  Check(sv.ValidityCall(0, 0, 0, 0x10000000u, 0x20000000u, 0x5u, 4001).empty(),
+        "the fourth result-0 example in a match is counted, not logged (cap 3)");
+  Check(sv.validity_calls() == 8 && sv.validity_nonzero() == 2 && sv.validity_zero_examples() == 3,
+        "the validity counters (8 calls, 2 nonzero, 3 result-0 examples)");
+  Check(sv.validity_window(0, 0) == std::make_pair(7u, 2u) && sv.validity_window(1, 1) == std::make_pair(1u, 0u) &&
+            sv.validity_window(0, 1) == std::make_pair(0u, 0u),
+        "the per-window validity counts (grapple 7/2, strike 1/0, an unseen window 0/0)");
+  Check(Has(sv.Summary(), "validity calls 8, nonzero 2") && Has(sv.Summary(), "b0c0 7/2") &&
+            Has(sv.Summary(), "b1c1 1/0"),
+        "the summary carries the validity counters and the per-window split");
+  sv.CheckBoundary(4001);  // the match clock advances (no boundary)
+  const std::string vsummary = sv.CheckBoundary(200);  // a smaller clock is a new match
+  Check(Has(vsummary, "validity calls 8, nonzero 2") && sv.validity_calls() == 0 && sv.validity_nonzero() == 0 &&
+            sv.validity_zero_examples() == 0,
+        "the boundary flushes the validity counters and resets them for the new match");
+  Check(sv.ValidityCall(0, 0, 1, 0x10000000u, 0x20000000u, 0x5u, 250).empty(),
+        "the (b, c, result) first-seen set survives the boundary (per process, like NoteTestSite)");
+
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;
 }

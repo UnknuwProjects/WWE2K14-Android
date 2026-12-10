@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.0-beta.8] - 2026-12-10
+
+### Added
+
+- The validity-site liveness probe: a NONZERO from the validity site (the test call inside the validity-caller, lr 0x8267D350) precedes every user reversal the phone logged (6/6: five 595/772 grapple, one 457/772 strike with move 822), so this beta set out to flip it into a force — but the disassembly proves the flip does not drive the counter pair. The decider's counter/lock choice reads the defender's move, [a+0x164] and [a+0x3A4], none of which the validity evaluation writes, and the validity result's only downstream effects are a write-only counter and an effect call, so the 6/6 is a common cause (the game's reversal-window state drives both the test and the decider), not the test driving the decider. There is therefore NO force in this beta: the validity site only gets a liveness probe — every call counted (total, nonzero, per b/c window), first-seen once per (b, c, result), the first three result-0 examples per match with their RT-edge distance, NONZERO every hit as before — so the next round can tell a live site returning 0 (the game refusing a reversal the user asked for) from a site that never runs. No new hook, no new setting, no gameplay change; the handler and gate forces are untouched. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides whether the validity site is live and what its 0-vs-1 split per window is.
+
 ## [v0.7.0-beta.7] - 2026-12-10
 
 ### Added

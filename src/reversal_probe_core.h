@@ -81,6 +81,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace wwe2k14::reversal_probe {
@@ -170,6 +171,25 @@ inline std::string NonzeroTestText(uint32_t lr, uint32_t a, uint32_t b, uint32_t
   return "82655818 NONZERO from " + Hex(lr) + ": a=" + Hex(a) + " b=" + Hex(b) + " c=" + Hex(c) + " d=" + Hex(d) + " e=" + Hex(e) +
          " -> " + std::to_string(result);
 }
+// Session 130: the validity site's first-seen line — one per (b, c, result) combination, ever.
+// b/c are the call's r4/r5 (the window kind); result is r3 after the original. The edge suffix
+// is the RT proximity the session computed (in-window with its frame distance, else no edge),
+// so one phone match shows whether a rejected reversal (result 0) was even near a press.
+inline std::string ValidityFirstSeenText(uint32_t b, uint32_t c, uint32_t result, uint32_t a, uint32_t d, uint32_t e,
+                                         bool in_window, uint32_t edge_age) {
+  return "82655818 validity first seen b=" + std::to_string(b) + " c=" + std::to_string(c) + " -> " +
+         std::to_string(result) + ": a=" + Hex(a) + " d=" + Hex(d) + " e=" + Hex(e) +
+         (in_window ? " (edge+" + std::to_string(edge_age) + "f)" : " (no edge)");
+}
+// Session 130: a result-0 validity call sampled as an example — the first three per match that are
+// not already a first-seen line. Same fields as the first-seen line plus the match clock, so the
+// next round can place a rejected reversal against the RT edges and the pair assigns around it.
+inline std::string ValidityZeroText(uint32_t b, uint32_t c, uint32_t a, uint32_t d, uint32_t e, uint32_t clock,
+                                    bool in_window, uint32_t edge_age) {
+  return "82655818 validity 0 example b=" + std::to_string(b) + " c=" + std::to_string(c) + ": a=" + Hex(a) +
+         " d=" + Hex(d) + " e=" + Hex(e) + " clk=" + std::to_string(clock) +
+         (in_window ? " (edge+" + std::to_string(edge_age) + "f)" : " (no edge)");
+}
 // A paired-move assignment: sub_824EEAB8 assigns a move to each of two wrestlers (the move in r5 to the first, the
 // move in r6 to the second). Logged on every hit (round 5): the two wrestlers, the two moves, and the caller.
 inline std::string PairAssignText(uint32_t a, uint32_t b, uint32_t move_x, uint32_t move_y, uint32_t lr) {
@@ -195,6 +215,21 @@ inline bool IsHandlerSite(uint32_t lr) { return lr == kHandlerSite; }
 // before it assigns 362/772; the dispatcher's `bl` return address is kDispatcherGateSite (flat).
 inline constexpr uint32_t kDispatcherGateSite = 0x826BE770u;  // PAIR-DISP-378's `bl sub_8254E608` return address (flat)
 inline bool IsDispatcherGateSite(uint32_t lr) { return lr == kDispatcherGateSite; }
+// Session 130 (beta.8, the validity-site liveness probe): the validity site is the `bl sub_82655818`
+// return address flat 0x8267D350 (PE 0x82682150) — the test call inside the validity-caller
+// sub_82681F50 (flat 0x8267D150), reached through function B sub_826833F0 (flat 0x8267E5F0, sole
+// caller PE 0x82691E28). S128/S129 proved a NONZERO from this site precedes every user reversal
+// the phone logged (6/6: five 595/772 grapple, one 457/772 strike with move 822), but the S130
+// disassembly proves the flip does not drive the counter pair — the decider's counter/lock choice
+// reads a's move, [a+0x164] and [a+0x3A4], none of which the validity evaluation writes, and the
+// validity result's only downstream effects are a write-only counter ([a+0x820]++) and an effect
+// call — so the 6/6 is a common cause (the game's reversal-window state drives both the test and
+// the decider), not the test driving the decider. There is therefore NO force here: the site is
+// only counted and sampled, so the next round can tell a live site returning 0 (the game refusing
+// a reversal the user asked for) from a site that never runs. The full proof is
+// AUTO-REVERSE-ROUND12-REPORT.md (scratch).
+inline constexpr uint32_t kValiditySite = 0x8267D350u;  // the validity caller's `bl sub_82655818` return address (flat)
+inline bool IsValiditySite(uint32_t lr) { return lr == kValiditySite; }
 // First-seen notes for the gate (round 3): true the first time a gate caller is seen, false after.
 // Shares NoteTestSite's set: a gate caller (a return address of `bl sub_8254E608`) can never coincide with
 // a test caller (a return address of `bl sub_82655818`), so the shared set keeps the per-caller first-seen
@@ -337,6 +372,32 @@ struct ProbeSession {
     return "82655818 handler outcome OTHER moves " + std::to_string(move_x) + "/" + std::to_string(move_y) +
            " caller " + Hex(lr) + " for NONZERO a=" + Hex(a) + " d=" + Hex(d);
   }
+  // Session 130 (beta.8, the validity-site liveness probe): one test call from the validity
+  // site (lr 0x8267D350). Counts it (total, nonzero, per (b, c) window) and returns the log
+  // line for it, or "" when it needs none. The line is bounded three ways: a first-seen line
+  // once per (b, c, result) combination ever (the set is NOT reset at the boundary, like
+  // NoteTestSite); a result-0 example line for the first three result-0 calls per match that
+  // are not already a first-seen line; nothing else. The NONZERO line itself is logged by
+  // the hook (every hit, as before), so this method never logs one. The RT proximity comes
+  // from the session's edge window (read-only: the tick records edges, this only reads them).
+  std::string ValidityCall(uint32_t b, uint32_t c, uint32_t result, uint32_t a, uint32_t d, uint32_t e,
+                           uint32_t clock) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++validity_calls_;
+    if (result != 0) ++validity_nonzero_;
+    auto& window = validity_windows_[std::make_pair(b, c)];
+    ++window.first;
+    if (result != 0) ++window.second;
+    const bool in_window = InWindowLocked(clock);
+    const uint32_t edge_age = in_window ? clock - last_edge_clock_ : 0;
+    if (validity_seen_.emplace(b, c, result).second)
+      return ValidityFirstSeenText(b, c, result, a, d, e, in_window, edge_age);
+    if (result == 0 && validity_zero_examples_ < 3) {
+      ++validity_zero_examples_;
+      return ValidityZeroText(b, c, a, d, e, clock, in_window, edge_age);
+    }
+    return "";
+  }
   // One char's move table, once per char per match (the cache clears at the boundary). Returns the holder
   // line the first time, "" after.
   std::string Holder(uint32_t ch, const HolderInfo& info) {
@@ -382,6 +443,16 @@ struct ProbeSession {
   uint32_t out_other() const { return out_other_; }
   uint32_t out_none() const { return out_none_ + (pending_ ? 1 : 0); }
   uint32_t case3_pairs() const { return case3_pairs_; }
+  // Session 130: the validity-site counters (per match; the first-seen set is per process).
+  uint32_t validity_calls() const { return validity_calls_; }
+  uint32_t validity_nonzero() const { return validity_nonzero_; }
+  uint32_t validity_zero_examples() const { return validity_zero_examples_; }
+  // Calls / nonzero for one (b, c) window (0, 0 when the window never ran).
+  std::pair<uint32_t, uint32_t> validity_window(uint32_t b, uint32_t c) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = validity_windows_.find(std::make_pair(b, c));
+    return it == validity_windows_.end() ? std::pair<uint32_t, uint32_t>{0, 0} : it->second;
+  }
 
  private:
   std::string SummaryLocked() const {
@@ -389,7 +460,8 @@ struct ProbeSession {
                     std::to_string(nonzero_) + ", rt>0 " + std::to_string(rt_gt0_) + ", rt presses " +
                     std::to_string(rt_presses_) + ", forced " + std::to_string(forced_) + ", outcomes 362/772 " +
                     std::to_string(out_362_) + ", case3 " + std::to_string(out_79x_) + ", other " +
-                    std::to_string(out_other_) + ", none " + std::to_string(out_none_ + (pending_ ? 1 : 0)) + "; chars:";
+                    std::to_string(out_other_) + ", none " + std::to_string(out_none_ + (pending_ ? 1 : 0)) +
+                    ValiditySummaryLocked() + "; chars:";
     if (holders_.empty()) return s + " none";
     for (const auto& [ch, info] : holders_) {
       s += " " + Hex(ch) + " holder ";
@@ -399,9 +471,23 @@ struct ProbeSession {
     }
     return s;
   }
+  // Session 130: the validity segment of the summary ("; validity calls N, nonzero M" plus one
+  // "b{b}c{c} calls/nonzero" per window that ran, in (b, c) order). Empty when the site never ran,
+  // so a match without a validity call keeps the summary byte-identical to before.
+  std::string ValiditySummaryLocked() const {
+    if (validity_calls_ == 0) return "";
+    std::string s = "; validity calls " + std::to_string(validity_calls_) + ", nonzero " + std::to_string(validity_nonzero_);
+    for (const auto& [window, counts] : validity_windows_) {
+      s += " b" + std::to_string(window.first) + "c" + std::to_string(window.second) + " " +
+           std::to_string(counts.first) + "/" + std::to_string(counts.second);
+    }
+    return s;
+  }
   void ResetLocked() {
     calls_ = nonzero_ = forced_ = rt_gt0_ = rt_presses_ = 0;
     out_362_ = out_79x_ = out_other_ = out_none_ = case3_pairs_ = 0;
+    validity_calls_ = validity_nonzero_ = validity_zero_examples_ = 0;
+    validity_windows_.clear();  // the per-match windows reset; validity_seen_ does NOT (per process)
     pending_ = false;
     pending_a_ = pending_d_ = 0;
     prev_rt_ = 0;
@@ -418,6 +504,12 @@ struct ProbeSession {
   uint32_t last_edge_clock_ = 0;
   uint32_t calls_ = 0, nonzero_ = 0, forced_ = 0, rt_gt0_ = 0, rt_presses_ = 0;
   uint32_t out_362_ = 0, out_79x_ = 0, out_other_ = 0, out_none_ = 0, case3_pairs_ = 0;
+  // Session 130: the validity-site counters (per match) and the per-(b, c) windows. The first-seen
+  // set is per process, NOT reset at the match boundary (like NoteTestSite's set): which windows
+  // exist is a property of the site, not of one match.
+  uint32_t validity_calls_ = 0, validity_nonzero_ = 0, validity_zero_examples_ = 0;
+  std::map<std::pair<uint32_t, uint32_t>, std::pair<uint32_t, uint32_t>> validity_windows_;
+  std::set<std::tuple<uint32_t, uint32_t, uint32_t>> validity_seen_;
   bool pending_ = false;
   uint32_t pending_a_ = 0, pending_d_ = 0;
   int prev_rt_ = 0;
