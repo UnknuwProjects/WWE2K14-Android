@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.0-beta.9] - 2026-12-10
+
+### Added
+
+- The loading-tip probe, fifth round: run 040 showed all four running versus-page slots first run before LoadHD.pac opens (slot4 frame 3951, slot5 4021, slot6 4039, slot7 4044; open at 4143) and slot8 never runs, so no slot is pinned as the tip setter — and a full read of all five slot bodies plus a depth-2 census of their 57 callees finds no leaf-10 read and no tip-text write anywhere in the versus call tree (the only text path sets the wrestler names and "VS." through GetString). There is therefore NO Indonesian tip in this beta: the five versus slots only get every-hit logging, each with its state word (slot4's switch 0-11, slot7/slot8's load-wait state, slot6's flag) and capped at 500 hits per slot, so one phone match shows which slot runs at or after the LoadHD open and in which state. No new hook, no new setting, no gameplay change; the "Lacak teks game" toggle still gates the probe. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides which slot runs after the load.
+
 ## [v0.7.0-beta.8] - 2026-12-10
 
 ### Added

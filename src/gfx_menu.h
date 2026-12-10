@@ -1226,6 +1226,31 @@ REX_HOOK_RAW(sub_82803080) {
 inline std::mutex g_tiprobe_mutex;
 inline std::set<uint32_t> g_tiprobe_seen;
 
+// Round 5 (beta.9): the round-4 first-seen probe showed all four running versus slots first run
+// BEFORE LoadHD.pac opens (slot4 frame 3951, slot5 4021, slot6 4039, slot7 4044; open at 4143 in
+// run 040) and slot8 never runs at all — so no slot is pinned as the tip setter, and the full
+// read of all five slot bodies plus a depth-2 census of their 57 callees finds no leaf-10 read
+// and no tip-text write anywhere in the versus call tree (the only text path is sub_8284CD18,
+// names + "VS." through GetString). The tip is therefore NOT substituted in this beta. What
+// this probe adds is every-hit logging for the five slots, so one phone run shows which slot
+// runs at/after the LoadHD open and in which state: slot4's switch word [self+3120] (cases
+// 0-11; states 10/11 call the element-text helper), slot7/slot8's state word [self+3124]
+// (state 0 waits on the load flag, states 1/2 are the first code that can run after the load),
+// slot6's flag [self+3164]. Each slot logs at most kTipHitCap hits per process, so a slot
+// that runs every frame cannot flood the log, while the whole loading window (~200 frames of
+// slot activity in run 040) is still covered. Same toggle gating as before; first-seen lines
+// are unchanged. No str_id is recorded: no versus slot takes a string id, so there is no id
+// to log at any of these sites.
+inline constexpr uint32_t kTipHitCap = 500;
+inline std::map<uint32_t, uint32_t> g_tiprobe_hits;
+inline bool TipHit(uint32_t id) {
+  std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
+  uint32_t& n = g_tiprobe_hits[id];
+  if (n >= kTipHitCap) return false;
+  ++n;
+  return true;
+}
+
 REX_EXTERN(__imp__sub_8284D098);
 REX_EXTERN(__imp__sub_82847E70);
 REX_EXTERN(__imp__sub_8284CB30);
@@ -1235,13 +1260,17 @@ REX_EXTERN(__imp__sub_8284B490);
 REX_HOOK_RAW(sub_8284D098) {
   using namespace wwe2k14::gfx_menu;
   const uint32_t lr = uint32_t(ctx.lr);
+  const uint32_t self = ctx.r3.u32;
   __imp__sub_8284D098(ctx, base);
   if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
   {
     std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (!g_tiprobe_seen.insert(0x8284D098).second) return;
+    if (g_tiprobe_seen.insert(0x8284D098).second)
+      REXLOG_INFO("[wwe2k14][tiprobe] versus slot4 8284D098 first seen lr={:08X} frame={}", lr, Frame());
   }
-  REXLOG_INFO("[wwe2k14][tiprobe] versus slot4 8284D098 first seen lr={:08X} frame={}", lr, Frame());
+  if (TipHit(0x8284D098))
+    REXLOG_INFO("[wwe2k14][tiprobe] versus slot4 8284D098 hit state={} lr={:08X} frame={}", W(base, self + 3120),
+                lr, Frame());
 }
 
 REX_HOOK_RAW(sub_82847E70) {
@@ -1251,45 +1280,59 @@ REX_HOOK_RAW(sub_82847E70) {
   if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
   {
     std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (!g_tiprobe_seen.insert(0x82847E70).second) return;
+    if (g_tiprobe_seen.insert(0x82847E70).second)
+      REXLOG_INFO("[wwe2k14][tiprobe] versus slot5 82847E70 first seen lr={:08X} frame={}", lr, Frame());
   }
-  REXLOG_INFO("[wwe2k14][tiprobe] versus slot5 82847E70 first seen lr={:08X} frame={}", lr, Frame());
+  if (TipHit(0x82847E70))
+    REXLOG_INFO("[wwe2k14][tiprobe] versus slot5 82847E70 hit lr={:08X} frame={}", lr, Frame());
 }
 
 REX_HOOK_RAW(sub_8284CB30) {
   using namespace wwe2k14::gfx_menu;
   const uint32_t lr = uint32_t(ctx.lr);
+  const uint32_t self = ctx.r3.u32;
   __imp__sub_8284CB30(ctx, base);
   if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
   {
     std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (!g_tiprobe_seen.insert(0x8284CB30).second) return;
+    if (g_tiprobe_seen.insert(0x8284CB30).second)
+      REXLOG_INFO("[wwe2k14][tiprobe] versus slot6 8284CB30 first seen lr={:08X} frame={}", lr, Frame());
   }
-  REXLOG_INFO("[wwe2k14][tiprobe] versus slot6 8284CB30 first seen lr={:08X} frame={}", lr, Frame());
+  if (TipHit(0x8284CB30))
+    REXLOG_INFO("[wwe2k14][tiprobe] versus slot6 8284CB30 hit state={} lr={:08X} frame={}", W(base, self + 3164),
+                lr, Frame());
 }
 
 REX_HOOK_RAW(sub_8284B1B0) {
   using namespace wwe2k14::gfx_menu;
   const uint32_t lr = uint32_t(ctx.lr);
+  const uint32_t self = ctx.r3.u32;
   __imp__sub_8284B1B0(ctx, base);
   if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
   {
     std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (!g_tiprobe_seen.insert(0x8284B1B0).second) return;
+    if (g_tiprobe_seen.insert(0x8284B1B0).second)
+      REXLOG_INFO("[wwe2k14][tiprobe] versus slot7 8284B1B0 first seen lr={:08X} frame={}", lr, Frame());
   }
-  REXLOG_INFO("[wwe2k14][tiprobe] versus slot7 8284B1B0 first seen lr={:08X} frame={}", lr, Frame());
+  if (TipHit(0x8284B1B0))
+    REXLOG_INFO("[wwe2k14][tiprobe] versus slot7 8284B1B0 hit state={} lr={:08X} frame={}", W(base, self + 3124),
+                lr, Frame());
 }
 
 REX_HOOK_RAW(sub_8284B490) {
   using namespace wwe2k14::gfx_menu;
   const uint32_t lr = uint32_t(ctx.lr);
+  const uint32_t self = ctx.r3.u32;
   __imp__sub_8284B490(ctx, base);
   if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
   {
     std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (!g_tiprobe_seen.insert(0x8284B490).second) return;
+    if (g_tiprobe_seen.insert(0x8284B490).second)
+      REXLOG_INFO("[wwe2k14][tiprobe] versus slot8 8284B490 first seen lr={:08X} frame={}", lr, Frame());
   }
-  REXLOG_INFO("[wwe2k14][tiprobe] versus slot8 8284B490 first seen lr={:08X} frame={}", lr, Frame());
+  if (TipHit(0x8284B490))
+    REXLOG_INFO("[wwe2k14][tiprobe] versus slot8 8284B490 hit state={} lr={:08X} frame={}", W(base, self + 3124),
+                lr, Frame());
 }
 
 // The frame's constructor: a frame made for a GRAPHICS visit gets its rows set to ours at once.
