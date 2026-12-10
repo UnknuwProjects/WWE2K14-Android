@@ -206,6 +206,33 @@ int main() {
   Check(sn.out_none() == 1 && sn.out_362() == 1, "only the replaced NONZERO stays none");
   Check(Has(sn.Summary(), "none 1"), "the summary counts the replaced NONZERO as none");
 
+  // Session 124 (beta.7, the post-edge window): the tick records each RT edge's match clock into the
+  // session, and a move that starts within 120 frames after it is logged every hit whatever its id. The
+  // window line reuses the every-hit text plus the frame distance from the edge (frames, not ms: the clock
+  // counts frames and the frame rate varies). The caller below is the real return address after branch A's
+  // `bl sub_8253C080` (PE 0x825DA9F0, flat 0x825D5BF4) — the third starter's first live site.
+  const std::string window = MoveStartEdgeWindowText("8253C080", 51311, 0x10000000u, 0x20000000u, 0x0u, 0x825D5BF4u, 105);
+  Check(window == "move 51311 started by 8253C080: char 0x10000000 target 0x20000000 variant 0x00000000 caller 0x825D5BF4 (edge+105f)",
+        "the edge-window line (a 50k move through the third starter, 105 frames after the edge)");
+  ProbeSession sw;
+  Check(!sw.InEdgeWindow(1000) && sw.EdgeAge(1000) == 0, "no window before any edge");
+  sw.NoteEdge(1000);
+  Check(sw.last_edge_clock() == 1000, "the edge clock is recorded");
+  Check(sw.InEdgeWindow(1000) && sw.InEdgeWindow(1120) && !sw.InEdgeWindow(1121) && !sw.InEdgeWindow(999),
+        "the window is 120 frames after the edge, inclusive (1000..1120)");
+  Check(sw.EdgeAge(1050) == 50 && sw.EdgeAge(1121) == 0, "the frame distance from the edge (0 outside)");
+  sw.NoteEdge(5000);
+  Check(sw.InEdgeWindow(5050) && !sw.InEdgeWindow(1120), "a newer edge replaces the old window");
+  ProbeSession sw2;
+  sw2.Announce();
+  sw2.CheckBoundary(100);
+  sw2.NoteEdge(3804);
+  sw2.CheckBoundary(3900);  // the match clock advances (no boundary)
+  Check(sw2.InEdgeWindow(3850), "the window is open inside the match");
+  const std::string wsummary = sw2.CheckBoundary(200);  // a smaller clock is a new match
+  Check(Has(wsummary, "reversal probe match summary:") && !sw2.InEdgeWindow(250) && sw2.last_edge_clock() == 0,
+        "the window closes at the match boundary (edge clock reset)");
+
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;
 }

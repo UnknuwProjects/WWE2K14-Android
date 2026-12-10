@@ -128,6 +128,15 @@ inline std::string MoveStartEveryHitText(const char* fn, uint32_t move, uint32_t
   return "move " + std::to_string(move) + " started by " + fn + ": char " + Hex(ch) + " target " + Hex(target) +
          " variant " + Hex(variant) + " caller " + Hex(lr);
 }
+// Session 124 (beta.7, the post-edge window): a move of any id that started within kEdgeWindowFrames after an
+// RT edge — every hit, whatever its id. It is the every-hit line above plus the frame distance from the edge,
+// so the next round reads the strike reversal's move, caller and starter straight off it. The distance is in
+// frames, not milliseconds: the match clock counts frames, and the frame rate varies (30/60 fps lock), so
+// milliseconds would be a guess. (The S123 spec's "(edge+{dt}ms)" example is not used, for that reason.)
+inline std::string MoveStartEdgeWindowText(const char* fn, uint32_t move, uint32_t ch, uint32_t target, uint32_t variant,
+                                           uint32_t lr, uint32_t age_frames) {
+  return MoveStartEveryHitText(fn, move, ch, target, variant, lr) + " (edge+" + std::to_string(age_frames) + "f)";
+}
 
 // First-seen notes for the widened probe (round 4): true the first time a test site or a move start is seen, false after.
 // The sets are function-local statics, so the notes survive for the whole match and cost one line per distinct site/move.
@@ -177,6 +186,10 @@ inline std::string PairAssignText(uint32_t a, uint32_t b, uint32_t move_x, uint3
 inline constexpr uint32_t kHandlerSite = 0x825517B0u;   // the handler's `bl sub_82655818` return address (flat)
 inline constexpr uint32_t kHandlerPairSite = 0x82551894u;  // the handler's `bl sub_824EEAB8` return address (flat; case 0/4/5)
 inline constexpr uint32_t kMatchClock = 0x836F3928u;    // the match clock, frames since the bell; resets to 0 at each bell
+// Session 124 (beta.7, the post-edge window): a move that starts within this many frames after an RT edge is
+// logged every hit whatever its id. 120 frames is 2 seconds at 60 fps (4 at the 30 fps lock — the window is
+// counted in frames, so its wall length follows the lock; run 042's edges covered ~33% of the match this way).
+inline constexpr uint32_t kEdgeWindowFrames = 120;
 inline bool IsHandlerSite(uint32_t lr) { return lr == kHandlerSite; }
 // Session 120 (the dispatcher gate): the grapple reversal gate sub_8254E608 (flat) is asked by the dispatcher
 // before it assigns 362/772; the dispatcher's `bl` return address is kDispatcherGateSite (flat).
@@ -331,6 +344,28 @@ struct ProbeSession {
     if (!holders_.emplace(ch, info).second) return "";
     return HolderText(ch, info);
   }
+  // Session 124 (beta.7, the post-edge window): the match clock of the last RT edge the cheats tick
+  // recorded, 0 when none yet. (The S123 spec said this field already existed — it did not; only the
+  // ProbeSession type did. It is added here, with the window methods below.)
+  void NoteEdge(uint32_t clock) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    last_edge_clock_ = clock;
+  }
+  // True when clock is within kEdgeWindowFrames after the last edge. The clock resets to 0 at each bell, so
+  // an edge from the previous match can never open a window in the next one (clock < last_edge_clock_).
+  bool InEdgeWindow(uint32_t clock) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return InWindowLocked(clock);
+  }
+  // Frames since the last edge (0 outside the window), for the window marker on the log line.
+  uint32_t EdgeAge(uint32_t clock) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return InWindowLocked(clock) ? clock - last_edge_clock_ : 0;
+  }
+  uint32_t last_edge_clock() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return last_edge_clock_;
+  }
   // The per-match summary, from the counters as they stand now. A pending NONZERO still open counts as
   // "none" (its pair never arrived before the summary). The holder list is the chars seen this match.
   std::string Summary() const {
@@ -370,11 +405,17 @@ struct ProbeSession {
     pending_ = false;
     pending_a_ = pending_d_ = 0;
     prev_rt_ = 0;
+    last_edge_clock_ = 0;  // a new match starts with no edge yet (Session 124)
     holders_.clear();
+  }
+  // Session 124: the post-edge window test, lock already held. last_edge_clock_ == 0 means no edge yet.
+  bool InWindowLocked(uint32_t clock) const {
+    return last_edge_clock_ != 0 && clock >= last_edge_clock_ && (clock - last_edge_clock_) <= kEdgeWindowFrames;
   }
   mutable std::mutex mutex_;
   bool announced_ = false;
   uint32_t last_clock_ = 0;
+  uint32_t last_edge_clock_ = 0;
   uint32_t calls_ = 0, nonzero_ = 0, forced_ = 0, rt_gt0_ = 0, rt_presses_ = 0;
   uint32_t out_362_ = 0, out_79x_ = 0, out_other_ = 0, out_none_ = 0, case3_pairs_ = 0;
   bool pending_ = false;

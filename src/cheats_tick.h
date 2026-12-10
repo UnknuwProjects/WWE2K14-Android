@@ -50,12 +50,17 @@ inline void Tick(PPCContext& ctx, uint8_t* base) {
   // -1 means no pad and counts as released. The log is gated on a nonzero clock (in a match): the owner tick
   // also runs in the menus, and a menu press carries no reversal. The edge state still updates outside a
   // match, so a press held from a menu into the bell does not log a stale edge.
+  // Session 124 (beta.7, the post-edge window): the edge's match clock is also recorded into the probe
+  // session, so a move that starts within 120 frames after the press is logged every hit whatever its id
+  // (src/reversal_probe.h OnMoveStart) — the beta.6 probe only did that for moves under 1000.
   {
     static int prev_rt = 0;
     const int now = wwe2k14::RightTriggerNow();
     const uint32_t clock = reversal_probe::ReadU32(reversal_probe::kMatchClock);
-    if (prev_rt <= 0 && now > 0 && clock != 0)
+    if (prev_rt <= 0 && now > 0 && clock != 0) {
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", reversal_probe::RTEdgeText(now, clock));
+      reversal_probe::Session().NoteEdge(clock);
+    }
     prev_rt = now;
   }
   if (!AnyOn() && !g_runtime.passive_applied && !g_runtime.omg_armed) return;  // idle: nothing to do, nothing to give back

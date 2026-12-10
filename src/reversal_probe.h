@@ -1,4 +1,4 @@
-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): five hooks that name the game's reversal decision from
+// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): six hooks that name the game's reversal decision from
 // a phone match. Included once, from src/situation_director.h, next to the OMG hook. With the AUTO REVERSE toggle off
 // (the default) every hook calls the original and only reads and logs; nothing is written to the game, so a match with
 // the probe plays exactly like a match without it. Each log fires only when a reversal is actually happening (the
@@ -82,6 +82,7 @@ REX_EXTERN(__imp__sub_82537040);  // start a move, variant byte in r6: (char, ?,
 REX_EXTERN(__imp__sub_824EEAB8);  // assign a paired move: (first char, second char, move in r5, move in r6) -> the pair
 REX_EXTERN(__imp__sub_825A0B50);  // Session 118: human (0) or CPU (nonzero) for a char (char) -> COM word; already emitted, no CONFIG entry
 REX_EXTERN(__imp__sub_8254E608);  // Session 120: the grapple reversal gate: (partner char) -> 0 / 1; the dispatcher asks it before assigning 362/772
+REX_EXTERN(__imp__sub_8253C080);  // Session 124: the third move starter: (char, target, move in r5, variant in r6, flag in r7) -> the move; 56 direct bl callers
 
 namespace wwe2k14::reversal_probe {
 
@@ -201,13 +202,22 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
   if (!IsReversalMove(move)) {
     const uint32_t ch = uint32_t(ctx.r3.u64), target = uint32_t(ctx.r4.u64), variant = has_variant ? uint32_t(ctx.r6.u64) : 0,
                    lr = uint32_t(ctx.lr);
+    const uint32_t clock = ReadU32(kMatchClock);
     original(ctx, base);
     // Session 122 (the strike probe): a base move (< 1000) is logged on EVERY start, not first-seen — a
     // strike reversal starts a base move on the user, and first-seen hides it when that move already started
     // earlier in the match for another reason. Moves >= 1000 keep the first-seen line (the 50k+ moves would
     // spam); grapple pairs never reach here (they are instantiated via sub_82670268, not started).
+    // Session 124 (beta.7, the post-edge window): a move of ANY id that starts within 120 frames after an
+    // RT edge is logged every hit too, with its frame distance from the edge — run 042 proved the beta.6
+    // probe blind to a strike reversal that starts a 50k move twice (first-seen hides the second start) and
+    // to one that starts through the third starter (unhooked). Outside the window the old rules apply; a
+    // move first seen inside the window still gets its first-seen line later, outside it.
     if (move < 1000) {
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveStartEveryHitText(fn, move, ch, target, variant, lr));
+    } else if (Session().InEdgeWindow(clock)) {
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                  MoveStartEdgeWindowText(fn, move, ch, target, variant, lr, Session().EdgeAge(clock)));
     } else if (NoteMoveStart(fn, move)) {
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveFirstSeenText(fn, move, ch, target, variant, lr));
     }
@@ -219,6 +229,19 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
   REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveStartText(fn, ch, target, variant, lr));
 }
 
+// Session 124 (beta.7, the post-edge window and the third starter): run 042 proved the beta.6 probe blind
+// in two ways. First, a strike reversal that starts a move over 1000 twice is hidden after its first start
+// (first-seen only), so OnMoveStart above now logs every hit for any move that starts within 120 frames
+// after an RT edge, with its frame distance from the edge; the tick records each edge into the session
+// (src/cheats_tick.h). Second, a whole third move starter was never hooked: sub_8253C080 (flat 0x82537280)
+// starts the slot-59/63 moves — including the two test-gated slot-63 branches, one of which ran in run 042 —
+// and no move that starts through it ever reached a log. It is hooked below the same way as the other two
+// starters (same OnMoveStart, variant in r6 — proven from the disassembly: every call site sets r6 before
+// the call, and the starter saves r6 and passes it back as the core's fourth argument). The entry is
+// INTERIOR in .pdata 0x8253BF58-0x8253C0E8 and its epilogue sits at the next entry's start, so the emitted
+// code must be verified before this ships (see wwe2k14_manifest.toml); if the emit is not whole, this hook
+// and its CONFIG line go together, and the window probe above still stands on its own.
+//
 // Session 120 (Auto Reverse, the dispatcher gate): the handler hook only fires while an H object exists with a
 // human defender, and run 038 proved the CPU's grapples on a passive user never create one. The dispatcher's
 // reversal branch asks the gate sub_8254E608(partner) and assigns 362/772 only on nonzero, so the force rides
@@ -263,3 +286,4 @@ REX_HOOK_RAW(sub_825370C8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __i
 REX_HOOK_RAW(sub_82537040) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537040, "82537040", true); }
 REX_HOOK_RAW(sub_824EEAB8) { wwe2k14::reversal_probe::OnPairAssign(ctx, base); }
 REX_HOOK_RAW(sub_8254E608) { wwe2k14::reversal_probe::OnGrappleGate(ctx, base); }
+REX_HOOK_RAW(sub_8253C080) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_8253C080, "8253C080", true); }

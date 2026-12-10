@@ -81,3 +81,10 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 #   A real function entry (own prologue + epilogue) that sits inside the .pdata entry 0x82552E90-0x82553EC0,
 #   so the bl-target discovery path never registers it — the run #30 precedent, not the 0x825DB0C0 failure
 #   (that address was mid-switch, not an entry, and listing it split the switch function).
+0x82537280 = {} # Third move starter (S124); 56 direct bl callers, incl. the two test-gated slot-63 branches.
+#   A real function entry (own prologue + epilogue) that sits inside the .pdata entry 0x8253BF58-0x8253C0E8,
+#   so the bl-target discovery path never registers it — the run #30 precedent, not the 0x825DB0C0 failure.
+#   RISK (S124): its epilogue (addi r1, r1, 0x90; b 0x82c7dc44) sits at 0x8253C0E8, the very start of the
+#   NEXT .pdata entry, so the emitted thunk's body may end without its return path. Verify the emitted code
+#   (thunk + full body, incl. the epilogue path) before this ships; if the emit is not whole, drop this
+#   line and the hook in src/reversal_probe.h together, and the post-edge window probe still stands alone.
