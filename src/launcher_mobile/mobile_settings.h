@@ -153,6 +153,7 @@ struct Settings {
   int touch_size = 100;
   int touch_opacity = 70;
   bool touch_vibrate = false;
+  int touch_button_style = 0;  // S141: 0 Xbox letters, 1 PlayStation shapes (the look only)
   // S114 PADVIS (Jarrod 2026-12-02: "This will also be a default, like it is on PC with mouse controls already"): MENU TOUCH, touch on the
   // menus with the touch controls hidden there (a corner icon brings them back); off = --wwe2k14_menu_touch=false (the controls show everywhere).
   bool menu_touch = true;
@@ -256,6 +257,7 @@ inline Settings LoadSettings(const fs::path& p) {
     Get(j, "logo_slots", s.logo_slots);  // S113 LOGOSLOTS-F (a missing key = 100)
     Get(j, "touch_mode", s.touch_mode), Get(j, "touch_size", s.touch_size);
     Get(j, "touch_opacity", s.touch_opacity), Get(j, "touch_vibrate", s.touch_vibrate);
+    Get(j, "touch_button_style", s.touch_button_style);  // S141 (a missing key = Xbox)
     Get(j, "menu_touch", s.menu_touch);  // S114 PADVIS (a missing key = on)
     Get(j, "check_updates", s.check_updates);
     Get(j, "text_probe", s.text_probe);
@@ -295,6 +297,7 @@ inline Settings LoadSettings(const fs::path& p) {
   s.touch_mode = std::clamp(s.touch_mode, 0, 2);
   s.touch_size = std::clamp(s.touch_size, 60, 150);
   s.touch_opacity = std::clamp(s.touch_opacity, 20, 100);
+  s.touch_button_style = std::clamp(s.touch_button_style, 0, 1);  // S141
   s.perf_overlay = std::clamp(s.perf_overlay, 0, 2);
   s.perf_meters = std::clamp(s.perf_meters, 0, 511);  // all nine bits (gfx_settings.h kPerfMetersAll)
   if (s.perf_x < -1) s.perf_x = -1;
@@ -370,6 +373,7 @@ inline bool SaveSettings(const fs::path& p, const Settings& s) {
                             {"logo_slots", s.logo_slots},
                             {"touch_mode", s.touch_mode},       {"touch_size", s.touch_size},
                             {"touch_opacity", s.touch_opacity}, {"touch_vibrate", s.touch_vibrate},
+                            {"touch_button_style", s.touch_button_style},
                            {"menu_touch", s.menu_touch},
                             {"check_updates", s.check_updates}, {"text_probe", s.text_probe}, {"driver", s.driver},
                             {"dynamic_res", s.dynamic_res},     {"battery_temp_limit_c", s.battery_temp_limit_c},

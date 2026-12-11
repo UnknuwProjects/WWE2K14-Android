@@ -1053,21 +1053,21 @@ class App {
   }
 
   // A restart-required setting changed since this launch started (work/ui-inventory.md §9: everything the launcher
-  // passes as a start flag and nothing re-reads). The texture filter and the performance overlay are not in the
-  // list: they apply live, so changing them alone never asks for a restart. Check for updates is not in the list
-  // either: it is the launcher's own, and turning it on checks at once (the toggle calls CheckUpdate itself).
+  // passes as a start flag and nothing re-reads). The live ones are not in the list: the texture filter and the
+  // performance overlay apply at once, dynamic resolution and permanent blood are re-read every frame, menu touch
+  // applies when the panel closes, and "Lacak teks game" is read per text lookup. Check for updates is not in the
+  // list either: it is the launcher's own, and turning it on checks at once (the toggle calls CheckUpdate itself).
   bool RestartSettingsChanged() const {
     const Settings& a = launch_settings_;
     const Settings& b = s_;
     return a.resolution != b.resolution || a.render_percent != b.render_percent || a.frame_rate != b.frame_rate ||
            a.fps_lock != b.fps_lock || a.aspect != b.aspect || a.language != b.language || a.driver != b.driver ||
            a.shadows != b.shadows || a.depth_of_field != b.depth_of_field || a.film_grain != b.film_grain ||
-           a.crowd_density != b.crowd_density || a.sgsr != b.sgsr || a.dynamic_res != b.dynamic_res ||
+           a.crowd_density != b.crowd_density || a.sgsr != b.sgsr ||
            a.quality_tier != b.quality_tier ||
            a.dlc != b.dlc || a.dlc_off != b.dlc_off || a.superstars != b.superstars || a.music != b.music ||
-           a.permanent_blood != b.permanent_blood || a.menu_touch != b.menu_touch ||
            a.touch_mode != b.touch_mode || a.touch_size != b.touch_size || a.touch_opacity != b.touch_opacity ||
-           a.touch_vibrate != b.touch_vibrate || a.text_probe != b.text_probe;
+           a.touch_vibrate != b.touch_vibrate || a.touch_button_style != b.touch_button_style;
   }
 
   // The play scene's width: 1280 at 16:9, wider in fill mode (Shape keeps it even, wide_frame.h).
@@ -1523,13 +1523,13 @@ class App {
     };
     Pair(
         [&] {
-          GroupTitle(T("PRESET", "PRESET"));  // v0.6.0: LOW / MEDIUM / HIGH write the full graphics config at once
+          GroupTitle(T("PRESET", "PRESET"));  // five presets, weakest first: RATA TANAH / LOW / MEDIUM / HIGH / RATA KANAN
           const int preset_match = PresetMatch(s_);
           if (Choice(T("AUTO  (default)", "OTOMATIS  (bawaan)"), s_.quality_tier == 0)) LeaveLow(0);
           for (int i = 0; i < kPresetCount; ++i) {
             const Preset& p = kPresets[i];
             if (Choice(T(p.name, p.name_id), s_.quality_tier != 0 && preset_match == i, T(p.note, p.note_id))) {
-              if (i == 0) {  // LOW: the crowd it moves is given back on the way out if untouched (as before)
+              if (i <= 1) {  // RATA TANAH and LOW: the crowd they move is given back on the way out if untouched (as before)
                 if (s_.quality_tier != 1) low_prev_crowd_ = s_.crowd_density;
                 ApplyPreset(s_, 0);  // (also clears the render-scale override: the slider follows the preset again)
                 s_.quality_tier = 1;
@@ -1561,17 +1561,17 @@ class App {
           for (const auto& f : kFrameRates)
             if (Choice(T(f.name, f.name_id), s_.frame_rate == f.value, T(f.note, f.note_id))) s_.frame_rate = f.value, Save();
           GroupTitle(T("FPS LOCK", "KUNCI FPS"));  // v0.6.0: the cap that holds the rate steady
-          // v0.6.0: LOW offers 30 and 60 only (30 is the lowest); the other
-          // presets and tweaked settings offer all four. LOW's own lock is
+          // RATA TANAH and LOW offer 30 and 60 only (30 is the lowest); the other
+          // presets and tweaked settings offer all four. Both weakest presets' own lock is
           // 30, so the current choice is never one of the hidden ones.
           const int lock_preset = PresetMatch(s_);
           for (const auto& l : kFpsLocks)
             if (FpsLockShown(lock_preset, l.value) &&
                 Choice(T(l.name, l.name_id), s_.fps_lock == l.value, T(l.note, l.note_id)))
               s_.fps_lock = l.value, Save();
-          if (lock_preset == 0)
-            Note(T("LOW offers 30 and 60 only: 30 is the steadiest on a weak phone.",
-                 "RENDAH hanya menyediakan 30 dan 60: 30 paling stabil di HP yang lemah."));
+          if (lock_preset == 0 || lock_preset == 1)
+            Note(T("The weakest presets offer 30 and 60 only: 30 is the steadiest on a weak phone.",
+                 "Preset paling lemah hanya menyediakan 30 dan 60: 30 paling stabil di HP yang lemah."));
           Note(T("Caps the frame rate so it holds steady instead of swinging. While set, it wins over FRAME RATE's step rate; the entrance look still follows FRAME RATE. Takes effect when the game starts.",
                "Membatasi frame rate supaya stabil, tidak naik-turun. Saat dipasang, ia mengalahkan step rate FRAME RATE; tampilan entrance tetap mengikuti FRAME RATE. Berlaku saat game dimulai."));
         },
@@ -1749,6 +1749,14 @@ class App {
     if (Slider(T("Size", "Ukuran"), s_.touch_size, 60, 150, "%d%%")) Save();
     if (Slider(T("Opacity", "Opasitas"), s_.touch_opacity, 20, 100, "%d%%")) Save();
     if (Toggle(T("Vibrate on press", "Getar saat ditekan"), s_.touch_vibrate, T("A short buzz for each button", "Getaran singkat untuk tiap tombol"))) Save();
+    // S141 (button style): the buttons' look only - Xbox letters or PlayStation shapes, the way PES does it (one
+    // layout, only the look changes). The game buttons stay the same.
+    GroupTitle(T("BUTTON STYLE", "GAYA TOMBOL"));
+    static constexpr const char* kButtonStyles[] = {"XBOX", "PLAYSTATION"};
+    for (int i = 0; i < 2; ++i)
+      if (Choice(kButtonStyles[i], s_.touch_button_style == i)) s_.touch_button_style = i, Save();
+    Note(T("PlayStation shows shapes (cross, circle, square, triangle) and L1 / L2 / R1 / R2; the game buttons stay the same.",
+           "PlayStation menampilkan bentuk (silang, lingkaran, kotak, segitiga) dan L1 / L2 / R1 / R2; tombol di game tetap sama."));
     // S114 PADVIS: the menu touch (default on, as the PC mouse); the game reads --wwe2k14_menu_touch (src\touch_padvis.h).
     GroupTitle(T("MENUS", "MENU"));
     if (Toggle(T("MENU TOUCH", "SENTUH MENU"), s_.menu_touch,
@@ -1760,7 +1768,7 @@ class App {
     // Session 74 (players asked for it): drag the controls to new places (TouchEditActivity saves the file; in a game,
     // Back -> MOVE TOUCH CONTROLS does the same).
     GroupTitle(T("POSITIONS", "POSISI"));
-    if (Button(T("MOVE THE CONTROLS", "PINDAHKAN KONTROL"))) platform::EditTouchLayout(s_.touch_size, s_.touch_opacity);
+    if (Button(T("MOVE THE CONTROLS", "PINDAHKAN KONTROL"))) platform::EditTouchLayout(s_.touch_size, s_.touch_opacity, s_.touch_button_style);
     if (touch_layout_saved_ && Button(T("PUT THE CONTROLS BACK", "KEMBALIKAN KONTROL"))) {
       std::error_code ec;
       fs::remove(TouchLayoutPath(), ec);
@@ -1769,11 +1777,12 @@ class App {
     Note(T("Drag a control to where your thumb wants it (A B X Y move together); tap a control and slide the bar above it "
            "to change its own size. Then DONE. In a game, Back opens the same editor (MOVE TOUCH CONTROLS).",
            "Seret kontrol ke tempat yang diinginkan jempolmu (A B X Y bergerak bersama); ketuk kontrol lalu geser bar di atasnya "
-           "untuk mengubah ukurannya sendiri. Lalu DONE. Di dalam game, Back membuka editor yang sama (MOVE TOUCH CONTROLS)."));
-    Note(T("An Xbox layout drawn over the game: sticks, d-pad, A B X Y, bumpers, triggers, stick clicks, and Start / "
-           "View at the top centre. A connected controller hides it (automatic).",
-           "Layout Xbox yang digambar di atas game: stick, d-pad, A B X Y, bumper, trigger, klik stick, dan Start / "
-           "View di tengah atas. Controller yang terhubung menyembunyikannya (otomatis)."));
+           "untuk mengubah ukurannya sendiri. Lalu DONE. "
+           "Di dalam game, Back membuka editor yang sama (MOVE TOUCH CONTROLS)."));
+    Note(T("A layout drawn over the game: sticks, d-pad, face buttons, bumpers, triggers, stick clicks, and Start / "
+           "View at the top centre. BUTTON STYLE above picks Xbox letters or PlayStation shapes. A connected controller hides it (automatic).",
+           "Layout yang digambar di atas game: stick, d-pad, tombol muka, bumper, trigger, klik stick, dan Start / "
+           "View di tengah atas. GAYA TOMBOL di atas memilih huruf Xbox atau bentuk PlayStation. Controller yang terhubung menyembunyikannya (otomatis)."));
   }
 
   void ScanDlc() {
@@ -4334,7 +4343,8 @@ class App {
     Log("PLAY:%s", line.c_str());
     launch_settings_ = s_;  // the game starts with these settings: APPLY & PLAY goes quiet until one changes again
     platform::TouchChoice t;
-    t.mode = s_.touch_mode, t.size = s_.touch_size, t.opacity = s_.touch_opacity, t.vibrate = s_.touch_vibrate;
+    t.mode = s_.touch_mode, t.size = s_.touch_size, t.opacity = s_.touch_opacity, t.vibrate = s_.touch_vibrate,
+    t.button_style = s_.touch_button_style;
     platform::StartGame(args, address_, t);
   }
 
@@ -4704,12 +4714,14 @@ class App {
   std::atomic<bool> backgrounded_{false};  // S105 A10: no threads: lines while paused
   Settings s_;
   Settings launch_settings_;  // the settings this launch started with (Start): APPLY & PLAY compares against them
-  // Session 95: the crowd before the QUALITY row's LOW moved it (-1 = LOW moved nothing). Leaving LOW gives it back if the slider
-  // still shows what LOW wrote, so clicking through LOW leaves no value behind.
+  // Session 95: the crowd before the QUALITY row's tier-1 preset moved it (-1 = the preset moved nothing).
+  // Leaving the tier gives it back if the slider still shows what the preset wrote, so clicking through
+  // RATA TANAH or LOW leaves no value behind.
   int low_prev_crowd_ = -1;
   void LeaveLow(int tier) {
     if (s_.quality_tier == 1 && low_prev_crowd_ >= 0 &&
-        (s_.crowd_density == kLowStartCrowd || s_.crowd_density == kLowPresetCrowd)) {
+        (s_.crowd_density == kLowStartCrowd || s_.crowd_density == kLowPresetCrowd ||
+         s_.crowd_density == kRataTanahPresetCrowd)) {
       s_.crowd_density = low_prev_crowd_;
       Log("settings: LOW left: crowd back to %d%%", s_.crowd_density);
     }

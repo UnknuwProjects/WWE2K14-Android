@@ -56,6 +56,7 @@ struct Event {
 struct TouchChoice {
   int mode = 0, size = 100, opacity = 70;
   bool vibrate = false;
+  int button_style = 0;  // S141: 0 Xbox letters, 1 PlayStation shapes (the look only)
 };
 
 void Init(int argc, char** argv);
@@ -151,9 +152,9 @@ void StartGame(const std::vector<std::string>& args, const std::string& game_add
 // Session 98 (Arena Viewer phone port, stage C): ARENA VIEWER - ViewerActivity (libviewer.so, its own process) over the launcher with
 // the viewer's arguments (game_address as for StartGame: a "@GAME_FD@" argument becomes the file the viewer's process opens).
 void StartViewer(const std::vector<std::string>& args, const std::string& game_address);
-// Session 74: the touch controls' edit screen (TouchEditActivity) at this Size / Opacity; it saves
+// Session 74: the touch controls' edit screen (TouchEditActivity) at this Size / Opacity / button style; it saves
 // FilesDir()/touch_layout.txt (no file = the default places).
-void EditTouchLayout(int size, int opacity);
+void EditTouchLayout(int size, int opacity, int button_style);
 // Session 93 (M6 step 2): what identifies this phone's GPU stack for the shader precompile's stamp - the build fingerprint
 // (a system update can change the Vulkan driver, and with it the translator's device limits). "desktop" on the PC test build.
 std::string DeviceKey();

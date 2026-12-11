@@ -30,32 +30,48 @@ static void CheckStep(int frame_rate, int fps_lock, int rung, int want_hz, int w
 }
 
 int main() {
-  // ---- the preset table: three presets, LOW / MEDIUM / HIGH, in that order
-  Check(kPresetCount == 3, "three presets");
-  Check(std::strcmp(kPresets[0].name, "LOW") == 0 && std::strcmp(kPresets[1].name, "MEDIUM") == 0 &&
-            std::strcmp(kPresets[2].name, "HIGH") == 0,
-        "preset names LOW / MEDIUM / HIGH");
-  // LOW ("potato"): 480p, no effects, half the crowd, 30 fps entrances, locked to 30
+  // ---- the preset table: five presets, weakest first - RATA TANAH / LOW / MEDIUM / HIGH / RATA KANAN
+  Check(kPresetCount == 5, "five presets");
+  Check(std::strcmp(kPresets[0].name, "RATA TANAH") == 0 && std::strcmp(kPresets[1].name, "LOW") == 0 &&
+            std::strcmp(kPresets[2].name, "MEDIUM") == 0 && std::strcmp(kPresets[3].name, "HIGH") == 0 &&
+            std::strcmp(kPresets[4].name, "RATA KANAN") == 0,
+        "preset names RATA TANAH / LOW / MEDIUM / HIGH / RATA KANAN");
+  // RATA TANAH (PES potato): 360p, no crowd, no effects, 30 fps entrances, locked to 30, SGSR on
   {
     const Preset& p = kPresets[0];
+    Check(p.resolution == 0 && p.draw_height == 360 && p.texture_filter == 0 && !p.shadows && !p.depth_of_field &&
+              !p.film_grain && p.crowd_density == 0 && p.frame_rate == 3 && p.fps_lock == 30 && p.sgsr,
+          "RATA TANAH: 360p, standard filter, no shadows / DoF / film grain, crowd 0, frame_rate 3, lock 30, SGSR");
+  }
+  // LOW ("potato"): 480p, no effects, half the crowd, 30 fps entrances, locked to 30
+  {
+    const Preset& p = kPresets[1];
     Check(p.resolution == 0 && p.draw_height == 480 && p.texture_filter == 0 && !p.shadows && !p.depth_of_field &&
               !p.film_grain && p.crowd_density == 50 && p.frame_rate == 3 && p.fps_lock == 30 && p.sgsr,
           "LOW: 480p, standard filter, no shadows / DoF / film grain, crowd 50, frame_rate 3, lock 30, SGSR");
   }
   // MEDIUM: 720p at the whole size, all effects on, full crowd, 60 everywhere, locked to 60
   {
-    const Preset& p = kPresets[1];
+    const Preset& p = kPresets[2];
     Check(p.resolution == 0 && p.draw_height == 0 && p.texture_filter == 0 && p.shadows && p.depth_of_field &&
               p.film_grain && p.crowd_density == 100 && p.frame_rate == 1 && p.fps_lock == 60 && p.sgsr,
           "MEDIUM: 720p, standard filter, all effects on, crowd 100, frame_rate 1, lock 60, SGSR");
   }
   // HIGH: 1080p, 8x filtering, all effects on, full crowd, 60 everywhere, locked to 60
   {
-    const Preset& p = kPresets[2];
+    const Preset& p = kPresets[3];
     Check(p.resolution == 1 && p.draw_height == 1080 && p.texture_filter == 1 && p.shadows && p.depth_of_field &&
               p.film_grain && p.crowd_density == 100 && p.frame_rate == 1 && p.fps_lock == 60 && p.sgsr,
           "HIGH: 1080p, 8x filter, all effects on, crowd 100, frame_rate 1, lock 60, SGSR");
   }
+  // RATA KANAN (PES maxed): 1080p, 16x filtering, all effects on, full crowd, 60 everywhere, locked to 60, SGSR off
+  {
+    const Preset& p = kPresets[4];
+    Check(p.resolution == 1 && p.draw_height == 1080 && p.texture_filter == 2 && p.shadows && p.depth_of_field &&
+              p.film_grain && p.crowd_density == 100 && p.frame_rate == 1 && p.fps_lock == 60 && !p.sgsr,
+          "RATA KANAN: 1080p, 16x filter, all effects on, crowd 100, frame_rate 1, lock 60, SGSR off");
+  }
+  Check(kRataTanahPresetCrowd == 0, "RATA TANAH leaves the crowd at 0%");
   // Every preset's crowd is a 10% step (the slider rounds to them) and its
   // frame_rate / lock are values the launcher accepts.
   for (int i = 0; i < kPresetCount; ++i) {
@@ -74,22 +90,30 @@ int main() {
         "the four choices clamp to themselves");
   Check(ClampFpsLock(45) == 0 && ClampFpsLock(90) == 0 && ClampFpsLock(-1) == 0 && ClampFpsLock(999) == 0,
         "a lock that is not a choice reads as off");
-  // ---- LOW offers 30 and 60 only on the FPS LOCK row; the rest offer all four
+  // ---- RATA TANAH and LOW offer 30 and 60 only on the FPS LOCK row; the rest offer all four
   Check(FpsLockShown(0, 30) && FpsLockShown(0, 60) && !FpsLockShown(0, 0) && !FpsLockShown(0, 120),
+        "RATA TANAH offers 30 and 60 only (30 is the lowest)");
+  Check(FpsLockShown(1, 30) && FpsLockShown(1, 60) && !FpsLockShown(1, 0) && !FpsLockShown(1, 120),
         "LOW offers 30 and 60 only (30 is the lowest)");
-  Check(FpsLockShown(1, 0) && FpsLockShown(1, 30) && FpsLockShown(1, 60) && FpsLockShown(1, 120),
-        "MEDIUM offers all four lock choices");
   Check(FpsLockShown(2, 0) && FpsLockShown(2, 30) && FpsLockShown(2, 60) && FpsLockShown(2, 120),
+        "MEDIUM offers all four lock choices");
+  Check(FpsLockShown(3, 0) && FpsLockShown(3, 30) && FpsLockShown(3, 60) && FpsLockShown(3, 120),
         "HIGH offers all four lock choices");
+  Check(FpsLockShown(4, 0) && FpsLockShown(4, 30) && FpsLockShown(4, 60) && FpsLockShown(4, 120),
+        "RATA KANAN offers all four lock choices");
   Check(FpsLockShown(-1, 0) && FpsLockShown(-1, 30) && FpsLockShown(-1, 60) && FpsLockShown(-1, 120),
         "CUSTOM (no preset match) offers all four lock choices");
   // ---- v0.6.8: LOW starts at 30 fps; MEDIUM / HIGH keep 60
   CheckStep(kPresets[0].frame_rate, kPresets[0].fps_lock, 0, 30, 60, false, false, true,
+            "RATA TANAH preset resolves to 30 steps, stock entrances, direct loads");
+  CheckStep(kPresets[1].frame_rate, kPresets[1].fps_lock, 0, 30, 60, false, false, true,
             "LOW preset resolves to 30 steps, stock entrances, direct loads");
-  CheckStep(kPresets[1].frame_rate, kPresets[1].fps_lock, 0, 60, 0, true, false, false,
-            "MEDIUM preset still resolves to 60 everywhere");
   CheckStep(kPresets[2].frame_rate, kPresets[2].fps_lock, 0, 60, 0, true, false, false,
+            "MEDIUM preset still resolves to 60 everywhere");
+  CheckStep(kPresets[3].frame_rate, kPresets[3].fps_lock, 0, 60, 0, true, false, false,
             "HIGH preset still resolves to 60 everywhere");
+  CheckStep(kPresets[4].frame_rate, kPresets[4].fps_lock, 0, 60, 0, true, false, false,
+            "RATA KANAN preset still resolves to 60 everywhere");
   // ---- v0.6.8: the one-time LOW 30 fps move (Low30Applies): only a LOW tier
   // file whose rate is still the untouched default moves.
   Check(Low30Applies(0, 1, 0) && Low30Applies(1, 1, 0),

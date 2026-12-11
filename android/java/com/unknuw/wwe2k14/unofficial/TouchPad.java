@@ -22,6 +22,10 @@
 // S114 PADSIZE (players asked for individually resizeable controls): a tap on a control in the edit mode shows a size
 // slider above it (below near the top edge; TouchSizeSlider); each control keeps its own size k, which multiplies the
 // overall Size after the fit, so the touch area (hit) follows the drawn size. Saved as "SIZE NAME k" lines.
+//
+// S141 (button style): the buttons can look PlayStation instead of Xbox - shapes (cross, circle, square, triangle)
+// and L1 / L2 / R1 / R2 in place of the Xbox letters, the way PES does it (one layout, only the look changes). The
+// style is draw-only: the controls keep their Xbox names in touch_layout.txt, and the game buttons stay the same.
 package com.unknuw.wwe2k14.unofficial;
 
 public final class TouchPad {
@@ -42,6 +46,52 @@ public final class TouchPad {
     static final float kMinAspect = 1.65f;
 
     private static final int GREEN = 0xFF6CC24A, RED = 0xFFE5533D, BLUE = 0xFF3B8EDE, YELLOW = 0xFFE8C23A;
+
+    // S141 (button style): PlayStation's button colours (PES's TouchOverlayView): the cross blue, the circle red, the
+    // square pink, the triangle green; the triggers blue (L2) and rose (R2). The bumpers' grey is PES's fill colour,
+    // not a text colour, so L1 / R1 keep the white label.
+    private static final int PS_CROSS = 0xFF3B5BA9, PS_CIRCLE = 0xFFB4232F, PS_SQUARE = 0xFF9D3F8C,
+            PS_TRIANGLE = 0xFF1E8C6B, PS_LT = 0xFF0EA5E9, PS_RT = 0xFFE11D48;
+
+    /** The button style: Xbox letters, or PlayStation shapes. Out of range reads as Xbox. */
+    public static final int BUTTON_STYLE_XBOX = 0, BUTTON_STYLE_PLAYSTATION = 1;
+    private int buttonStyle = BUTTON_STYLE_XBOX;
+
+    /** The button style drawn (the layout and the game buttons are the same either way). */
+    public int buttonStyle() { return buttonStyle; }
+    public void setButtonStyle(int style) {
+        buttonStyle = style == BUTTON_STYLE_PLAYSTATION ? BUTTON_STYLE_PLAYSTATION : BUTTON_STYLE_XBOX;
+    }
+
+    /** The label drawn for a control: the PlayStation name in PlayStation style, else its Xbox label. The face
+     * buttons draw shapes instead of text in PlayStation style (drawPsSymbol), so they are not listed here. */
+    private String displayLabel(Control c) {
+        if (buttonStyle != BUTTON_STYLE_PLAYSTATION) return c.label;
+        switch (c.id) {
+            case LT: return "L2";
+            case LB: return "L1";
+            case RT: return "R2";
+            case RB: return "R1";
+            default: return c.label;
+        }
+    }
+    /** A face button's colour: its PlayStation colour in PlayStation style, else its Xbox colour. */
+    private int faceColor(Control c) {
+        if (buttonStyle != BUTTON_STYLE_PLAYSTATION) return c.color;
+        switch (c.id) {
+            case A: return PS_CROSS;
+            case B: return PS_CIRCLE;
+            case X: return PS_SQUARE;
+            default: return PS_TRIANGLE;  // Y
+        }
+    }
+    /** A pill's label colour: the trigger's PlayStation colour in PlayStation style, else the white line colour. */
+    private int pillTextColor(Control c, int line) {
+        if (buttonStyle != BUTTON_STYLE_PLAYSTATION) return line;
+        if (c.id == LT) return a(PS_LT, 1);
+        if (c.id == RT) return a(PS_RT, 1);
+        return line;
+    }
 
     /** One control: where it is (pixels, set by layout()) and how it looks. */
     private static final class Control {
@@ -584,9 +634,11 @@ public final class TouchPad {
                 case DPAD: drawDpad(p, c, line, pressedFill, stroke); break;
                 case A: case B: case X: case Y: {
                     boolean on = (buttons & (1 << c.id)) != 0;
-                    p.circle(c.cx, c.cy, c.r, on ? a(c.color, 0.55f) : a(0x40000000, 1), true, 0);
-                    p.circle(c.cx, c.cy, c.r, a(c.color, 1), false, stroke * 1.2f);
-                    p.text(c.label, c.cx, c.cy, c.r * 0.95f, a(c.color, 1));
+                    int color = faceColor(c);
+                    p.circle(c.cx, c.cy, c.r, on ? a(color, 0.55f) : a(0x40000000, 1), true, 0);
+                    p.circle(c.cx, c.cy, c.r, a(color, 1), false, stroke * 1.2f);
+                    if (buttonStyle == BUTTON_STYLE_PLAYSTATION) drawPsSymbol(p, c, a(color, 1));
+                    else p.text(c.label, c.cx, c.cy, c.r * 0.95f, a(color, 1));
                     break;
                 }
                 case LT: case RT: case LB: case RB: case BACK: case START: {
@@ -594,7 +646,8 @@ public final class TouchPad {
                     p.roundRect(c.cx - c.hw, c.cy - c.r, c.cx + c.hw, c.cy + c.r, c.r * 0.6f,
                             on ? pressedFill : a(0x40000000, 1), true, 0);
                     p.roundRect(c.cx - c.hw, c.cy - c.r, c.cx + c.hw, c.cy + c.r, c.r * 0.6f, line, false, stroke);
-                    p.text(c.label, c.cx, c.cy, c.r * (c.label.length() > 2 ? 0.8f : 1.0f), line);
+                    String label = displayLabel(c);
+                    p.text(label, c.cx, c.cy, c.r * (label.length() > 2 ? 0.8f : 1.0f), pillTextColor(c, line));
                     break;
                 }
                 case L3: case R3: {
@@ -653,6 +706,36 @@ public final class TouchPad {
         }
         float[] s = slider();  // S114 PADSIZE: the selected control's size slider, on top
         if (s != null) TouchSizeSlider.draw(p, s, controls[selected].k, stroke);
+    }
+
+    // S141 (button style): the PlayStation shapes, drawn with lines and a circle (PES's drawPsSymbol) - no text
+    // glyphs, whose font is not guaranteed to have them. s is the symbol's half size.
+    private void drawPsSymbol(Painter p, Control c, int color) {
+        float s = c.r * 0.55f, w = Math.max(1.5f, s * 0.32f);
+        switch (c.id) {
+            case A:  // cross: two diagonal lines
+                p.line(c.cx - s, c.cy - s, c.cx + s, c.cy + s, color, w);
+                p.line(c.cx - s, c.cy + s, c.cx + s, c.cy - s, color, w);
+                break;
+            case B:  // circle
+                p.circle(c.cx, c.cy, s, color, false, w);
+                break;
+            case X: {  // square: four lines
+                float q = s * 0.9f;
+                p.line(c.cx - q, c.cy - q, c.cx + q, c.cy - q, color, w);
+                p.line(c.cx + q, c.cy - q, c.cx + q, c.cy + q, color, w);
+                p.line(c.cx + q, c.cy + q, c.cx - q, c.cy + q, color, w);
+                p.line(c.cx - q, c.cy + q, c.cx - q, c.cy - q, color, w);
+                break;
+            }
+            default: {  // triangle: three lines
+                float x0 = c.cx, y0 = c.cy - s * 1.05f, x1 = c.cx + s * 1.1f, y1 = c.cy + s * 0.85f, x2 = c.cx - s * 1.1f;
+                p.line(x0, y0, x1, y1, color, w);
+                p.line(x1, y1, x2, y1, color, w);
+                p.line(x2, y1, x0, y0, color, w);
+                break;
+            }
+        }
     }
 
     private void drawDpad(Painter p, Control c, int line, int pressedFill, float stroke) {

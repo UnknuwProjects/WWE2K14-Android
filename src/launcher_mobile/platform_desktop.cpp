@@ -295,7 +295,7 @@ void DownloadDriver(const std::string&, const std::string&) {
 void StartGame(const std::vector<std::string>& args, const std::string& game_address, const TouchChoice& touch) {
   std::ofstream f(g_files / "last_launch.txt", std::ios::trunc);
   f << "# game: " << game_address << "\n# touch: mode " << touch.mode << " size " << touch.size << " opacity "
-    << touch.opacity << " vibrate " << touch.vibrate << "\n";
+    << touch.opacity << " vibrate " << touch.vibrate << " button_style " << touch.button_style << "\n";
   for (const auto& a : args) f << a << "\n";
   Message("PC test build: the game's command line is in last_launch.txt");
 }
@@ -307,7 +307,7 @@ void StartViewer(const std::vector<std::string>& args, const std::string& game_a
   Message("PC test build: the Arena Viewer opens on the phone; its command line is in last_viewer_launch.txt");
 }
 
-void EditTouchLayout(int, int) { Message("PC test build: moving the touch controls works on the phone only"); }
+void EditTouchLayout(int, int, int) { Message("PC test build: moving the touch controls works on the phone only"); }
 
 bool GameAlive() { return false; }  // Session 98 (the PC test build starts no game process)
 void KillGame() {}

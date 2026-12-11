@@ -20,7 +20,7 @@ import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
 public class TouchEditActivity extends Activity {
-    // The launcher's Size and Opacity (int[2]), as the game gets them.
+    // The launcher's Size and Opacity (int[2], S141: int[3] with the button style), as the game gets them.
     static final String EXTRA_LOOK = "wwe2k14.touch_look";
 
     private TouchOverlay overlay;
@@ -35,10 +35,12 @@ public class TouchEditActivity extends Activity {
         getWindow().setAttributes(lp);
 
         int[] look = getIntent().getIntArrayExtra(EXTRA_LOOK);
-        int size = look != null && look.length == 2 ? look[0] : 100, opacity = look != null && look.length == 2 ? look[1] : 70;
+        int size = look != null && look.length >= 2 ? look[0] : 100, opacity = look != null && look.length >= 2 ? look[1] : 70;
+        // S141 (button style): the third element when the launcher sent it; the editor then previews the same style.
+        int buttonStyle = look != null && look.length >= 3 ? look[2] : TouchPad.BUTTON_STYLE_XBOX;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(0x2A, 0x2D, 0x33));
-        overlay = new TouchOverlay(this, TouchOverlay.MODE_ALWAYS, size, opacity, false, true);
+        overlay = new TouchOverlay(this, TouchOverlay.MODE_ALWAYS, size, opacity, false, true, buttonStyle);
         root.addView(overlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);

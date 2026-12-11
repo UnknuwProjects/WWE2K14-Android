@@ -9,7 +9,8 @@
 // and the open tab), gold (#F0A100) for the render-scale fill, white bold all-caps headers with the game's 1 px
 // black drop shadow, and nothing rounded, beveled, or elevated (work/ui-design-language.md).
 //
-// Six tabs across the top (GRAPHICS, DRIVER, LANGUAGE, CONTROLS, MODS, STORAGE), one scrolling page each: the
+// Seven tabs across the top (GRAPHICS, CONTROLS, CHEATS, MODS, DRIVER, LANGUAGE, STORAGE), one scrolling page each:
+// the most-used in a match first, the set-once pages (driver, language) and the read-only one (storage) last.
 // open tab is solid WWE red, the rest near-black, with thin dark-red rules between them. Every section title is
 // the same construction - a full-width black plate with red rules top and bottom (the launcher's GroupTitle) -
 // and every group label is the same construction too - dim white text with a full-width dark-red rule under it.
@@ -35,8 +36,11 @@
 // so writing to the game's own settings file instead would be silently discarded at the next launch. Every change
 // is saved at once, the launcher's way (no Apply step); what the change needs is written next to it:
 //
-//   APPLIES AT ONCE     texture filtering (the SDK's anisotropic_override is read per draw) and the
-//     performance overlay in GRAPHICS (the bar over the game: mode, meters, pin; read every present).
+//   APPLIES AT ONCE     texture filtering (the SDK's anisotropic_override is read per draw), the
+//     performance overlay and dynamic resolution in GRAPHICS (the overlay is read every present, the
+//     controller reads the dynamic-resolution flag every frame), menu touch (applied when the panel
+//     closes), permanent blood (the switch is read every frame) and the cheats (the tick reads the
+//     live switches).
 //   APPLIES AFTER RESTART  everything else, including the render-scale slider (which also triggers the
 //     "Preparing shaders" precompile before the next PLAY, since the draw scale is in the precompile key).
 //
@@ -83,6 +87,7 @@
 #include "../gfx_settings.h"  // the settings file's text reads/writes (GetInt / SetInt / WriteJson)
 #include "../input_script.h"  // g_picker_pad_filter: the pad gate's slot (the music picker's, lane 291)
 #include "../renderer_scene/sampler_table.h"  // g_aniso_override: the live texture-filter path
+#include "../renderer_scene/floor_blood_switch.h"  // g_on: the live permanent-blood switch
 #include "../touch_state.h"  // MenuTouchLive's switch, flipped while the panel is open
 #include "../cheats.h"       // CHEATS tab: the toggles' live switches (the tick reads them, the panel writes them)
 
@@ -142,6 +147,7 @@ struct Values {
   int touch_size = 100;
   int touch_opacity = 70;
   bool touch_vibrate = false;
+  int touch_button_style = 0;  // 0 Xbox letters, 1 PlayStation shapes (S141, the look only)
   bool menu_touch = true;
   int perf_overlay = 0;  // 0 off, 1 light, 2 verbose
   int perf_meters = 511;  // one bit per meter (gfx_settings.h kPerfMeter*); 511 = all nine on
@@ -178,7 +184,17 @@ struct PanelPreset {
   int crowd_density, frame_rate, fps_lock;
   bool sgsr;
 };
+// Five presets, weakest first (the PES row's order): RATA TANAH and RATA KANAN are the two ends beyond LOW and
+// HIGH, after PES's presets (preset_potato / preset_maxed). The potato's scene at the slider's floor becomes
+// 360p here, its crowd off becomes an empty arena (crowd 0), its FSR on becomes SGSR on, its 30 fps becomes
+// frame_rate 3 with a 30 lock; the maxed's full scene becomes 1080p, its 4x render scale has no preset field
+// here (a preset clears the slider override), its FSR off becomes SGSR off, its 16x filtering is filter 2.
+// PES fields with no 2K14 preset field are left out, not guessed (see presets.h).
 inline constexpr PanelPreset kPanelPresets[] = {
+    {"RATA TANAH", "RATA TANAH",
+     "For the weakest phones: the lightest settings of all - 360p, no crowd, no effects, locked to 30 FPS.",
+     "Untuk HP yang paling lemah: pengaturan paling ringan - 360p, tanpa penonton, tanpa efek, dikunci 30 FPS.",
+     0, 360, 0, false, false, false, 0, 3, 30, true},
     {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 30 FPS.",
      "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 30 FPS.", 0, 480, 0, false, false, false, 50,
      3, 30, true},
@@ -187,6 +203,10 @@ inline constexpr PanelPreset kPanelPresets[] = {
     {"HIGH", "TINGGI", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.",
      "Untuk HP yang lebih kuat: 1080p, filter 8x, dikunci 60 FPS.", 1, 1080, 1, true, true, true, 100, 1, 60,
      true},
+    {"RATA KANAN", "RATA KANAN",
+     "For the strongest phones: 1080p, 16x filtering, every effect on, locked to 60 FPS - no upscaling.",
+     "Untuk HP yang paling kuat: 1080p, filter 16x, semua efek aktif, dikunci 60 FPS - tanpa upscaling.",
+     1, 1080, 2, true, true, true, 100, 1, 60, false},
 };
 inline constexpr int kPanelPresetCount = int(std::size(kPanelPresets));
 
@@ -277,9 +297,9 @@ inline int PresetMatch(const Values& v) {
   return -1;
 }
 
-// LOW shows 30 and 60 only (presets.h FpsLockShown); the other presets, and CUSTOM, show all four.
+// RATA TANAH and LOW show 30 and 60 only (presets.h FpsLockShown); the other presets, and CUSTOM, show all four.
 inline bool FpsLockShown(int preset_index, int lock_value) {
-  if (preset_index == 0) return lock_value == 30 || lock_value == 60;
+  if (preset_index == 0 || preset_index == 1) return lock_value == 30 || lock_value == 60;
   return true;
 }
 
@@ -350,6 +370,7 @@ inline void Load(Values& v) {
   if (gfxs::GetInt(json, "touch_size", n)) v.touch_size = std::clamp(n, 60, 150);
   if (gfxs::GetInt(json, "touch_opacity", n)) v.touch_opacity = std::clamp(n, 20, 100);
   if (gfxs::GetBool(json, "touch_vibrate", b)) v.touch_vibrate = b;
+  if (gfxs::GetInt(json, "touch_button_style", n)) v.touch_button_style = std::clamp(n, 0, 1);  // S141
   if (gfxs::GetBool(json, "menu_touch", b)) v.menu_touch = b;
   if (gfxs::GetInt(json, "perf_overlay", n)) v.perf_overlay = std::clamp(n, 0, 2);
   if (gfxs::GetInt(json, "perf_meters", n)) v.perf_meters = std::clamp(n, 0, gfxs::kPerfMetersAll);
@@ -363,6 +384,24 @@ inline void Load(Values& v) {
   if (gfxs::GetBool(json, "cheat_cpu_passive", b)) v.cheat_cpu_passive = b;
   if (gfxs::GetBool(json, "cheat_omg_ring", b)) v.cheat_omg_ring = b;
   if (gfxs::GetBool(json, "cheat_auto_reverse", b)) v.cheat_auto_reverse = b;
+}
+
+// S141 (button style): the pad's button style for this run, shared with TouchOverlay.java (nativeButtonStyle,
+// polled there every 200 ms like nativePanelOpen). -1 = not read yet: the first poll reads the settings file, and
+// the panel's choice writes it at once - so the pad redraws with the new symbols while playing, no restart.
+inline std::atomic<int> g_button_style{-1};
+inline void SetButtonStyle(int style) {
+  g_button_style.store(std::clamp(style, 0, 1), std::memory_order_release);
+}
+inline int ButtonStyle() {
+  int style = g_button_style.load(std::memory_order_acquire);
+  if (style < 0) {
+    Values v;
+    Load(v);
+    style = v.touch_button_style;
+    g_button_style.store(style, std::memory_order_release);
+  }
+  return style;
 }
 
 // The keys one preset writes (the resolution pair, the slider cleared, the tier, the rest of the bundle).
@@ -388,7 +427,7 @@ inline void ApplyPreset(Values& v, int preset) {
   const PanelPreset& p = kPanelPresets[std::clamp(preset, 0, kPanelPresetCount - 1)];
   v.resolution = PanelResolutionIndex(p.resolution, p.draw_height);
   v.render_percent = 0;
-  v.quality_tier = preset == 0 ? 1 : 2;  // LOW is tier 1, MEDIUM / HIGH are tier 2 (the launcher's rows)
+  v.quality_tier = preset <= 1 ? 1 : 2;  // RATA TANAH and LOW are tier 1, the rest tier 2 (the launcher's rows)
   v.texture_filter = p.texture_filter;
   v.shadows = p.shadows;
   v.depth_of_field = p.depth_of_field;
@@ -399,8 +438,9 @@ inline void ApplyPreset(Values& v, int preset) {
   v.sgsr = p.sgsr;
 }
 
-// True when a setting that needs a restart differs from what this run started with. Texture filtering,
-// the performance overlay and the cheats are the live ones, so they are the fields left out here.
+// True when a setting that needs a restart differs from what this run started with. Texture filtering, the
+// performance overlay, dynamic resolution, menu touch, permanent blood and the cheats are the live ones, so
+// they are the fields left out here.
 inline bool RestartDirty(const Values& cur, const Values& opened) {
   return cur.quality_tier != opened.quality_tier || cur.resolution != opened.resolution ||
          cur.render_percent != opened.render_percent || cur.frame_rate != opened.frame_rate ||
@@ -412,7 +452,7 @@ inline bool RestartDirty(const Values& cur, const Values& opened) {
          cur.touch_size != opened.touch_size || cur.touch_opacity != opened.touch_opacity ||
          cur.touch_vibrate != opened.touch_vibrate ||
          cur.dlc != opened.dlc || cur.superstars != opened.superstars ||
-         cur.music != opened.music || cur.permanent_blood != opened.permanent_blood;
+         cur.music != opened.music;
 }
 
 // Texture filtering applies at once, the way the game's own GRAPHICS menu does it (gfx_menu.h
@@ -439,6 +479,14 @@ inline void ApplyOverlayLive(int overlay, int meters, bool pinned) {
 // no restart either way.
 inline void ApplyDynamicResLive(bool on) {
   rex::cvar::SetFlagByName("wwe2k14_dynamic_res", on ? "true" : "false");
+}
+
+// Permanent blood applies at once, the way dynamic resolution does: the switch is read fresh every frame
+// (src\scene_live\weapon_rows_core.h, src\rf_props.cpp), so flipping it mid-match keeps the blood spilled
+// after the flip for the rest of the match. Blood already on the mat when it is turned off follows the game
+// again (the drawer stops drawing the kept views).
+inline void ApplyPermanentBloodLive(bool on) {
+  rdr_scene::floor_blood::g_on.store(on, std::memory_order_relaxed);
 }
 
 // Menu touch applies at the close, no restart: the panel holds the switch off while it is open and gives
@@ -484,7 +532,7 @@ struct State {
   bool was_open = false;
   bool menu_touch_was_on = true;
   bool confirming_restart = false;
-  int tab = 0;  // the open tab: 0 GRAPHICS, 1 DRIVER, 2 LANGUAGE, 3 CONTROLS, 4 MODS, 5 STORAGE, 6 CHEATS
+  int tab = 0;  // the open tab: 0 GRAPHICS, 1 CONTROLS, 2 CHEATS, 3 MODS, 4 DRIVER, 5 LANGUAGE, 6 STORAGE
   bool gate_installed = false;
   bool gate_draining = false;  // closed, but the gate stays in until what was held is let go (see OnClosed)
   void (*prev_pad_filter)(rex::input::X_INPUT_STATE*) = nullptr;
@@ -548,12 +596,14 @@ inline void PanelPadGate(rex::input::X_INPUT_STATE* s) {
   }
 }
 
-// Leaving LOW the launcher's way (mobile_main.cpp LeaveLow): the crowd LOW moved is given back if it is
-// still LOW's own value (70% start or 50% preset), then the tier changes. Picking LOW itself remembers
-// nothing - the remember happens in the preset row, before ApplyPreset overwrites the crowd.
+// Leaving LOW the launcher's way (mobile_main.cpp LeaveLow): the crowd the tier-1 preset moved is given back
+// if it is still that preset's own value (70% start, 50% LOW preset, or 0% RATA TANAH preset), then the tier
+// changes. Picking the preset itself remembers nothing - the remember happens in the preset row, before
+// ApplyPreset overwrites the crowd.
 inline void LeaveLow(State& s, int tier) {
   Values& v = s.cur;
-  if (v.quality_tier == 1 && s.low_prev_crowd >= 0 && (v.crowd_density == 70 || v.crowd_density == 50)) {
+  if (v.quality_tier == 1 && s.low_prev_crowd >= 0 &&
+      (v.crowd_density == 70 || v.crowd_density == 50 || v.crowd_density == 0)) {
     v.crowd_density = s.low_prev_crowd;
     SaveInt("crowd_density", v.crowd_density);
   }
@@ -787,8 +837,11 @@ class Panel final : public rex::ui::ImGuiDialog { public:
   // buttons, the open tab solid WWE red (#CB0100) with white text, the rest near-black (#121213) with white
   // text at 0.85 alpha, thin dark-red rules in the gaps between them. No rounded corners anywhere.
   void DrawTabs(State& s, float scale, bool ind) {
-    static const char* kTabEn[] = {"GRAPHICS", "DRIVER", "LANGUAGE", "CONTROLS", "MODS", "STORAGE", "CHEATS"};
-    static const char* kTabId[] = {"GRAFIS", "DRIVER", "BAHASA", "KONTROL", "MOD", "PENYIMPANAN", "CHEAT"};
+    // The most-used in a match first (graphics, controls, cheats), the set-once pages (driver, language) and
+    // the read-only one (storage) last - the order PES's panel uses (graphics, performance, controls, driver,
+    // cheats, report).
+    static const char* kTabEn[] = {"GRAPHICS", "CONTROLS", "CHEATS", "MODS", "DRIVER", "LANGUAGE", "STORAGE"};
+    static const char* kTabId[] = {"GRAFIS", "KONTROL", "CHEAT", "MOD", "DRIVER", "BAHASA", "PENYIMPANAN"};
     const float gap = 2.0f * scale;
     const float w = (ImGui::GetContentRegionAvail().x - gap * 6) / 7;
     const float h = 44.0f * scale;
@@ -877,21 +930,22 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     const int preset = PresetMatch(cur);
     switch (std::clamp(s.tab, 0, 6)) {
       case 0:
-        DrawTextureFilter(s, scale);
+        DrawLive(s, scale);
         DrawGraphics(s, scale, preset);
         break;
-      case 1: DrawDriver(s, scale); break;
-      case 2: DrawLanguage(s, scale); break;
-      case 3: DrawTouch(s, scale); break;
-      case 4: DrawMods(s, scale); break;
-      case 5: DrawStorage(s, scale); break;
-      case 6: DrawCheats(s, scale); break;
+      case 1: DrawTouch(s, scale); break;
+      case 2: DrawCheats(s, scale); break;
+      case 3: DrawMods(s, scale); break;
+      case 4: DrawDriver(s, scale); break;
+      case 5: DrawLanguage(s, scale); break;
+      case 6: DrawStorage(s, scale); break;
       default: DrawStorage(s, scale); break;
     }
   }
 
-  // The one live setting, first and on its own: texture filtering changes at once, no restart.
-  void DrawTextureFilter(State& s, float scale) {
+  // The live settings, first and on their own: everything here changes at once, no restart. The header
+  // says so once, and each row's note repeats it where a player might miss it.
+  void DrawLive(State& s, float scale) {
     Values& cur = s.cur;
     const bool ind = cur.language == 16;
     auto T = [&](const char* en, const char* id) { return ind ? id : en; };
@@ -910,6 +964,50 @@ class Panel final : public rex::ui::ImGuiDialog { public:
         REXLOG_INFO("[wwe2k14][panel] texture filtering %s (live)", kFilterNames[i]);
       }
     }
+
+    // Dynamic resolution is a safeguard outside the presets: picking a preset never flips it, and
+    // flipping it never breaks a preset match. It applies at once (the controller reads the flag every
+    // frame, src\dynamic_res.h), so it sits here with the other live rows.
+    if (ToggleRow(T("DYNAMIC RESOLUTION", "RESOLUSI DINAMIS"), &cur.dynamic_res)) {
+      ApplyDynamicResLive(cur.dynamic_res);
+      SaveBool("dynamic_res", cur.dynamic_res);
+    }
+    Note("%s", T("Lowers the resolution a step while the phone cannot keep up, then steps back up when it can. Applies at once - no restart.",
+                 "Menurunkan resolusi selangkah saat HP tidak sanggup, lalu naik lagi saat sudah bisa. Langsung berlaku - tanpa restart."));
+
+    // The performance overlay, here with the other live rows: it applies at once, not on restart, so the
+    // rows say so. The mode is the master switch (OFF = all off, LIGHT/VERBOSE = the saved meter selection);
+    // VERBOSE adds the frame-time graph.
+    GroupLabel(T("PERFORMANCE OVERLAY", "OVERLAY PERFORMA"), scale);
+    Note("%s", T("Applies at once - no restart. The bar sits over the game while you play.",
+                 "Langsung berlaku - tanpa restart. Bar tampil di atas game saat kamu bermain."));
+    static const char* kOverlayNames[] = {"OFF", "LIGHT", "VERBOSE"};
+    static const char* kOverlayNamesId[] = {"MATI", "RINGAN", "DETAIL"};
+    for (int i = 0; i < 3; ++i) {
+      if (ChoiceRow(ind ? kOverlayNamesId[i] : kOverlayNames[i], cur.perf_overlay == i, scale) &&
+          cur.perf_overlay != i) {
+        cur.perf_overlay = i;
+        ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
+        SaveInt("perf_overlay", i);
+      }
+    }
+    MeterRow(cur, T("FPS", "FPS"), gfxs::kPerfMeterFps);
+    MeterRow(cur, T("FRAME TIME", "WAKTU FRAME"), gfxs::kPerfMeterFrameMs);
+    MeterRow(cur, T("GPU / DRIVER", "GPU / DRIVER"), gfxs::kPerfMeterGpuDriver);
+    MeterRow(cur, T("GPU TIME", "WAKTU GPU"), gfxs::kPerfMeterGpuMs);
+    MeterRow(cur, T("CPU", "CPU"), gfxs::kPerfMeterCpu);
+    MeterRow(cur, T("RAM", "RAM"), gfxs::kPerfMeterRam);
+    MeterRow(cur, T("POWER", "DAYA"), gfxs::kPerfMeterPower);
+    MeterRow(cur, T("CPU TEMPERATURE", "SUHU CPU"), gfxs::kPerfMeterCpuTemp);
+    MeterRow(cur, T("BATTERY TEMPERATURE", "SUHU BATERAI"), gfxs::kPerfMeterBatteryTemp);
+    Note("%s", T("A meter the phone will not report shows \"--\" instead of a made-up number.",
+                 "Meter yang tidak bisa dilaporkan HP tampil \"--\", bukan angka karangan."));
+    if (ToggleRow(T("PIN THE BAR", "KUNCI BAR"), &cur.perf_pinned)) {
+      ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
+      SaveBool("perf_pinned", cur.perf_pinned);
+    }
+    Note("%s", T("Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere.",
+                 "Dikunci: bar diam dan tidak menerima sentuhan. Tidak dikunci: seret ke mana saja."));
   }
 
   // One per-meter toggle row: the bit in the saved selection, applied live (the overlay reads the
@@ -942,7 +1040,7 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       // same PresetMatch.
       if (ChoiceRow(ind ? kPanelPresets[i].name_id : kPanelPresets[i].name, preset == i && cur.quality_tier != 0,
                     scale)) {
-        if (i == 0) {  // LOW: the crowd it moves is given back on the way out if untouched
+        if (i <= 1) {  // RATA TANAH and LOW: the crowd they move is given back on the way out if untouched
           if (cur.quality_tier != 1) s.low_prev_crowd = cur.crowd_density;
         } else {
           s.low_prev_crowd = -1;  // the preset's crowd wins; nothing to give back
@@ -1010,6 +1108,11 @@ class Panel final : public rex::ui::ImGuiDialog { public:
                    "Berlaku setelah restart; shader disiapkan sekali sebelum game dimulai."));
     }
 
+    // SGSR sits with the render scale: it is the upscaler for the picture the slider sizes, and both need
+    // a restart.
+    if (ToggleRow(T("SGSR UPSCALING", "SGSR UPSCALING"), &cur.sgsr)) SaveBool("sgsr", cur.sgsr);
+    Note("%s", T("Upscales the rendered picture to the screen.", "Memperbesar gambar render ke layar."));
+
     GroupLabel(T("FRAME RATE", "FRAME RATE"), scale);
     for (const PanelFrameRate& f : kPanelFrameRates) {
       if (ChoiceRow(ind ? f.name_id : f.name, cur.frame_rate == f.value, scale) && cur.frame_rate != f.value) {
@@ -1028,28 +1131,15 @@ class Panel final : public rex::ui::ImGuiDialog { public:
         SaveInt("fps_lock", l.value);
       }
     }
-    if (preset == 0 && !FpsLockShown(preset, cur.fps_lock))
-      Note(T("LOW offers 30 and 60 only: the lock stays %d until another preset is picked.",
-             "RENDAH hanya menyediakan 30 dan 60: kunci tetap %d sampai preset lain dipilih."),
+    if ((preset == 0 || preset == 1) && !FpsLockShown(preset, cur.fps_lock))
+      Note(T("The weakest presets offer 30 and 60 only: the lock stays %d until another preset is picked.",
+             "Preset paling lemah hanya menyediakan 30 dan 60: kunci tetap %d sampai preset lain dipilih."),
            cur.fps_lock);
     else
       for (const PanelFpsLock& l : kPanelFpsLocks)
         if (cur.fps_lock == l.value) Note("%s", ind ? l.note_id : l.note);
     Note("%s", T("Caps the frame rate so it holds steady instead of swinging. Takes effect when the game starts.",
                  "Membatasi frame rate supaya stabil, tidak naik-turun. Berlaku saat game dimulai."));
-
-    if (ToggleRow(T("SGSR UPSCALING", "SGSR UPSCALING"), &cur.sgsr)) SaveBool("sgsr", cur.sgsr);
-    Note("%s", T("Upscales the rendered picture to the screen.", "Memperbesar gambar render ke layar."));
-
-    // Dynamic resolution is a safeguard outside the presets: picking a preset never flips it, and
-    // flipping it never breaks a preset match. It applies at once (the controller reads the flag every
-    // frame, src\dynamic_res.h), so it sits here with its own live note, like the performance overlay below.
-    if (ToggleRow(T("DYNAMIC RESOLUTION", "RESOLUSI DINAMIS"), &cur.dynamic_res)) {
-      ApplyDynamicResLive(cur.dynamic_res);
-      SaveBool("dynamic_res", cur.dynamic_res);
-    }
-    Note("%s", T("Lowers the resolution a step while the phone cannot keep up, then steps back up when it can. Applies at once - no restart.",
-                 "Menurunkan resolusi selangkah saat HP tidak sanggup, lalu naik lagi saat sudah bisa. Langsung berlaku - tanpa restart."));
 
     GroupLabel(T("SCREEN SHAPE", "BENTUK LAYAR"), scale);
     if (ChoiceRow("16:9", cur.aspect == 0, scale) && cur.aspect != 0) {
@@ -1083,40 +1173,6 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     // never passed. Both languages escape it.)
     Note("%s", T("100%% is the normal look; 0%% is an empty arena.",
                  "100%% tampilan normal; 0%% arena kosong."));
-
-    // The performance overlay, here with the graphics settings (next to the frame rate and the lock):
-    // it applies at once, not on restart, so the rows say so. The mode is the master switch (OFF =
-    // all off, LIGHT/VERBOSE = the saved meter selection); VERBOSE adds the frame-time graph.
-    GroupLabel(T("PERFORMANCE OVERLAY", "OVERLAY PERFORMA"), scale);
-    Note("%s", T("Applies at once - no restart. The bar sits over the game while you play.",
-                 "Langsung berlaku - tanpa restart. Bar tampil di atas game saat kamu bermain."));
-    static const char* kOverlayNames[] = {"OFF", "LIGHT", "VERBOSE"};
-    static const char* kOverlayNamesId[] = {"MATI", "RINGAN", "DETAIL"};
-    for (int i = 0; i < 3; ++i) {
-      if (ChoiceRow(ind ? kOverlayNamesId[i] : kOverlayNames[i], cur.perf_overlay == i, scale) &&
-          cur.perf_overlay != i) {
-        cur.perf_overlay = i;
-        ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
-        SaveInt("perf_overlay", i);
-      }
-    }
-    MeterRow(cur, T("FPS", "FPS"), gfxs::kPerfMeterFps);
-    MeterRow(cur, T("FRAME TIME", "WAKTU FRAME"), gfxs::kPerfMeterFrameMs);
-    MeterRow(cur, T("GPU / DRIVER", "GPU / DRIVER"), gfxs::kPerfMeterGpuDriver);
-    MeterRow(cur, T("GPU TIME", "WAKTU GPU"), gfxs::kPerfMeterGpuMs);
-    MeterRow(cur, T("CPU", "CPU"), gfxs::kPerfMeterCpu);
-    MeterRow(cur, T("RAM", "RAM"), gfxs::kPerfMeterRam);
-    MeterRow(cur, T("POWER", "DAYA"), gfxs::kPerfMeterPower);
-    MeterRow(cur, T("CPU TEMPERATURE", "SUHU CPU"), gfxs::kPerfMeterCpuTemp);
-    MeterRow(cur, T("BATTERY TEMPERATURE", "SUHU BATERAI"), gfxs::kPerfMeterBatteryTemp);
-    Note("%s", T("A meter the phone will not report shows \"--\" instead of a made-up number.",
-                 "Meter yang tidak bisa dilaporkan HP tampil \"--\", bukan angka karangan."));
-    if (ToggleRow(T("PIN THE BAR", "KUNCI BAR"), &cur.perf_pinned)) {
-      ApplyOverlayLive(cur.perf_overlay, cur.perf_meters, cur.perf_pinned);
-      SaveBool("perf_pinned", cur.perf_pinned);
-    }
-    Note("%s", T("Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere.",
-                 "Dikunci: bar diam dan tidak menerima sentuhan. Tidak dikunci: seret ke mana saja."));
   }
 
   void DrawDriver(State& s, float scale) {
@@ -1203,6 +1259,17 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     }
     if (ToggleRow(T("VIBRATE ON PRESS", "GETAR SAAT DITEKAN"), &cur.touch_vibrate))
       SaveBool("touch_vibrate", cur.touch_vibrate);
+    GroupLabel(T("BUTTON STYLE", "GAYA TOMBOL"), scale);
+    static const char* kButtonStyles[] = {"XBOX", "PLAYSTATION"};
+    for (int i = 0; i < 2; ++i) {
+      if (ChoiceRow(kButtonStyles[i], cur.touch_button_style == i, scale) && cur.touch_button_style != i) {
+        cur.touch_button_style = i;
+        SetButtonStyle(i);
+        SaveInt("touch_button_style", i);
+      }
+    }
+    Note("%s", T("PlayStation shows shapes (cross, circle, square, triangle) and L1 / L2 / R1 / R2; the game buttons stay the same. Applies at once - no restart.",
+                 "PlayStation menampilkan bentuk (silang, lingkaran, kotak, segitiga) dan L1 / L2 / R1 / R2; tombol di game tetap sama. Langsung berlaku - tanpa restart."));
     if (ToggleRow(T("MENU TOUCH", "SENTUH MENU"), &cur.menu_touch)) {
       ApplyMenuTouchLive(s.menu_touch_was_on, cur.menu_touch);
       SaveBool("menu_touch", cur.menu_touch);
@@ -1211,6 +1278,8 @@ class Panel final : public rex::ui::ImGuiDialog { public:
                  "Berlaku saat panel ditutup - tanpa restart."));
     Note("%s", T("Tap a menu item to pick it, tap it again to go in. Off: the touch controls show on the menus too.",
                  "Ketuk item menu untuk memilihnya, ketuk lagi untuk masuk. Mati: kontrol sentuh tampil di menu juga."));
+    Note("%s", T("To move the controls, press Back in a match (MOVE TOUCH CONTROLS), or use the launcher (CONTROLS - MOVE THE CONTROLS).",
+                 "Untuk memindahkan kontrol, tekan Back saat bermain (MOVE TOUCH CONTROLS), atau dari launcher (KONTROL - PINDAHKAN KONTROL)."));
   }
 
   void DrawMods(State& s, float scale) {
@@ -1222,8 +1291,12 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     if (ToggleRow(T("USE MY SUPERSTARS", "PAKAI SUPERSTAR SAYA"), &cur.superstars))
       SaveBool("superstars", cur.superstars);
     if (ToggleRow(T("USE MY MUSIC", "PAKAI MUSIK SAYA"), &cur.music)) SaveBool("music", cur.music);
-    if (ToggleRow(T("PERMANENT BLOOD", "DARAH PERMANEN"), &cur.permanent_blood))
+    if (ToggleRow(T("PERMANENT BLOOD", "DARAH PERMANEN"), &cur.permanent_blood)) {
+      ApplyPermanentBloodLive(cur.permanent_blood);
       SaveBool("permanent_blood", cur.permanent_blood);
+    }
+    Note("%s", T("Applies at once - no restart: blood spilled after you flip it stays for the rest of the match.",
+                 "Langsung berlaku - tanpa restart: darah yang tumpah setelah kamu mengubahnya tetap ada sampai match selesai."));
     Note("%s", T("Installing packs, songs and videos stays in the launcher (MODS).",
                  "Memasang paket, lagu, dan video tetap di launcher (MOD)."));
   }
@@ -1286,20 +1359,22 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     auto T = [&](const char* en, const char* id) { return ind ? id : en; };
     const bool dirty = RestartDirty(cur, s.opened);
     ImGui::Separator();
+    // The safe action first, the destructive one last: PES's footer is Close, Save, Apply, and the panel's
+    // was the reverse (RESTART first, CLOSE last).
     if (s.confirming_restart) {
       ImGui::TextWrapped("%s", T("Restarting exits the current match. Saves and mods are kept on disk - nothing is lost.",
                                  "Restart keluar dari match saat ini. Save dan mod tetap tersimpan di disk - tidak ada yang hilang."));
       if (cur.render_percent != s.opened.render_percent || EffectiveDrawHeight(cur) != EffectiveDrawHeight(s.opened))
         ImGui::TextWrapped("%s", T("The render scale changed: shaders prepare once before the game starts.",
                                    "Skala render berubah: shader disiapkan sekali sebelum game dimulai."));
+      if (ImGui::Button(T("KEEP PLAYING", "LANJUT MAIN"), ImVec2(180.0f * scale, 44.0f * scale)))
+        s.confirming_restart = false;
+      ImGui::SameLine();
       if (ImGui::Button(T("RESTART NOW", "MULAI ULANG SEKARANG"), ImVec2(180.0f * scale, 44.0f * scale))) {
         g_restart_requested.store(true, std::memory_order_release);
         REXLOG_INFO("[wwe2k14][panel] restart asked for (settings saved)");
         g_open.store(false, std::memory_order_release);
       }
-      ImGui::SameLine();
-      if (ImGui::Button(T("KEEP PLAYING", "LANJUT MAIN"), ImVec2(180.0f * scale, 44.0f * scale)))
-        s.confirming_restart = false;
       return;
     }
     if (dirty) {
@@ -1310,17 +1385,20 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       // the game has not. Name it here, next to the restart button.
       if (cur.language != s.opened.language)
         Note("%s", T("Language changes after a restart.", "Bahasa berganti setelah restart."));
-      if (ImGui::Button(T("RESTART", "MULAI ULANG"), ImVec2(180.0f * scale, 44.0f * scale)))
-        s.confirming_restart = true;
     } else {
       Note("%s", T("Nothing to apply: the game is running these settings already.",
                    "Tidak ada yang perlu diterapkan: game sudah berjalan dengan pengaturan ini."));
+    }
+    if (ImGui::Button(T("CLOSE", "TUTUP"), ImVec2(180.0f * scale, 44.0f * scale)))
+      g_open.store(false, std::memory_order_release);
+    ImGui::SameLine();
+    if (dirty) {
+      if (ImGui::Button(T("RESTART", "MULAI ULANG"), ImVec2(180.0f * scale, 44.0f * scale)))
+        s.confirming_restart = true;
+    } else {
       if (ImGui::Button(T("RESTART ANYWAY", "MULAI ULANG SAJA"), ImVec2(180.0f * scale, 44.0f * scale)))
         s.confirming_restart = true;
     }
-    ImGui::SameLine();
-    if (ImGui::Button(T("CLOSE", "TUTUP"), ImVec2(180.0f * scale, 44.0f * scale)))
-      g_open.store(false, std::memory_order_release);
   }
 
   // "150% (1920x1080)": the percent plus the render size. In fill mode the fill size, since that is what is
@@ -1370,5 +1448,11 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_unknuw_wwe2k14_unofficial_GameActivity_nativePanelRestartRequested(JNIEnv*, jclass) {
   return wwe2k14::ingame_panel::g_restart_requested.exchange(false, std::memory_order_acq_rel) ? JNI_TRUE
                                                                                                 : JNI_FALSE;
+}
+// S141 (button style): TouchOverlay.java polls this every 200 ms (like nativePanelOpen): the pad's button style for
+// this run, so a change in the panel redraws the pad at once, no restart.
+extern "C" JNIEXPORT jint JNICALL Java_com_unknuw_wwe2k14_unofficial_TouchOverlay_nativeButtonStyle(JNIEnv*,
+                                                                                                    jclass) {
+  return wwe2k14::ingame_panel::ButtonStyle();
 }
 #endif

@@ -183,10 +183,12 @@ public class GameActivity extends SDLActivity {
 
         // Touch controls (the launcher's choices; test runs started with args.txt get none).
         int[] touch = getIntent().getIntArrayExtra(EXTRA_TOUCH);
-        int mode = touch != null && touch.length == 4 ? touch[0] : TouchOverlay.MODE_OFF;
+        int mode = touch != null && touch.length >= 4 ? touch[0] : TouchOverlay.MODE_OFF;
+        // S141 (button style): the fifth element when the launcher sent it; an older four-element array reads as Xbox.
+        int buttonStyle = touch != null && touch.length >= 5 ? touch[4] : TouchPad.BUTTON_STYLE_XBOX;
         if (fromArgsFile) mode = TouchOverlay.MODE_OFF;
         if (mode != TouchOverlay.MODE_OFF && mLayout != null) {
-            overlay = new TouchOverlay(this, mode, touch[1], touch[2], touch[3] != 0);
+            overlay = new TouchOverlay(this, mode, touch[1], touch[2], touch[3] != 0, false, buttonStyle);
             mLayout.addView(overlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
             // S114 PADVIS: the corner icon above the controls (a tap on it is its own; every other touch goes through).

@@ -29,6 +29,16 @@ public class TouchSizeTest {
         public void text(String s, float cx, float cy, float size, int argb) { n++; }
     }
 
+    /** A Painter that records the texts drawn and counts the lines and circles. */
+    static final class Record implements TouchPad.Painter {
+        java.util.Set<String> texts = new java.util.HashSet<>();
+        int lines, circles;
+        public void circle(float cx, float cy, float r, int argb, boolean fill, float stroke) { circles++; }
+        public void roundRect(float l, float t, float r, float b, float radius, int argb, boolean fill, float stroke) { }
+        public void line(float x0, float y0, float x1, float y1, int argb, float stroke) { lines++; }
+        public void text(String s, float cx, float cy, float size, int argb) { texts.add(s); }
+    }
+
     public static void main(String[] args) {
         int w = args.length > 1 ? Integer.parseInt(args[0]) : 3168, h = args.length > 1 ? Integer.parseInt(args[1]) : 1440;
         int size = args.length > 2 ? Integer.parseInt(args[2]) : 100;
@@ -226,6 +236,53 @@ public class TouchSizeTest {
         m.editMove(0, TouchSizeSlider.knobX(ms, 1.5f), mcy);
         check("editor: the slider's finger sizes the control it grabbed, not one another finger selected since",
                 near(m.controlSize(TouchPad.LSTICK), 1.5f, 1e-3f) && m.controlSize(TouchPad.DPAD) == 1f);
+
+        // 12. S141 (button style): PlayStation shapes in place of the Xbox letters, same layout, same saved file.
+        TouchPad ps = new TouchPad();
+        ps.layout(w, h, size, 70);
+        check("style: Xbox is the default", ps.buttonStyle() == TouchPad.BUTTON_STYLE_XBOX);
+        ps.setButtonStyle(7);
+        check("style: out of range reads as Xbox", ps.buttonStyle() == TouchPad.BUTTON_STYLE_XBOX);
+        // The saved layout is the same either way: move a face button first, so the file is not empty.
+        ps.startEdit();
+        float[] fa0 = ps.centre(TouchPad.A);
+        ps.editDown(0, fa0[0], fa0[1]);
+        ps.editMove(0, fa0[0] + 0.05f * ps.unit(), fa0[1]);
+        ps.endEdit(true);
+        String xboxLayout = ps.layoutText();
+        check("style: moving a face button writes its Xbox name", xboxLayout.contains("\nA "));
+        ps.setButtonStyle(TouchPad.BUTTON_STYLE_PLAYSTATION);
+        check("style: the saved layout is the same in PlayStation style", ps.layoutText().equals(xboxLayout));
+        // The boxes (and their names) are the same in both styles: only the look changes.
+        TouchPad xb = new TouchPad();
+        xb.setLayoutText(xboxLayout);
+        xb.layout(w, h, size, 70);
+        boolean sameBoxes = true;
+        for (Object[] o : xb.boxes()) {
+            float[] qb = box(ps, (String) o[0]);
+            float[] p = (float[]) o[1];
+            sameBoxes &= qb != null && qb[0] == p[0] && qb[1] == p[1] && qb[2] == p[2] && qb[3] == p[3];
+        }
+        check("style: every control sits in the same place in PlayStation style", sameBoxes);
+        // The drawing: Xbox letters for the face buttons, PlayStation shapes (lines / a circle) and L1 / L2 / R1 / R2.
+        Record rx = new Record();
+        xb.draw(rx);
+        check("style: Xbox draws the face letters A B X Y and the shoulder labels", rx.texts.contains("A")
+                && rx.texts.contains("B") && rx.texts.contains("X") && rx.texts.contains("Y")
+                && rx.texts.contains("LT") && rx.texts.contains("LB") && rx.texts.contains("RT")
+                && rx.texts.contains("RB"));
+        Record rp = new Record();
+        ps.draw(rp);
+        check("style: PlayStation draws no Xbox face or shoulder letters",
+                !rp.texts.contains("A") && !rp.texts.contains("B") && !rp.texts.contains("X") && !rp.texts.contains("Y")
+                && !rp.texts.contains("LT") && !rp.texts.contains("LB") && !rp.texts.contains("RT")
+                && !rp.texts.contains("RB"));
+        check("style: PlayStation draws L1 L2 R1 R2, and VIEW / START / L3 / R3 stay",
+                rp.texts.contains("L1") && rp.texts.contains("L2") && rp.texts.contains("R1") && rp.texts.contains("R2")
+                && rp.texts.contains("VIEW") && rp.texts.contains("START") && rp.texts.contains("L3")
+                && rp.texts.contains("R3"));
+        check("style: PlayStation draws the shapes with lines and a circle (no text glyphs)",
+                rp.lines > rx.lines && rp.circles > rx.circles);
 
         System.out.println(failures == 0 ? "all size checks passed" : failures + " size check(s) failed");
         System.exit(failures == 0 ? 0 : 1);

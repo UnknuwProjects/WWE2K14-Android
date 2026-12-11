@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.1-beta.3] - 2026-12-11
+
+### Added
+
+- Panel UI tidied (Session 138/140/141): the settings that apply live — dynamic resolution, the performance overlay, menu touch, "Lacak teks game", and permanent blood — no longer sit under "APPLIES AFTER RESTART" and no longer ask for a restart; the tabs are reordered to GRAPHICS, CONTROLS, CHEATS, MODS, DRIVER, LANGUAGE, STORAGE, and the footer now puts CLOSE first and RESTART last. Two graphics presets join LOW/MEDIUM/HIGH, copied from the PES row's extremes: RATA TANAH, the lightest settings of all (360p, no crowd, no effects, locked to 30 FPS), and RATA KANAN, the heaviest (1080p, 16x filtering, all effects on, locked to 60 FPS, SGSR off following the maxed preset in PES). The touch controls gain a BUTTON STYLE switch — Xbox letters or PlayStation shapes — which only changes how the buttons are drawn; the layout and the game bindings are untouched, and it applies live without a restart. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides whether the live settings really apply without a restart, whether permanent blood visibly follows the toggle mid-match, and whether RATA KANAN with SGSR off looks worse than HIGH.
+
 ## [v0.7.1-beta.2] - 2026-12-11
 
 ### Added

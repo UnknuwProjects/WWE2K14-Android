@@ -293,9 +293,9 @@ void StartGame(const std::vector<std::string>& args, const std::string& game_add
   if (!m) return;
   jobjectArray a = j.Strings(args);
   jstring g = j.Str(game_address);
-  const jint t[4] = {touch.mode, touch.size, touch.opacity, touch.vibrate ? 1 : 0};
-  jintArray ta = j.env->NewIntArray(4);
-  j.env->SetIntArrayRegion(ta, 0, 4, t);
+  const jint t[5] = {touch.mode, touch.size, touch.opacity, touch.vibrate ? 1 : 0, touch.button_style};
+  jintArray ta = j.env->NewIntArray(5);
+  j.env->SetIntArrayRegion(ta, 0, 5, t);
   j.env->CallVoidMethod(j.activity, m, a, g, ta);
   j.env->DeleteLocalRef(ta);
   j.env->DeleteLocalRef(g);
@@ -314,14 +314,14 @@ void StartViewer(const std::vector<std::string>& args, const std::string& game_a
   j.env->DeleteLocalRef(a);
 }
 
-void EditTouchLayout(int size, int opacity) {
+void EditTouchLayout(int size, int opacity, int button_style) {
   Java j;
   if (!j) return;
   jmethodID m = j.Method("jEditTouch", "([I)V");
   if (!m) return;
-  const jint t[2] = {size, opacity};
-  jintArray ta = j.env->NewIntArray(2);
-  j.env->SetIntArrayRegion(ta, 0, 2, t);
+  const jint t[3] = {size, opacity, button_style};
+  jintArray ta = j.env->NewIntArray(3);
+  j.env->SetIntArrayRegion(ta, 0, 3, t);
   j.env->CallVoidMethod(j.activity, m, ta);
   j.env->DeleteLocalRef(ta);
 }

@@ -5,13 +5,29 @@
 // Pure (no includes beyond the standard library) so a host test can pin it:
 //   tools/tests/presets_test.cpp
 //
-// PRESETS: LOW / MEDIUM / HIGH write the full graphics config at once (the
-// sliders then show it; the player can still tweak after, and the row shows
-// CUSTOM when the settings no longer match a preset). AUTO is not a value
-// bundle: it is the quality tier (mobile_settings.h), whose LOW start still
-// applies on a first run. MEDIUM is tuned for a mid-range Mali phone (720p,
-// 60 fps), so it runs well on that class and LOW is for weaker phones.
+// PRESETS: five, weakest first (the PES row's order), each writing the full
+// graphics config at once (the sliders then show it; the player can still
+// tweak after, and the row shows CUSTOM when the settings no longer match a
+// preset). AUTO is not a value bundle: it is the quality tier
+// (mobile_settings.h), whose LOW start still applies on a first run. MEDIUM
+// is tuned for a mid-range Mali phone (720p, 60 fps), so it runs well on
+// that class and LOW is for weaker phones. RATA TANAH and RATA KANAN are the
+// two ends beyond LOW and HIGH, after PES's presets (preset_potato /
+// preset_maxed in UnknuwProjects/PES2018-Port-Android): the potato's scene
+// at the slider's floor becomes 360p here, its crowd off becomes an empty
+// arena (crowd 0), its FSR on becomes SGSR on, its 30 fps becomes frame_rate
+// 3 with a 30 lock; the maxed's full scene becomes 1080p, its 4x render
+// scale has no preset field here (a preset clears the slider override), its
+// FSR off becomes SGSR off, its 16x filtering is texture_filter 2. PES
+// fields with no 2K14 preset field are left out, not guessed: frame
+// generation, the texture budget, the Testing switches, low memory, the
+// shader prewarm, the performance hint, MSAA, and the heat / load rules
+// (the last two are 2K14's dynamic resolution, which sits outside the
+// presets by design: picking a preset never flips it).
 //
+//   RATA TANAH  the weakest phone of all: 360p, no crowd, no shadows /
+//           depth of field / film grain, 30 fps entrances, locked to
+//           30 FPS, SGSR on to sharpen the small picture back.
 //   LOW     the "potato" phone: 480p, no shadows / depth of field / film
 //           grain, half the crowd, 30 fps entrances, locked to 30 FPS.
 //           The 30 lock (v0.6.8, run 020): a Mali-G68 phone held 60 fps
@@ -23,6 +39,9 @@
 //   HIGH    for stronger phones: 1080p, 8x filtering, all effects on, full
 //           crowd, 60 FPS everywhere, locked to 60 FPS. 120 FPS is not a
 //           preset: it needs a 120 Hz panel, so it stays on the FPS LOCK row.
+//   RATA KANAN  the strongest phone: 1080p, 16x filtering, all effects on,
+//           full crowd, 60 FPS everywhere, locked to 60 FPS, SGSR off
+//           (at full resolution there is nothing to upscale).
 //
 // FPS LOCK: the cap is the game's step rate (--wwe2k14_step_hz), NOT a pump
 // cap. The live game has no FramePump (src/renderer/frame_pump.h is the
@@ -83,18 +102,30 @@ struct Preset {
 };
 
 inline constexpr Preset kPresets[] = {
+    {"RATA TANAH", "RATA TANAH",
+     "For the weakest phones: the lightest settings of all - 360p, no crowd, no effects, locked to 30 FPS.",
+     "Untuk HP yang paling lemah: pengaturan paling ringan - 360p, tanpa penonton, tanpa efek, dikunci 30 FPS.",
+     0, 360, 0, false, false, false, 0, 3, 30, true},
     {"LOW", "RENDAH", "For weaker phones: the lightest settings, locked to 30 FPS.",
      "Untuk HP yang lebih lemah: pengaturan paling ringan, dikunci 30 FPS.", 0, 480, 0, false, false, false, 50, 3, 30, true},
     {"MEDIUM", "SEDANG", "The usual look: 720p, all effects on, locked to 60 FPS.",
      "Tampilan biasa: 720p, semua efek aktif, dikunci 60 FPS.", 0, 0, 0, true, true, true, 100, 1, 60, true},
     {"HIGH", "TINGGI", "For stronger phones: 1080p, 8x filtering, locked to 60 FPS.",
      "Untuk HP yang lebih kuat: 1080p, filter 8x, dikunci 60 FPS.", 1, 1080, 1, true, true, true, 100, 1, 60, true},
+    {"RATA KANAN", "RATA KANAN",
+     "For the strongest phones: 1080p, 16x filtering, every effect on, locked to 60 FPS - no upscaling.",
+     "Untuk HP yang paling kuat: 1080p, filter 16x, semua efek aktif, dikunci 60 FPS - tanpa upscaling.",
+     1, 1080, 2, true, true, true, 100, 1, 60, false},
 };
 inline constexpr int kPresetCount = int(sizeof(kPresets) / sizeof(kPresets[0]));
 
 // The crowd LOW leaves behind (the value LeaveLow gives back when the
 // player leaves LOW with the slider untouched).
 inline constexpr int kLowPresetCrowd = 50;
+
+// The crowd RATA TANAH leaves behind (0%): LeaveLow gives it back the same
+// way when the slider still shows what the preset wrote.
+inline constexpr int kRataTanahPresetCrowd = 0;
 
 // The FPS LOCK choices: 0 = off (FRAME RATE decides), else the cap. Only
 // rates the screen can show evenly: 30 and 60 divide the 60 Hz game
@@ -116,13 +147,14 @@ inline constexpr FpsLock kFpsLocks[] = {
 inline constexpr int kFpsLockCount = int(sizeof(kFpsLocks) / sizeof(kFpsLocks[0]));
 
 // The lock choices the row shows for a preset (preset_index is
-// PresetMatch's answer: 0 LOW, 1 MEDIUM, 2 HIGH, -1 no preset matches).
-// LOW only offers 30 and 60: 30 is the lowest and the steadiest on a weak
-// phone; OFF would let the rate swing and 120 needs a 120 Hz panel, so
-// neither belongs on the weakest preset. The other presets, and tweaked
-// (CUSTOM) settings, offer all four.
+// PresetMatch's answer: 0 RATA TANAH, 1 LOW, 2 MEDIUM, 3 HIGH, 4 RATA
+// KANAN, -1 no preset matches). RATA TANAH and LOW only offer 30 and 60:
+// 30 is the lowest and the steadiest on a weak phone; OFF would let the
+// rate swing and 120 needs a 120 Hz panel, so neither belongs on the two
+// weakest presets. The other presets, and tweaked (CUSTOM) settings,
+// offer all four.
 inline bool FpsLockShown(int preset_index, int lock_value) {
-  if (preset_index == 0) return lock_value == 30 || lock_value == 60;
+  if (preset_index == 0 || preset_index == 1) return lock_value == 30 || lock_value == 60;
   return true;
 }
 

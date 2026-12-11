@@ -105,15 +105,33 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     private EditListener editListener;
     // S114 PADVIS: the corner icon (src/touch_padvis.h decides what shows); null in the standalone editor. GameActivity adds it above this view.
     private final PadToggle toggle;
+    // The in-game panel's button style (src/launcher_mobile/ingame_panel.h): polled with the rest of updateShown,
+    // like nativePanelOpen. A library without the panel (or the standalone editor) has no such method: Xbox then.
+    static native int nativeButtonStyle();
+
+    private static int buttonStyle() {
+        try {
+            return nativeButtonStyle();
+        } catch (UnsatisfiedLinkError e) {
+            return TouchPad.BUTTON_STYLE_XBOX;
+        }
+    }
+
     // v0.6.0: the settings gear (top right, same layer as the corner icon); null in the standalone editor. GameActivity adds it above this view.
     private final GearButton gear;
 
     public TouchOverlay(Context context, int mode, int size, int opacity, boolean vibrate) {
-        this(context, mode, size, opacity, vibrate, false);
+        this(context, mode, size, opacity, vibrate, false, TouchPad.BUTTON_STYLE_XBOX);
     }
 
     /** standalone: the launcher's editor (always shown, never talks to the game library). */
     public TouchOverlay(Context context, int mode, int size, int opacity, boolean vibrate, boolean standalone) {
+        this(context, mode, size, opacity, vibrate, standalone, TouchPad.BUTTON_STYLE_XBOX);
+    }
+
+    /** buttonStyle: TouchPad.BUTTON_STYLE_XBOX or BUTTON_STYLE_PLAYSTATION (the look only). */
+    public TouchOverlay(Context context, int mode, int size, int opacity, boolean vibrate, boolean standalone,
+                        int buttonStyle) {
         super(context);
         this.mode = mode;
         this.size = size;
@@ -123,6 +141,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         toggle = standalone ? null : new PadToggle(context, this::onToggleTap);
         gear = standalone ? null : new GearButton(context);
         pad.setLayoutText(readLayout(context));
+        pad.setButtonStyle(buttonStyle);
         pad.setIndonesian(UserFolder.isIndonesian(context));  // the edit mode's buttons and hint follow the launcher's language
         setFocusable(false);
         setVisibility(GONE);  // updateShown shows it when wanted
@@ -253,7 +272,20 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
 
     private final Runnable recheck = this::updateShown;  // Session 95 (LADDER): 1 Hz in automatic mode
 
+    // S141 (button style): the in-game panel's choice, polled here with the rest of updateShown (every 200 ms, like
+    // nativePanelOpen): a change while playing redraws the pad at once, no restart. The standalone editor has no game
+    // library, so it keeps the style its intent carried.
+    private void syncButtonStyle() {
+        if (standalone) return;
+        int style = buttonStyle();
+        if (style != pad.buttonStyle()) {
+            pad.setButtonStyle(style);
+            invalidate();
+        }
+    }
+
     private void updateShown() {
+        syncButtonStyle();  // S141: the panel's button style, live (no restart)
         // (Kept on the screen while editing, even if a controller connects meanwhile.)
         boolean want = standalone || pad.editing() || mode == MODE_ALWAYS || (mode == MODE_AUTO && !(controllerConnected() && padOpened()));
         // S114 PADVIS: the menu touch (src/touch_padvis.h) hides the controls on the menus until the corner icon brings them back, keeps them
