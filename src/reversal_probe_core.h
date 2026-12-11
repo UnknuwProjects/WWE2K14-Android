@@ -245,6 +245,57 @@ inline bool IsValiditySite(uint32_t lr) { return lr == kValiditySite; }
 // AUTO-REVERSE-ROUND18-REPORT.md (scratch).
 inline constexpr uint32_t kCounterSite = 0x825D5F30u;  // the counter site's `bl sub_82655818` return address (flat)
 inline bool IsCounterSite(uint32_t lr) { return lr == kCounterSite; }
+// Session 144 (beta.4, the S137 verification + probe round): S144 Step 1 proves the validity flip
+// cannot drive the counter pair — the decider (PE 0x826910E8-0x82691318) never reads the test result
+// or [struct+0x120], and the pair is assigned before the validity phase runs (one-way: decider ->
+// validity, no path back) — so the S137 "flip impossible" verdict stands, but its mechanism was wrong
+// (the S137 §3 listing was shifted +0x98 and the `mr r30, r3` it quoted does not exist in the image;
+// the full correction is AUTO-REVERSE-ROUND21-REPORT.md, scratch). What the phone still has to
+// answer is WHY the decider holds instead of countering, which pair families leak, and whether the
+// new site ever fires. Three log-only probes, no behavior change:
+//   (A) the decider-input probe (a hook on the decider entry, flat sub_8268C2E8): the inputs the table
+//       selection reads — the two wrestlers' current moves, the stack arg, r30/r28/r29 at entry, and
+//       [struct+0x120] — every hit, so one phone match shows which input combination holds.
+//   (B) the pair-block probe (log-only, in OnPairAssign): every counter pair is classified by family
+//       (S143) and logged would-skip / would-keep / unclassified — the original is still called, so the
+//       game plays exactly as before.
+//   (C) the new-site probe (LR flat 0x8254EB44, test -> gate -> 362/772): every test call and every gate
+//       call from its gate LR is logged, so one phone match shows whether the site ever fires.
+// (C) The new site (S143 §5): the test call inside the function PE 0x825535B0-0x82553EC0
+// (flat sub_8254E7B0), `bl` PE 0x82553940, LR flat 0x8254EB44; a = [r31+0x344] (the partner),
+// b = 1, c = 1, d = 0, e = 1. On nonzero it asks the gate (PE 0x82553408, LR flat 0x8254EB58)
+// and installs 362/772 only when the gate answers nonzero (pair-assign LR flat 0x8254EB90).
+// Never fired on any phone log yet (all three LRs 0 in sessions 054/056/058).
+inline constexpr uint32_t kNewSite = 0x8254EB44u;      // the new site's `bl sub_82655818` return address (flat)
+inline constexpr uint32_t kNewSiteGate = 0x8254EB58u;  // the new site's `bl sub_8254E608` return address (flat)
+inline constexpr uint32_t kNewSitePair = 0x8254EB90u;  // the new site's `bl sub_824EEAB8` return address (flat)
+inline bool IsNewSite(uint32_t lr) { return lr == kNewSite; }
+inline bool IsNewSiteGate(uint32_t lr) { return lr == kNewSiteGate; }
+inline bool IsNewSitePair(uint32_t lr) { return lr == kNewSitePair; }
+// A test call from the new site, every hit (0 included): the site is rare, so a result-0 call is
+// evidence the site runs and the game refuses there, not evidence it never runs.
+inline std::string NewSiteText(uint32_t lr, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t result) {
+  return "82655818 new site from " + Hex(lr) + ": a=" + Hex(a) + " b=" + Hex(b) + " c=" + Hex(c) + " d=" + Hex(d) + " e=" + Hex(e) +
+         " -> " + std::to_string(result);
+}
+// (A) The decider-input probe: the decider entry is flat sub_8268C2E8 (PE 0x826910E8, a .pdata start,
+// reached by fall-through from the function PE 0x82690FD8-0x826910E8). Its table selection reads:
+// d's current move (lhz([[d+0x1C]]), d = [struct+0x100], move 42071 special-cased), the stack arg
+// r11 = [sp+144], check A (sub_825654B0, a) and check B (sub_8254F9D8, d, a), and the table at
+// [r30+0xFE4..0xFF4]; the selection (r28, r29) is computed inside, so the hook logs the ENTRY inputs
+// and the pair line after it is the outcome. Check A/B are deterministic functions of the struct and
+// the two chars, so the inputs below reproduce the decision offline.
+inline constexpr uint32_t kDeciderEntry = 0x8268C2E8u;  // the decider's entry (flat; PE 0x826910E8)
+inline std::string DeciderInputText(uint32_t struct_ptr, uint32_t d, uint32_t a, uint32_t d_move, uint32_t a_move,
+                                    uint32_t stack_arg, uint32_t r30, uint32_t r28, uint32_t r29, uint32_t validity) {
+  return "decider input 8268C2E8: struct=" + Hex(struct_ptr) + " d=" + Hex(d) + " a=" + Hex(a) +
+         " d_move=" + std::to_string(d_move) + " a_move=" + std::to_string(a_move) +
+         " stack=" + Hex(stack_arg) + " r30=" + Hex(r30) + " r28=" + Hex(r28) + " r29=" + Hex(r29) +
+         " valid=" + Hex(validity);
+}
+inline std::string DeciderAnnounceText() {
+  return "decider input probe on (S144): every decider entry logs its inputs (d/a moves, stack arg, r30/r28/r29, [struct+0x120]); the pair line after it is the outcome";
+}
 // First-seen notes for the gate (round 3): true the first time a gate caller is seen, false after.
 // Shares NoteTestSite's set: a gate caller (a return address of `bl sub_8254E608`) can never coincide with
 // a test caller (a return address of `bl sub_82655818`), so the shared set keeps the per-caller first-seen
@@ -288,6 +339,47 @@ inline bool IsReversalPair(uint32_t move_x, uint32_t move_y) { return move_x == 
 // The grapple-lock step nested inside a 362/772 assignment (772/772, caller 0x8254E7A0): it exits — and logs —
 // before the 362/772 pair, so a pending handler NONZERO survives it and is consumed by the pair after.
 inline bool IsLockPair(uint32_t move_x, uint32_t move_y) { return move_x == 772 && move_y == 772; }
+// (B) The pair-block probe (S143, log-only): the counter-pair families, from the 47-kind X/772 census
+// (S143 §3, Lampiran C) and the phone-proven members. Family A is reverser-first (the decider + the
+// strike fragments): the first char IS the reverser, so a CPU first char is a CPU counter. Family B is
+// attacker-first (the handler path): the first char is the one being reversed, so a HUMAN first char
+// means the reverser is CPU. A raw `com_a != 0 -> skip` guard would discard all 11 forced user reversals
+// in session 056 (362/772 a=Taker), so the guard is per family. Never blocked: the lock/hold 772/772 and
+// the normal grapple dispatcher pair 323/772. Any other X/772 pair is unclassified (logged, no decision)
+// so the phone test can classify it. Pairs whose second move is not 772 are not counter pairs at all.
+enum class PairBlockFamily { kFamilyA, kFamilyB, kNever, kUnclassified, kNotCounter };
+inline PairBlockFamily ClassifyPair(uint32_t move_x, uint32_t move_y) {
+  if (move_y != 772) return PairBlockFamily::kNotCounter;
+  if (move_x == 772 || move_x == 323) return PairBlockFamily::kNever;  // lock/hold; normal grapple dispatcher pair
+  if (move_x == 595 || move_x == 596 || move_x == 207 || move_x == 444 || move_x == 457)
+    return PairBlockFamily::kFamilyA;  // reverser-first: decider + strike fragments
+  if (IsReversalPair(move_x, move_y) || IsCase3Pair(move_x, move_y))
+    return PairBlockFamily::kFamilyB;  // attacker-first: handler path (362 + case-3 79x)
+  return PairBlockFamily::kUnclassified;  // any other X/772: logged, no decision
+}
+// Would the pair-block (beta.5, if the probe verdict allows it) skip this pair? Family A skips a CPU
+// first char; family B skips a HUMAN first char (its reverser is CPU); never/unclassified never skip.
+inline bool PairBlockWouldSkip(PairBlockFamily family, uint32_t com_a) {
+  switch (family) {
+    case PairBlockFamily::kFamilyA: return com_a != 0;
+    case PairBlockFamily::kFamilyB: return com_a == 0;
+    default: return false;
+  }
+}
+inline std::string PairBlockText(PairBlockFamily family, uint32_t move_x, uint32_t move_y, uint32_t a, uint32_t com_a,
+                                 uint32_t caller, uint32_t move_a, uint32_t move_b) {
+  std::string s = "pair block ";
+  if (family == PairBlockFamily::kUnclassified) {
+    s += "unclassified: ";
+  } else {
+    s += PairBlockWouldSkip(family, com_a) ? "would skip: " : "would keep: ";
+  }
+  s += "moves " + std::to_string(move_x) + "/" + std::to_string(move_y) + " a=" + Hex(a) + " com_a=" + std::to_string(com_a);
+  if (family == PairBlockFamily::kFamilyA) s += " family A";
+  if (family == PairBlockFamily::kFamilyB) s += " family B";
+  s += " caller " + Hex(caller) + " move_a=" + std::to_string(move_a) + " move_b=" + std::to_string(move_b);
+  return s;
+}
 
 // One handler test call: a/d are the call's r3/r6 (the two wrestlers), b is r4 (kind flag), result is r3 after
 // the original (0/1). rt is the right trigger as the game sees it (0-255, -1 = no pad); com_a/com_d are
@@ -478,6 +570,38 @@ struct ProbeSession {
     const auto it = validity_windows_.find(std::make_pair(b, c));
     return it == validity_windows_.end() ? std::pair<uint32_t, uint32_t>{0, 0} : it->second;
   }
+  // Session 144 (beta.4): the pair-block probe counts (per match), the decider-input count and the
+  // new-site count. PairBlockNote takes the classification and the would-skip decision the hook made;
+  // an unclassified pair counts separately (no decision). The decider announce is once per process,
+  // like Announce() — it is NOT reset at the match boundary.
+  void PairBlockNote(PairBlockFamily family, bool would_skip) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (family == PairBlockFamily::kUnclassified) {
+      ++pair_unclass_;
+      return;
+    }
+    if (would_skip) ++pair_skip_; else ++pair_keep_;
+  }
+  void DeciderInputNote() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++decider_inputs_;
+  }
+  void NewSiteNote() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++new_site_;
+  }
+  std::string DeciderAnnounce() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (decider_announced_) return "";
+    decider_announced_ = true;
+    return DeciderAnnounceText();
+  }
+  // Counters, for the host test (Session 144).
+  uint32_t pair_would_skip() const { return pair_skip_; }
+  uint32_t pair_would_keep() const { return pair_keep_; }
+  uint32_t pair_unclassified() const { return pair_unclass_; }
+  uint32_t decider_inputs() const { return decider_inputs_; }
+  uint32_t new_site() const { return new_site_; }
 
  private:
   std::string SummaryLocked() const {
@@ -486,7 +610,7 @@ struct ProbeSession {
                     std::to_string(rt_presses_) + ", forced " + std::to_string(forced_) + ", outcomes 362/772 " +
                     std::to_string(out_362_) + ", case3 " + std::to_string(out_79x_) + ", other " +
                     std::to_string(out_other_) + ", none " + std::to_string(out_none_ + (pending_ ? 1 : 0)) +
-                    ValiditySummaryLocked() + "; chars:";
+                    ValiditySummaryLocked() + ProbeSummaryLocked() + "; chars:";
     if (holders_.empty()) return s + " none";
     for (const auto& [ch, info] : holders_) {
       s += " " + Hex(ch) + " holder ";
@@ -508,10 +632,20 @@ struct ProbeSession {
     }
     return s;
   }
+  // Session 144: the probe segment ("; pair block would-skip N, would-keep M, unclassified K; decider
+  // inputs D; new site S"). Empty when the probes never ran, so a match without them keeps the summary
+  // byte-identical to before.
+  std::string ProbeSummaryLocked() const {
+    if (pair_skip_ == 0 && pair_keep_ == 0 && pair_unclass_ == 0 && decider_inputs_ == 0 && new_site_ == 0) return "";
+    return "; pair block would-skip " + std::to_string(pair_skip_) + ", would-keep " + std::to_string(pair_keep_) +
+           ", unclassified " + std::to_string(pair_unclass_) + "; decider inputs " + std::to_string(decider_inputs_) +
+           "; new site " + std::to_string(new_site_);
+  }
   void ResetLocked() {
     calls_ = nonzero_ = forced_ = rt_gt0_ = rt_presses_ = 0;
     out_362_ = out_79x_ = out_other_ = out_none_ = case3_pairs_ = 0;
     validity_calls_ = validity_nonzero_ = validity_zero_examples_ = 0;
+    pair_skip_ = pair_keep_ = pair_unclass_ = decider_inputs_ = new_site_ = 0;
     validity_windows_.clear();  // the per-match windows reset; validity_seen_ does NOT (per process)
     pending_ = false;
     pending_a_ = pending_d_ = 0;
@@ -535,6 +669,10 @@ struct ProbeSession {
   uint32_t validity_calls_ = 0, validity_nonzero_ = 0, validity_zero_examples_ = 0;
   std::map<std::pair<uint32_t, uint32_t>, std::pair<uint32_t, uint32_t>> validity_windows_;
   std::set<std::tuple<uint32_t, uint32_t, uint32_t>> validity_seen_;
+  // Session 144 (beta.4): the pair-block / decider-input / new-site counters (per match; reset at the
+  // boundary) and the decider announce flag (per process, like announced_ — NOT reset).
+  uint32_t pair_skip_ = 0, pair_keep_ = 0, pair_unclass_ = 0, decider_inputs_ = 0, new_site_ = 0;
+  bool decider_announced_ = false;
   bool pending_ = false;
   uint32_t pending_a_ = 0, pending_d_ = 0;
   int prev_rt_ = 0;

@@ -88,3 +88,9 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 #   NEXT .pdata entry, so the emitted thunk's body may end without its return path. Verify the emitted code
 #   (thunk + full body, incl. the epilogue path) before this ships; if the emit is not whole, drop this
 #   line and the hook in src/reversal_probe.h together, and the post-edge window probe still stands alone.
+0x8268C2E8 = {} # Reversal decider entry (S144 beta.4, the decider-input probe); a .pdata start (PE 0x826910E8),
+#   reached by fall-through from the function PE 0x82690FD8-0x826910E8 — no direct `bl` caller. Log-only:
+#   the hook reads the table-selection inputs and calls the original. Listing a .pdata start cannot split
+#   a function (unlike the 0x825DB0C0 state-match failure, which listed an interior address); the entry
+#   only ensures codegen emits the thunk. CI link is the proof the symbol exists; the phone run proves
+#   the hook fires.

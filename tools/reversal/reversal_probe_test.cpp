@@ -305,6 +305,102 @@ int main() {
             "auto reverse blocked: a=0x45577710 (cpu) site 0x825D5F30 clock 3810",
         "the blocked counter-site line (CPU reverser, site, clock)");
 
+  // Session 144 (beta.4, the S137 verification + probe round): the new site, the decider-input line,
+  // and the pair-block classification. The probes fire on ordinary play — the decider on every reversal
+  // evaluation (holds and failed windows included), the pair block on every counter pair (a CPU counter
+  // against the user needs no manual reversal from the user), the new site whenever it runs — so no line
+  // here is gated on the user succeeding at a manual reversal.
+  Check(IsNewSite(0x8254EB44u) && !IsNewSite(0x8254EB58u) && !IsNewSite(0x8267D350u),
+        "only the new site (0x8254EB44) is a new site");
+  Check(IsNewSiteGate(0x8254EB58u) && !IsNewSiteGate(0x8254EB44u),
+        "only the new site's gate (0x8254EB58) is a new-site gate");
+  Check(IsNewSitePair(0x8254EB90u) && !IsNewSitePair(0x8254EB44u),
+        "only the new site's pair-assign (0x8254EB90) is a new-site pair");
+  Check(kNewSite == 0x8254EB44u && kNewSiteGate == 0x8254EB58u && kNewSitePair == 0x8254EB90u,
+        "the new-site constants (test LR, gate LR, pair-assign LR, all flat)");
+  Check(NewSiteText(0x8254EB44u, 0x10000000u, 1, 1, 0, 1, 1) ==
+            "82655818 new site from 0x8254EB44: a=0x10000000 b=0x00000001 c=0x00000001 d=0x00000000 e=0x00000001 -> 1",
+        "the new-site line (every hit, 0 included)");
+  Check(Has(NewSiteText(0x8254EB44u, 0x10000000u, 1, 1, 0, 1, 0), "-> 0"),
+        "the new-site line shows a 0 result too (the site runs and the game refuses)");
+  Check(kDeciderEntry == 0x8268C2E8u, "the decider entry is flat sub_8268C2E8 (PE 0x826910E8)");
+  Check(DeciderInputText(0x11111111u, 0x45577710u, 0x456BAF10u, 42071, 809, 0x22222222u, 0x33333333u, 1, 0, 0x44444444u) ==
+            "decider input 8268C2E8: struct=0x11111111 d=0x45577710 a=0x456BAF10 d_move=42071 a_move=809 "
+            "stack=0x22222222 r30=0x33333333 r28=0x00000001 r29=0x00000000 valid=0x44444444",
+        "the decider-input line (d/a moves, stack arg, entry registers, stored validity result)");
+  Check(Has(DeciderAnnounceText(), "S144") && Has(DeciderAnnounceText(), "decider input probe on"),
+        "the decider first-seen announce names the round");
+  // The pair-block families (S143): family A is reverser-first (decider + strike fragments), family B is
+  // attacker-first (handler path). The lock/hold and the dispatcher grapple pair are never blocked; any
+  // other X/772 pair is unclassified; a pair whose second move is not 772 is not a counter pair at all.
+  Check(ClassifyPair(595, 772) == PairBlockFamily::kFamilyA && ClassifyPair(596, 772) == PairBlockFamily::kFamilyA &&
+            ClassifyPair(207, 772) == PairBlockFamily::kFamilyA && ClassifyPair(444, 772) == PairBlockFamily::kFamilyA &&
+            ClassifyPair(457, 772) == PairBlockFamily::kFamilyA,
+        "family A: 595, 596, 207, 444, 457 over 772");
+  Check(ClassifyPair(362, 772) == PairBlockFamily::kFamilyB && ClassifyPair(795, 772) == PairBlockFamily::kFamilyB &&
+            ClassifyPair(782, 772) == PairBlockFamily::kFamilyB && ClassifyPair(799, 772) == PairBlockFamily::kFamilyB,
+        "family B: 362 and the case-3 79x moves over 772");
+  Check(ClassifyPair(772, 772) == PairBlockFamily::kNever && ClassifyPair(323, 772) == PairBlockFamily::kNever,
+        "never blocked: the lock/hold 772/772 and the dispatcher grapple pair 323/772");
+  Check(ClassifyPair(560, 772) == PairBlockFamily::kUnclassified && ClassifyPair(815, 772) == PairBlockFamily::kUnclassified &&
+            ClassifyPair(172, 772) == PairBlockFamily::kUnclassified && ClassifyPair(361, 772) == PairBlockFamily::kUnclassified,
+        "unclassified: the other X/772 pairs (560, 815, 172, 361) carry no decision");
+  Check(ClassifyPair(262, 263) == PairBlockFamily::kNotCounter && ClassifyPair(100, 200) == PairBlockFamily::kNotCounter &&
+            ClassifyPair(362, 771) == PairBlockFamily::kNotCounter && ClassifyPair(595, 771) == PairBlockFamily::kNotCounter,
+        "not a counter pair: a pair whose second move is not 772");
+  // The would-skip decision is per family: A skips a CPU first char, B skips a HUMAN first char (its
+  // reverser is CPU); never/unclassified never skip. A raw com_a guard would discard the forced user
+  // reversals (362/772 a=Taker, family B, first char CPU) — the per-family guard is the S143 correction.
+  Check(PairBlockWouldSkip(PairBlockFamily::kFamilyA, 1) && !PairBlockWouldSkip(PairBlockFamily::kFamilyA, 0),
+        "family A would skip a CPU first char and keep a human one");
+  Check(PairBlockWouldSkip(PairBlockFamily::kFamilyB, 0) && !PairBlockWouldSkip(PairBlockFamily::kFamilyB, 1),
+        "family B would skip a human first char (its reverser is CPU) and keep a CPU one");
+  Check(!PairBlockWouldSkip(PairBlockFamily::kNever, 1) && !PairBlockWouldSkip(PairBlockFamily::kNever, 0) &&
+            !PairBlockWouldSkip(PairBlockFamily::kUnclassified, 1) && !PairBlockWouldSkip(PairBlockFamily::kUnclassified, 0),
+        "never and unclassified never skip, whatever the first char is");
+  Check(PairBlockText(PairBlockFamily::kFamilyA, 595, 772, 0x45577710u, 1, 0x8268C71Cu, 100, 200) ==
+            "pair block would skip: moves 595/772 a=0x45577710 com_a=1 family A caller 0x8268C71C move_a=100 move_b=200",
+        "the would-skip line for a CPU counter (family A, first char CPU)");
+  Check(PairBlockText(PairBlockFamily::kFamilyA, 595, 772, 0x456BAF10u, 0, 0x8268C71Cu, 100, 200) ==
+            "pair block would keep: moves 595/772 a=0x456BAF10 com_a=0 family A caller 0x8268C71C move_a=100 move_b=200",
+        "the would-keep line for a human counter (family A, first char human)");
+  Check(PairBlockText(PairBlockFamily::kFamilyB, 362, 772, 0x45577710u, 0, 0x82551894u, 100, 200) ==
+            "pair block would skip: moves 362/772 a=0x45577710 com_a=0 family B caller 0x82551894 move_a=100 move_b=200",
+        "the would-skip line for a CPU reversal through the handler path (family B, first char human)");
+  Check(PairBlockText(PairBlockFamily::kFamilyB, 362, 772, 0x456BAF10u, 1, 0x82551894u, 100, 200) ==
+            "pair block would keep: moves 362/772 a=0x456BAF10 com_a=1 family B caller 0x82551894 move_a=100 move_b=200",
+        "the would-keep line for a forced user reversal (family B, first char CPU — the S143 correction)");
+  Check(PairBlockText(PairBlockFamily::kUnclassified, 560, 772, 0x45577710u, 1, 0x8268C71Cu, 100, 200) ==
+            "pair block unclassified: moves 560/772 a=0x45577710 com_a=1 caller 0x8268C71C move_a=100 move_b=200",
+        "the unclassified line carries no family and no decision");
+  // The session counts the probe lines per match and carries them in the summary; the decider announce
+  // fires once per process and survives the boundary.
+  ProbeSession s144;
+  s144.Announce();
+  s144.CheckBoundary(100);
+  Check(Has(s144.DeciderAnnounce(), "S144") && s144.DeciderAnnounce().empty(), "the decider announce fires once");
+  s144.DeciderInputNote();
+  s144.DeciderInputNote();
+  s144.NewSiteNote();
+  s144.PairBlockNote(PairBlockFamily::kFamilyA, true);
+  s144.PairBlockNote(PairBlockFamily::kFamilyA, false);
+  s144.PairBlockNote(PairBlockFamily::kFamilyB, true);
+  s144.PairBlockNote(PairBlockFamily::kUnclassified, false);
+  Check(s144.decider_inputs() == 2 && s144.new_site() == 1 && s144.pair_would_skip() == 2 &&
+            s144.pair_would_keep() == 1 && s144.pair_unclassified() == 1,
+        "the S144 counters (2 decider inputs, 1 new site, 2 would-skip, 1 would-keep, 1 unclassified)");
+  Check(Has(s144.Summary(), "pair block would-skip 2, would-keep 1, unclassified 1") &&
+            Has(s144.Summary(), "decider inputs 2") && Has(s144.Summary(), "new site 1"),
+        "the summary carries the S144 segment");
+  const std::string s144summary = s144.CheckBoundary(50);  // a smaller clock is a new match
+  Check(Has(s144summary, "pair block would-skip 2") && s144.decider_inputs() == 0 && s144.new_site() == 0 &&
+            s144.pair_would_skip() == 0 && s144.pair_would_keep() == 0 && s144.pair_unclassified() == 0,
+        "the boundary flushes the S144 counters and resets them for the new match");
+  Check(s144.DeciderAnnounce().empty(), "the decider announce does not repeat after the boundary (per process)");
+  ProbeSession s144q;
+  Check(Has(s144q.Summary(), "reversal probe match summary:") && !Has(s144q.Summary(), "pair block"),
+        "a match without any probe line keeps the summary byte-identical to before");
+
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;
 }

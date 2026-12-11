@@ -64,6 +64,16 @@ PLANTS = [
     ('blocked_text', r'"auto reverse blocked: a=" \+ Hex\(a\) \+ " \(cpu\) reverses d="', '"auto reverse blocked: a=" + Hex(a) + " (cpu) reverses e="'),
     ('counter_blocked_text', r'"auto reverse blocked: a=" \+ Hex\(a\) \+ " \(cpu\) site 0x825D5F30 clock "',
      '"auto reverse blocked: a=" + Hex(a) + " (cpu) site 0x825D5F34 clock "'),
+    # Session 144 (beta.4, the S137 verification + probe round): the new-site constants, the family-A
+    # set, the per-family would-skip decision, the decider-input line, and the pair-block line.
+    ('new_site', r'kNewSite = 0x8254EB44u;', 'kNewSite = 0x8254EB40u;'),
+    ('pair_family_a', r'move_x == 595 \|\| move_x == 596 \|\| move_x == 207 \|\| move_x == 444 \|\| move_x == 457',
+     'move_x == 594 || move_x == 596 || move_x == 207 || move_x == 444 || move_x == 457'),
+    ('pair_block_skip_a', r'case PairBlockFamily::kFamilyA: return com_a != 0;',
+     'case PairBlockFamily::kFamilyA: return com_a == 0;'),
+    ('decider_text', r'"decider input 8268C2E8: struct="', '"decider input 8268C2E8: struct=="'),
+    ('newsite_text', r'"82655818 new site from "', '"82655818 new site frm "'),
+    ('pair_block_text', r's = "pair block ";', 's = "pair bloc ";'),
 ]
 
 
@@ -127,10 +137,10 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8268C2E8'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 6, 'six hooks total in reversal_probe.h')
+        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 7, 'seven hooks total in reversal_probe.h')
         # Session 125: hook names are the FLAT addresses codegen emits under — the third starter was first
         # hooked under its PE name (sub_8253C080) and run #42 failed to link on __imp__sub_8253C080, which
         # no codegen defines. The PE name must not come back as a hook, an extern, or an original argument
@@ -140,8 +150,9 @@ def main():
               'OnMoveStart(ctx, base, __imp__sub_8253C080' not in hook,
               'no hook, extern or original uses the PE name sub_8253C080 (flat sub_82537280 only)')
         # the interaction-test hook calls the original by name; the three move-start hooks pass it to OnMoveStart, which calls it;
-        # the pair-assign hook calls the original by name inside OnPairAssign; the gate hook calls it by name inside OnGrappleGate
-        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608'):
+        # the pair-assign hook calls the original by name inside OnPairAssign; the gate hook calls it by name inside OnGrappleGate;
+        # the decider hook calls it by name inside OnDeciderInput (last, after the log — the decider falls through, see there)
+        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8268C2E8'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
         for fn in ('sub_825370C8', 'sub_82537040', 'sub_82537280'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
@@ -223,6 +234,27 @@ def main():
               'the validity branch feeds the call to the session (counters + first-seen + examples)')
         check(hook.count('NonzeroTestText(lr, a, b, c, d, e, result)') == 3,
               'the validity, counter-site and generic branches log a NONZERO every hit')
+        # Session 144 (beta.4, the S137 verification + probe round): the decider-input hook (a seventh
+        # hook, flat sub_8268C2E8, the decider entry — the first hook on a fall-through-only entry), the
+        # pair-block probe (log-only classification in OnPairAssign, the original still called first, no
+        # skip), and the new-site probe (its own test branch + its own gate branch, every hit). All three
+        # are log-only: the exactly-four-ctx.r3-assignments check above already proves no fifth force or
+        # block exists anywhere in the file, and the pair-block branch returns early only for pairs that
+        # are not counter pairs (after the original ran).
+        check('} else if (IsNewSite(lr)) {' in hook,
+              'OnInteractionTest routes the new site through its own branch')
+        check('NewSiteText(lr, a, b, c, d, e, result)' in hook,
+              'the new-site branch logs every test call with the new-site text (0 included)')
+        check('if (IsNewSiteGate(lr)) {' in hook,
+              'OnGrappleGate routes the new-site gate through its own branch')
+        check('REX_HOOK_RAW(sub_8268C2E8) { wwe2k14::reversal_probe::OnDeciderInput(ctx, base); }' in hook,
+              'the decider hook is the flat entry sub_8268C2E8 (PE 0x826910E8, not a PE name)')
+        check('DeciderInputText(struct_ptr, d, a, d_move, a_move, stack_arg, r30, r28, r29, validity)' in hook,
+              'OnDeciderInput logs the entry inputs (struct, d/a moves, stack arg, r30/r28/r29, validity)')
+        check('PairBlockText(family, move_x, move_y, a, com_a, lr, ReadMoveId(a), ReadMoveId(b))' in hook,
+              'OnPairAssign logs the pair-block classification with the current moves')
+        check('if (family == PairBlockFamily::kNotCounter || family == PairBlockFamily::kNever) return;' in hook,
+              'the pair-block probe returns early only for non-counter and never-block pairs')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

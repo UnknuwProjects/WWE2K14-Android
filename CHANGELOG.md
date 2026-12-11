@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.1-beta.4] - 2026-12-12
+
+### Added
+
+- Auto Reverse, S137 verification and three probes (Session 144): a full offline read of the validity caller, function B, and the decider proves the validity flip cannot drive the counter pair — the decider never reads the test result or its stored form, and the pair is assigned before the validity phase runs, with no path back from the validity phase to the decider — so the S137 verdict (no flip) stands, but its mechanism was wrong: the §3 listing it quoted was shifted, and the `mr r30, r3` it relied on does not exist in the disc image. This beta therefore does not force anything new; it only watches, with three log-only probes. The decider-input probe (a new hook on the decider entry) logs the table-selection inputs every time the decider runs — the two wrestlers' current moves, the stack argument, the entry registers, and the stored validity result — so one phone match shows which input combination holds instead of countering. The pair-block probe classifies every counter pair by family (S143) and logs `pair block would skip`, `would keep`, or `unclassified`; the original pair assignment still runs, so the game plays exactly as before, and the classification only becomes a real skip in a later beta if the phone verdict allows it. The new-site probe logs every test call from the site at LR 0x8254EB44 and every gate call from its gate at LR 0x8254EB58, so one phone match shows whether that site ever fires at all. The grapple force, the CPU handler and counter-site blocks, the gate force, the validity probe, and the tip probe are unchanged. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the phone run decides whether the decider-input lines name the hold rule, whether every CPU leak is flagged would-skip with zero user pairs flagged, and whether the new site fires.
+
 ## [v0.7.1-beta.3] - 2026-12-11
 
 ### Added
