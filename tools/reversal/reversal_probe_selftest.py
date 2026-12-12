@@ -4,7 +4,9 @@
 
 Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
 (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
-sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 / sub_8254E608 / sub_82537280 in src/*.h, in src/reversal_probe.h; every hook calls the original;
+sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 / sub_8254E608 / sub_82537280 / sub_8254ABD8 in src/*.h, in
+src/reversal_probe.h; every hook calls the original except the pair-assign skip path (Session 147), whose guard is
+pinned instead; the dead decider-entry hook of beta.4 stays gone from the code and the manifest;
 situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
 """
 import os
@@ -65,15 +67,27 @@ PLANTS = [
     ('counter_blocked_text', r'"auto reverse blocked: a=" \+ Hex\(a\) \+ " \(cpu\) site 0x825D5F30 clock "',
      '"auto reverse blocked: a=" + Hex(a) + " (cpu) site 0x825D5F34 clock "'),
     # Session 144 (beta.4, the S137 verification + probe round): the new-site constants, the family-A
-    # set, the per-family would-skip decision, the decider-input line, and the pair-block line.
+    # set, the per-family would-skip decision, and the pair-block line.
     ('new_site', r'kNewSite = 0x8254EB44u;', 'kNewSite = 0x8254EB40u;'),
     ('pair_family_a', r'move_x == 595 \|\| move_x == 596 \|\| move_x == 207 \|\| move_x == 444 \|\| move_x == 457',
      'move_x == 594 || move_x == 596 || move_x == 207 || move_x == 444 || move_x == 457'),
     ('pair_block_skip_a', r'case PairBlockFamily::kFamilyA: return com_a != 0;',
      'case PairBlockFamily::kFamilyA: return com_a == 0;'),
-    ('decider_text', r'"decider input 8268C2E8: struct="', '"decider input 8268C2E8: struct=="'),
     ('newsite_text', r'"82655818 new site from "', '"82655818 new site frm "'),
     ('pair_block_text', r's = "pair block ";', 's = "pair bloc ";'),
+    # Session 147 (beta.5, the pair block for real + the check-B probe): the family-A additions from
+    # the beta.4 data, the family-B guard direction, the skipped line, the SKIPPED outcome, the
+    # summary segment, and the check-B sites + line.
+    ('pair_family_a_new', r'move_x == 208 \|\| move_x == 523 \|\| move_x == 524',
+     'move_x == 209 || move_x == 523 || move_x == 524'),
+    ('pair_block_skip_b', r'case PairBlockFamily::kFamilyB: return com_a == 0;',
+     'case PairBlockFamily::kFamilyB: return com_a != 0;'),
+    ('pair_block_skipped_text', r'"pair block skipped: "', '"pair block skiped: "'),
+    ('outcome_skipped_text', r'"82655818 handler outcome SKIPPED moves "', '"82655818 handler outcome SKIPEED moves "'),
+    ('probe_summary', r'"; check-b inputs " \+ std::to_string\(check_b_inputs_\)',
+     '"; check-b input " + std::to_string(check_b_inputs_)'),
+    ('check_b_site', r'kCheckBDeciderSite1 = 0x8268C454u;', 'kCheckBDeciderSite1 = 0x8268C450u;'),
+    ('check_b_text', r'"decider check-b from "', '"decider check-b frm "'),
 ]
 
 
@@ -137,7 +151,7 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8268C2E8'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
         check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 7, 'seven hooks total in reversal_probe.h')
@@ -150,9 +164,10 @@ def main():
               'OnMoveStart(ctx, base, __imp__sub_8253C080' not in hook,
               'no hook, extern or original uses the PE name sub_8253C080 (flat sub_82537280 only)')
         # the interaction-test hook calls the original by name; the three move-start hooks pass it to OnMoveStart, which calls it;
-        # the pair-assign hook calls the original by name inside OnPairAssign; the gate hook calls it by name inside OnGrappleGate;
-        # the decider hook calls it by name inside OnDeciderInput (last, after the log — the decider falls through, see there)
-        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8268C2E8'):
+        # the pair-assign hook calls the original by name inside OnPairAssign (exactly one call site — the Session 147
+        # skip path returns before it, and its guard is pinned below); the gate hook calls it by name inside
+        # OnGrappleGate; the check-B hook calls it by name inside OnCheckB (one call site, always reached)
+        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8254ABD8'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
         for fn in ('sub_825370C8', 'sub_82537040', 'sub_82537280'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
@@ -234,27 +249,45 @@ def main():
               'the validity branch feeds the call to the session (counters + first-seen + examples)')
         check(hook.count('NonzeroTestText(lr, a, b, c, d, e, result)') == 3,
               'the validity, counter-site and generic branches log a NONZERO every hit')
-        # Session 144 (beta.4, the S137 verification + probe round): the decider-input hook (a seventh
-        # hook, flat sub_8268C2E8, the decider entry — the first hook on a fall-through-only entry), the
-        # pair-block probe (log-only classification in OnPairAssign, the original still called first, no
-        # skip), and the new-site probe (its own test branch + its own gate branch, every hit). All three
-        # are log-only: the exactly-four-ctx.r3-assignments check above already proves no fifth force or
-        # block exists anywhere in the file, and the pair-block branch returns early only for pairs that
-        # are not counter pairs (after the original ran).
+        # Session 144 (beta.4) + Session 147 (beta.5): the new-site probe (its own test branch + its
+        # own gate branch, every hit), the check-B hook (flat sub_8254ABD8, filtered to the decider's
+        # two return addresses, log-only), and the pair block for real (OnPairAssign skips the
+        # original for a would-skip counter pair while AUTO REVERSE is on). The exactly-four-ctx.r3
+        # check above proves the skip needs no context write; the checks below pin the skip guard
+        # itself (would-skip decision AND toggle), the skipped log line, and the single original
+        # call site sitting after the skip branch. The beta.4 decider-entry hook is dead (session
+        # 064: the entry has no caller, execution arrives by fall-through) and must stay gone — from
+        # the hook, the core and the manifest — so it cannot creep back as a silent no-op.
         check('} else if (IsNewSite(lr)) {' in hook,
               'OnInteractionTest routes the new site through its own branch')
         check('NewSiteText(lr, a, b, c, d, e, result)' in hook,
               'the new-site branch logs every test call with the new-site text (0 included)')
         check('if (IsNewSiteGate(lr)) {' in hook,
               'OnGrappleGate routes the new-site gate through its own branch')
-        check('REX_HOOK_RAW(sub_8268C2E8) { wwe2k14::reversal_probe::OnDeciderInput(ctx, base); }' in hook,
-              'the decider hook is the flat entry sub_8268C2E8 (PE 0x826910E8, not a PE name)')
-        check('DeciderInputText(struct_ptr, d, a, d_move, a_move, stack_arg, r30, r28, r29, validity)' in hook,
-              'OnDeciderInput logs the entry inputs (struct, d/a moves, stack arg, r30/r28/r29, validity)')
+        check('REX_HOOK_RAW(sub_8254ABD8) { wwe2k14::reversal_probe::OnCheckB(ctx, base); }' in hook,
+              'the check-B hook is the flat entry sub_8254ABD8 (PE 0x8254F9D8, not a PE name)')
+        check('if (IsCheckBDeciderSite(lr)) {' in hook,
+              'OnCheckB logs only the decider\'s two check-B calls (LR filter)')
+        check('CheckBInputText(lr, struct_ptr, d, a, ReadMoveId(d), ReadMoveId(a), stack_arg, r30)' in hook,
+              'OnCheckB logs the decider inputs (struct, d/a moves, stack arg, r30)')
+        check('const bool classified = family != PairBlockFamily::kNotCounter && family != PairBlockFamily::kNever;' in hook,
+              'OnPairAssign classifies before deciding (never-block and non-counter pairs pass through)')
+        check('if (would_skip && cheats::g_auto_reverse.load(std::memory_order_acquire)) {' in hook,
+              'the pair skip sits in its guarded branch (would-skip decision and AUTO REVERSE on)')
+        check('PairBlockSkippedText(family, move_x, move_y, a, com_a, lr, ReadMoveId(a), ReadMoveId(b),' in hook,
+              'OnPairAssign logs every actual skip with the skipped text')
         check('PairBlockText(family, move_x, move_y, a, com_a, lr, ReadMoveId(a), ReadMoveId(b))' in hook,
-              'OnPairAssign logs the pair-block classification with the current moves')
-        check('if (family == PairBlockFamily::kNotCounter || family == PairBlockFamily::kNever) return;' in hook,
-              'the pair-block probe returns early only for non-counter and never-block pairs')
+              'OnPairAssign still logs the would-skip/would-keep classification when it does not skip')
+        check(hook.index('PairBlockSkippedText(') < hook.index('__imp__sub_824EEAB8(ctx, base);'),
+              'the skip branch returns before the pair-assign original call site')
+        core = read('src/reversal_probe_core.h')
+        manifest = read('wwe2k14_manifest.toml')
+        check('sub_8268C2E8' not in hook and 'sub_8268C2E8' not in core and '0x8268C2E8' not in manifest,
+              'the dead decider-entry hook stays gone (no hook, extern, constant or manifest entry)')
+        check('OnDeciderInput' not in hook and 'DeciderInputText' not in core,
+              'the dead decider-input code stays gone')
+        check(len(re.findall(r'^0x8254ABD8 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for check B (0x8254ABD8, the gate/starter precedent)')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

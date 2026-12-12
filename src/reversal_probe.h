@@ -1,4 +1,4 @@
-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): six hooks that name the game's reversal decision from
+// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): seven hooks that name the game's reversal decision from
 // a phone match. Included once, from src/situation_director.h, next to the OMG hook. With the AUTO REVERSE toggle off
 // (the default) every hook calls the original and only reads and logs; nothing is written to the game, so a match with
 // the probe plays exactly like a match without it. Each log fires only when a reversal is actually happening (the
@@ -93,10 +93,21 @@
 // proves the validity flip cannot drive the counter pair — the decider never reads the test result or
 // [struct+0x120], and the pair is assigned before the validity phase runs — so the S137 "flip impossible"
 // verdict stands with its mechanism corrected. Three log-only probes ride this beta and change nothing:
-// the decider-input probe (a seventh hook, sub_8268C2E8, the decider entry — the first hook on a
-// fall-through-only entry; see OnDeciderInput for the risk), the pair-block probe (log-only classification
-// in OnPairAssign, no skip yet), and the new-site probe (LR 0x8254EB44 test + LR 0x8254EB58 gate, every hit).
-// The handler/counter-site forces and blocks, the gate force, the validity probe and the tip probe are untouched.
+// the decider-input probe (a seventh hook on the decider entry — the first hook on a fall-through-only
+// entry; Session 145 proved it dead and Session 147 replaced it, below), the pair-block probe
+// (log-only classification in OnPairAssign, no skip yet), and the new-site probe (LR 0x8254EB44 test +
+// LR 0x8254EB58 gate, every hit). The handler/counter-site forces and blocks, the gate force, the
+// validity probe and the tip probe are untouched.
+//
+// Session 147 (beta.5, the pair block for real + the check-B probe): session 064 (beta.4) classified
+// every counter pair 1:1 — would-skip 8/8 CPU, would-keep 362/772 x11 = the forced user reversals —
+// so OnPairAssign now skips the assignment itself for a would-skip pair while AUTO REVERSE is on (the
+// original never runs; neither setter installs the counter pair), and logs each skip. With the toggle
+// off nothing is skipped and the would-skip/would-keep lines keep recording. The dead decider-entry
+// hook is removed (0 callers; execution arrives by fall-through) and the decider-input probe moves to
+// check B (flat sub_8254ABD8), which the decider calls twice — filtered to its two return addresses,
+// log-only, the original always called. 208/523/524 join family A from the beta.4 data; 172 stays
+// unclassified. The full proof is AUTO-REVERSE-ROUND22-REPORT.md (scratch).
 //
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
@@ -121,7 +132,7 @@ REX_EXTERN(__imp__sub_824EEAB8);  // assign a paired move: (first char, second c
 REX_EXTERN(__imp__sub_825A0B50);  // Session 118: human (0) or CPU (nonzero) for a char (char) -> COM word; already emitted, no CONFIG entry
 REX_EXTERN(__imp__sub_8254E608);  // Session 120: the grapple reversal gate: (partner char) -> 0 / 1; the dispatcher asks it before assigning 362/772
 REX_EXTERN(__imp__sub_82537280);  // Session 124: the third move starter: (char, target, move in r5, variant in r6, flag in r7) -> the move; 56 direct bl callers. Session 125: the name is the FLAT address — codegen names functions flat (PE 0x8253C080); the PE name defined no symbol and run #42 failed to link on it.
-REX_EXTERN(__imp__sub_8268C2E8);  // Session 144: the reversal decider's entry (flat; PE 0x826910E8, a .pdata start, reached by fall-through) — the decider-input probe reads its entry inputs and calls it last.
+REX_EXTERN(__imp__sub_8254ABD8);  // Session 147: check B (flat; PE 0x8254F9D8), called twice by the decider — the decider-input probe v2 reads its inputs at the decider's two return addresses and always calls the original.
 
 namespace wwe2k14::reversal_probe {
 
@@ -312,60 +323,84 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
   }
 }
 
-// Session 144 (beta.4, the decider-input probe): the decider entry (flat sub_8268C2E8, PE 0x826910E8,
-// a .pdata start reached by fall-through from the function PE 0x82690FD8-0x826910E8). Log-only: the hook
-// captures the entry inputs (the struct, the two wrestlers, their current moves the way the decider reads
-// them, the stack arg [sp+144], r30/r28/r29 at entry, [struct+0x120]) and logs them, then calls the original.
-// The inputs are captured AND logged BEFORE the original: the decider's body falls through to the pair-select
-// phase (it has no `blr` of its own), so the entry values are the ones that decide, and the log must not
-// depend on the original returning to the hook. The check A/B results and the (r28, r29) selection are
-// computed inside the decider and are deterministic functions of these inputs, so the log reproduces the
-// decision offline; the pair line after it is the outcome. First-seen announce once per process
-// (ProbeSession::DeciderAnnounce). RISK (S144): this is the first hook on a fall-through-only entry (no
-// direct `bl` caller, no prologue of its own). The address is a .pdata start, so codegen emits its thunk
-// (no manifest split — unlike the 0x825DB0C0 state-match failure, which listed an interior address), and
-// the manifest lists it as well; CI link proves the symbol exists, and the phone run proves the hook fires.
-// If the decider-input lines never appear, the hook did not fire and the pair-block lines (which carry the
-// current moves for counter pairs) carry the round.
-inline void OnDeciderInput(PPCContext& ctx, uint8_t* base) {
-  const uint32_t struct_ptr = uint32_t(ctx.r31.u64);
-  const uint32_t r30 = uint32_t(ctx.r30.u64), r28 = uint32_t(ctx.r28.u64), r29 = uint32_t(ctx.r29.u64);
-  const uint32_t stack_arg = ReadU32(uint32_t(ctx.r1.u64) + 144);
-  const uint32_t d = ReadU32(struct_ptr + 0x100), a = ReadU32(struct_ptr + 0x110);
-  const uint32_t validity = ReadU32(struct_ptr + 0x120);
-  const uint32_t d_move = ReadMoveId(d), a_move = ReadMoveId(a);
-  if (const std::string announced = Session().DeciderAnnounce(); !announced.empty())
-    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
-  REXLOG_INFO("[wwe2k14][reversal-probe] {}",
-              DeciderInputText(struct_ptr, d, a, d_move, a_move, stack_arg, r30, r28, r29, validity));
-  Session().DeciderInputNote();
-  __imp__sub_8268C2E8(ctx, base);  // the original last (see the note above)
+// Session 147 (beta.5, the decider-input probe v2): the beta.4 hook sat on the decider entry itself
+// and session 064 proved it never fires — the entry has no caller at all, execution arrives by
+// fall-through inside the evaluator body (S145 census of the whole .text). This hook sits on check B
+// instead (flat sub_8254ABD8, PE 0x8254F9D8): a real entry with its own prologue and 5 direct `bl`
+// callers, two of them the decider's (return addresses flat 0x8268C454 / 0x8268C484, verified from
+// the disc image). Only the decider's two calls are logged; the other three callers pass straight
+// through. At those calls r31 is the struct, r30 the table base, and d/a are [struct+0x100] /
+// [struct+0x110] (the loads right before each `bl`); the inputs are captured and logged BEFORE the
+// original runs, and the original always runs — log-only, so the game plays exactly as before. The
+// pair line after it is the outcome. First-seen announce once per process
+// (ProbeSession::CheckBAnnounce).
+inline void OnCheckB(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  if (IsCheckBDeciderSite(lr)) {
+    const uint32_t struct_ptr = uint32_t(ctx.r31.u64);
+    const uint32_t r30 = uint32_t(ctx.r30.u64);
+    const uint32_t stack_arg = ReadU32(uint32_t(ctx.r1.u64) + 144);
+    const uint32_t d = ReadU32(struct_ptr + 0x100), a = ReadU32(struct_ptr + 0x110);
+    ProbeSession& s = Session();
+    if (const std::string summary = s.CheckBoundary(ReadU32(kMatchClock)); !summary.empty())
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+    if (const std::string announced = s.CheckBAnnounce(); !announced.empty())
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                CheckBInputText(lr, struct_ptr, d, a, ReadMoveId(d), ReadMoveId(a), stack_arg, r30));
+    s.CheckBNote();
+  }
+  __imp__sub_8254ABD8(ctx, base);  // the original always runs; this probe only reads and logs
 }
 
 inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
   const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64), move_x = uint32_t(ctx.r5.u64),
                  move_y = uint32_t(ctx.r6.u64), lr = uint32_t(ctx.lr);
+  // Session 147 (beta.5, the pair block for real): session 064 (beta.4) classified every counter
+  // pair 1:1 with its pair assign — would-skip 8/8 CPU, would-keep 362/772 x11 = the 11 forced user
+  // reversals, no classification gap (S145) — so a would-skip pair is now actually skipped while
+  // AUTO REVERSE is on: the original never runs, neither setter installs the counter pair, and both
+  // wrestlers stay in their current interaction move. Each skip is logged (pair block skipped, with
+  // the match clock, so the game re-installing the same pair shows as repeated skips) and there is
+  // no pair-assign line for a skipped pair, because none was assigned. With the toggle off nothing
+  // is skipped and the would-skip / would-keep / unclassified lines keep recording exactly as in
+  // beta.4. The human/CPU reading is taken before the original (the skip decision needs it; the
+  // pair assignment does not write the COM word) and only for classified counter pairs, through the
+  // game's own predicate and the Caller save/restore, exactly like the handler and counter-site
+  // blocks. Family A (reverser-first) skips a CPU first char; family B (attacker-first) skips a
+  // HUMAN first char (its reverser is CPU). The lock/hold 772/772 and the dispatcher 323/772 are
+  // never blocked and get no line; neither do pairs whose second move is not 772. No ctx write is
+  // needed on the skip path: the pair assignment's return value is incidental (the second setter's
+  // r3) and its callers ignore it (handler, decider pair-select and strike fragment all overwrite
+  // r3 before reading it — verified from the disc image), and caller-saved registers simply keep
+  // their entry values, which compiled callers cannot rely on either way.
+  const PairBlockFamily family = ClassifyPair(move_x, move_y);
+  const bool classified = family != PairBlockFamily::kNotCounter && family != PairBlockFamily::kNever;
+  uint32_t com_a = 0;
+  bool would_skip = false;
+  if (classified) {
+    scene_director::Caller call(ctx, base);
+    com_a = call(__imp__sub_825A0B50, {a});
+    would_skip = PairBlockWouldSkip(family, com_a);
+    if (would_skip && cheats::g_auto_reverse.load(std::memory_order_acquire)) {
+      Session().PairBlockSkippedNote();
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                  PairBlockSkippedText(family, move_x, move_y, a, com_a, lr, ReadMoveId(a), ReadMoveId(b),
+                                       ReadU32(kMatchClock)));
+      if (const std::string outcome = Session().PairAssignSkipped(move_x, move_y, lr); !outcome.empty())
+        REXLOG_INFO("[wwe2k14][reversal-probe] {}", outcome);
+      return;  // the original never runs: the counter pair is not installed
+    }
+  }
   __imp__sub_824EEAB8(ctx, base);
   REXLOG_INFO("[wwe2k14][reversal-probe] {}", PairAssignText(a, b, move_x, move_y, lr));
   if (const std::string outcome = Session().PairAssign(move_x, move_y, lr); !outcome.empty())
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", outcome);
-  // Session 144 (beta.4, the pair-block probe, LOG-ONLY): every counter pair is classified by family
-  // (S143) and logged would-skip / would-keep / unclassified — the original above already ran, so the
-  // game plays exactly as before; beta.5 turns this same classification into a real skip only if the
-  // phone verdict allows it (all CPU leaks would-skip, 0 user pairs would-skip, no new family). The
-  // human/CPU reading is taken only for counter pairs (one game call per counter pair, not per pair
-  // assign), through the game's own predicate and the Caller save/restore, exactly like the handler and
-  // counter-site blocks; the current moves are the decider's inputs for this pair. Family A
-  // (reverser-first) would skip a CPU first char; family B (attacker-first) would skip a HUMAN first
-  // char (its reverser is CPU). The lock/hold 772/772 and the dispatcher 323/772 are never blocked and
-  // get no line; neither do pairs whose second move is not 772.
-  const PairBlockFamily family = ClassifyPair(move_x, move_y);
-  if (family == PairBlockFamily::kNotCounter || family == PairBlockFamily::kNever) return;
-  scene_director::Caller call(ctx, base);
-  const uint32_t com_a = call(__imp__sub_825A0B50, {a});
-  const bool would_skip = PairBlockWouldSkip(family, com_a);
-  Session().PairBlockNote(family, would_skip);
-  REXLOG_INFO("[wwe2k14][reversal-probe] {}", PairBlockText(family, move_x, move_y, a, com_a, lr, ReadMoveId(a), ReadMoveId(b)));
+  if (classified) {
+    Session().PairBlockNote(family, would_skip);
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                PairBlockText(family, move_x, move_y, a, com_a, lr, ReadMoveId(a), ReadMoveId(b)));
+  }
 }
 
 inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*), const char* fn, bool has_variant) {
@@ -462,11 +497,13 @@ inline void OnGrappleGate(PPCContext& ctx, uint8_t* base) {
 
 // ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs, except the two guarded
 // forces — Session 119 in OnInteractionTest and Session 120 in OnGrappleGate — which flip a 0 to a 1 for a human
-// reverser with the toggle on).
+// reverser with the toggle on, the two Session 137 blocks, which flip a 1 to a 0 for a CPU reverser, and the
+// Session 147 pair skip in OnPairAssign, which does not call the original for a would-skip counter pair while
+// the toggle is on).
 REX_HOOK_RAW(sub_82655818) { wwe2k14::reversal_probe::OnInteractionTest(ctx, base); }
 REX_HOOK_RAW(sub_825370C8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_825370C8, "825370C8", false); }
 REX_HOOK_RAW(sub_82537040) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537040, "82537040", true); }
 REX_HOOK_RAW(sub_824EEAB8) { wwe2k14::reversal_probe::OnPairAssign(ctx, base); }
 REX_HOOK_RAW(sub_8254E608) { wwe2k14::reversal_probe::OnGrappleGate(ctx, base); }
 REX_HOOK_RAW(sub_82537280) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537280, "82537280", true); }
-REX_HOOK_RAW(sub_8268C2E8) { wwe2k14::reversal_probe::OnDeciderInput(ctx, base); }
+REX_HOOK_RAW(sub_8254ABD8) { wwe2k14::reversal_probe::OnCheckB(ctx, base); }

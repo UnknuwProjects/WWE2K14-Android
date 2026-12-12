@@ -6,6 +6,9 @@
 // Session 74: the controls' places come from touch_layout.txt in the WWE 2K14 folder (TouchPad.layoutText), and
 // startEdit() lets the player drag them (in a game: Back -> MOVE TOUCH CONTROLS; from the launcher: TouchEditActivity,
 // where the view is standalone: always shown, no game to send the pad to). DONE writes the file, CANCEL leaves it.
+//
+// S146 (the button editor): the editor itself - the selected control's panel, pinch, per-control opacity / shown /
+// sticky / snap - all lives in TouchPad; this view only hands it the touches and the Canvas as before.
 package com.unknuw.wwe2k14.unofficial;
 
 import android.content.Context;
@@ -338,11 +341,12 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         if (hold) sendPad();  // a neutral state
         // S114 PADVIS: the corner icon (only where the controls could show at all: not with a real controller, not over the music picker, not
         // while editing), clear of the controls while they are drawn; and the game library told whether they are on the screen.
+        // S146: a hidden control's place is free for the icon and the gear (shownBoxes).
         if (toggle != null)
-            toggle.update(base && !pad.editing() && !pickerUp && !panelUp && (vis & PadToggle.ICON) != 0, shown && !portrait ? pad.boxes() : null);
+            toggle.update(base && !pad.editing() && !pickerUp && !panelUp && (vis & PadToggle.ICON) != 0, shown && !portrait ? pad.shownBoxes() : null);
         // v0.6.0: the settings gear (always there in a game, open or not: it is the close control too). Its place
         // follows the controls' boxes, the corner icon's rule.
-        if (gear != null) gear.update(shown && !portrait ? pad.boxes() : null, panelUp);
+        if (gear != null) gear.update(shown && !portrait ? pad.shownBoxes() : null, panelUp);
         if (!standalone) PadToggle.padOnScreen(shown && !portrait);
     }
 
@@ -519,6 +523,10 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             paint.setTextSize(size);
             Paint.FontMetrics m = paint.getFontMetrics();
             canvas.drawText(s, cx, cy - (m.ascent + m.descent) / 2, paint);
+        }
+        @Override public float textWidth(String s, float size) {
+            paint.setTextSize(size);
+            return paint.measureText(s);
         }
     }
 

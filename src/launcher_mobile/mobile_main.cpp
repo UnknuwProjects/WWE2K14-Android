@@ -1766,7 +1766,8 @@ class App {
                  "pojok membawanya kembali. Mati: kontrol sentuh tampil di menu juga")))
       Save();
     // Session 74 (players asked for it): drag the controls to new places (TouchEditActivity saves the file; in a game,
-    // Back -> MOVE TOUCH CONTROLS does the same).
+    // Back -> MOVE TOUCH CONTROLS does the same). S146: the editor is the PES-style one (TouchPad): tap a control for
+    // its panel (size, opacity, shown, sticky, snap), pinch to resize, reset this / reset all at the top right.
     GroupTitle(T("POSITIONS", "POSISI"));
     if (Button(T("MOVE THE CONTROLS", "PINDAHKAN KONTROL"))) platform::EditTouchLayout(s_.touch_size, s_.touch_opacity, s_.touch_button_style);
     if (touch_layout_saved_ && Button(T("PUT THE CONTROLS BACK", "KEMBALIKAN KONTROL"))) {
@@ -1774,11 +1775,12 @@ class App {
       fs::remove(TouchLayoutPath(), ec);
       ReadTouchLayout();
     }
-    Note(T("Drag a control to where your thumb wants it (A B X Y move together); tap a control and slide the bar above it "
-           "to change its own size. Then DONE. In a game, Back opens the same editor (MOVE TOUCH CONTROLS).",
-           "Seret kontrol ke tempat yang diinginkan jempolmu (A B X Y bergerak bersama); ketuk kontrol lalu geser bar di atasnya "
-           "untuk mengubah ukurannya sendiri. Lalu DONE. "
-           "Di dalam game, Back membuka editor yang sama (MOVE TOUCH CONTROLS)."));
+    Note(T("Touch a control to select it, then set its size and opacity and whether it is shown, sticky or snapping "
+           "in the panel below. Drag to move it, pinch to resize it. Then DONE. In a game, Back opens the same editor "
+           "(MOVE TOUCH CONTROLS).",
+           "Sentuh sebuah kontrol untuk memilihnya, lalu atur ukuran dan opasitasnya serta apakah ia ditampilkan, "
+           "tetap tertekan, atau snap di panel bawah. Seret untuk memindahkannya, cubit untuk mengubah ukurannya. "
+           "Lalu SELESAI. Di dalam game, Back membuka editor yang sama (MOVE TOUCH CONTROLS)."));
     Note(T("A layout drawn over the game: sticks, d-pad, face buttons, bumpers, triggers, stick clicks, and Start / "
            "View at the top centre. BUTTON STYLE above picks Xbox letters or PlayStation shapes. A connected controller hides it (automatic).",
            "Layout yang digambar di atas game: stick, d-pad, tombol muka, bumper, trigger, klik stick, dan Start / "

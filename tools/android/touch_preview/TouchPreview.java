@@ -45,6 +45,10 @@ public class TouchPreview {
             FontMetrics m = g.getFontMetrics();
             g.drawString(s, cx - m.stringWidth(s) / 2f, cy + (m.getAscent() - m.getDescent()) / 2f);
         }
+        public float textWidth(String s, float size) {
+            g.setFont(new Font("SansSerif", Font.BOLD, Math.round(size)));
+            return g.getFontMetrics().stringWidth(s);
+        }
     }
 
     static int failures = 0;
@@ -100,17 +104,23 @@ public class TouchPreview {
             }
             check("size " + sz + "% (used " + t.sizeUsed() + "%): no controls overlap" + (clash != null ? " (" + clash + ")" : ""), clash == null);
             check("size " + sz + "%: all on the screen" + (off != null ? " (" + off + " off)" : ""), off == null);
-            // Session 74: the edit mode's buttons clear of every control in the default layout.
+            // S146: the editor's action row (top right) clear of every control in the default layout, except the
+            // top-centre VIEW / START pills' corner (PES's row covers START the same way); their centres stay tappable.
             String under = null;
-            for (int k = TouchPad.EDIT_DONE; k <= TouchPad.EDIT_CANCEL; k++) {
-                float[] c = t.editButtonCentre(k);
-                float hw = 0.1f * t.unit(), hh = 0.05f * t.unit();
+            for (int k : new int[] {TouchPad.EDIT_RESET_THIS, TouchPad.EDIT_RESET_ALL, TouchPad.EDIT_CANCEL,
+                    TouchPad.EDIT_DONE}) {
+                float[] r = t.editButtonBox(k);
                 for (Object[] o : b) {
                     float[] q = (float[]) o[1];
-                    if (c[0] - hw < q[2] && q[0] < c[0] + hw && c[1] - hh < q[3] && q[1] < c[1] + hh) under = (String) o[0];
+                    boolean hit = r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3];
+                    if (hit && !o[0].equals("VIEW") && !o[0].equals("START")) under = (String) o[0];
+                }
+                for (int id : new int[] {TouchPad.BACK, TouchPad.START}) {
+                    float[] c = t.centre(id);
+                    if (c[0] >= r[0] && c[0] <= r[2] && c[1] >= r[1] && c[1] <= r[3]) under = "centre " + id;
                 }
             }
-            check("size " + sz + "%: the edit buttons clear of the controls" + (under != null ? " (" + under + ")" : ""), under == null);
+            check("size " + sz + "%: the action row clear of the controls" + (under != null ? " (" + under + ")" : ""), under == null);
         }
 
         // Made-up touches at the controls' own spots (from the layout).
@@ -141,7 +151,8 @@ public class TouchPreview {
         e.editMove(0, a0[0] - 0.2f * H, a0[1] - 0.1f * H);
         float[] a1 = e.centre(TouchPad.A), y1 = e.centre(TouchPad.Y);
         check("edit: dragging A moves it", Math.abs(a1[0] - (a0[0] - 0.2f * H)) < 1 && Math.abs(a1[1] - (a0[1] - 0.1f * H)) < 1);
-        check("edit: Y moves with A", Math.abs((y1[0] - y0[0]) - (a1[0] - a0[0])) < 1 && Math.abs((y1[1] - y0[1]) - (a1[1] - a0[1])) < 1);
+        check("edit: Y stays put (S146: the face buttons move on their own)",
+                Math.abs(y1[0] - y0[0]) < 1 && Math.abs(y1[1] - y0[1]) < 1);
         check("edit: lifting the finger is no button", e.editUp(0, a1[0], a1[1]) == TouchPad.EDIT_NONE);
         e.editDown(1, ls0[0], ls0[1]);
         e.editMove(1, ls0[0] - 5f * H, ls0[1] + 5f * H);  // far past the bottom-left corner
@@ -161,8 +172,8 @@ public class TouchPreview {
         e.endEdit(true);
         String text = e.layoutText();
         System.out.print(text);
-        check("edit: the layout text names only the moved controls", text.contains("\nA ") && text.contains("\nY ")
-                && text.contains("\nLSTICK ") && !text.contains("DPAD"));
+        check("edit: the layout text names only the moved controls", text.contains("\nA ")
+                && text.contains("\nLSTICK ") && !text.contains("\nY ") && !text.contains("DPAD"));
 
         // The text in a fresh pad (the game's start) gives the same places; touches land on the moved controls.
         TouchPad g = new TouchPad();
@@ -185,7 +196,7 @@ public class TouchPreview {
         check("saved layout on a 1.1:1 screen: all on the screen" + (offFold != null ? " (" + offFold + " off)" : ""), offFold == null);
         check("broken layout text is skipped", setAndCheck("garbage\nA x y\nZZ 1 1\nA NaN 0\n", w, h, size, opacity, a0));
 
-        // CANCEL puts back the places from before editing; RESET the defaults.
+        // CANCEL puts back the places from before editing; RESET ALL the defaults.
         g.startEdit();
         float[] gl = g.centre(TouchPad.L3);
         g.editDown(0, gl[0], gl[1]);
@@ -199,31 +210,35 @@ public class TouchPreview {
         check("edit: CANCEL put L3 back", Math.abs(g.centre(TouchPad.L3)[0] - gl[0]) < 1 && Math.abs(g.centre(TouchPad.L3)[1] - gl[1]) < 1
                 && Math.abs(g.centre(TouchPad.LSTICK)[0] - ls1[0]) < 1);
         g.startEdit();
-        float[] reset = g.editButtonCentre(TouchPad.EDIT_RESET);
+        float[] reset = g.editButtonCentre(TouchPad.EDIT_RESET_ALL);
         g.editDown(0, reset[0], reset[1]);
-        check("edit: RESET", g.editUp(0, reset[0], reset[1]) == TouchPad.EDIT_RESET && !g.moved()
+        check("edit: RESET ALL", g.editUp(0, reset[0], reset[1]) == TouchPad.EDIT_RESET_ALL && !g.moved()
                 && g.centre(TouchPad.A)[0] == a0[0] && g.centre(TouchPad.LSTICK)[0] == ls0[0]);
-        float[] rs = g.editButtonCentre(TouchPad.EDIT_RESET);
+        float[] rs = g.editButtonCentre(TouchPad.EDIT_RESET_ALL);
         g.editDown(0, rs[0], rs[1]);
         check("edit: a finger that slides off a button taps nothing", g.editUp(0, rs[0], rs[1] + 0.3f * H) == TouchPad.EDIT_NONE);
-        // L3 dropped wholly under RESET is still picked up (controls before buttons).
+        // L3 dropped under RESET ALL is still picked up (a drag is the control, a tap is the button). It stops at the
+        // screen's edge, so its centre sits inside the button rather than on the button's centre.
         float[] l3 = g.centre(TouchPad.L3);
         g.editDown(0, l3[0], l3[1]);
         g.editMove(0, rs[0], rs[1]);
         g.editUp(0, rs[0], rs[1]);
-        check("edit: L3 under RESET", Math.abs(g.centre(TouchPad.L3)[0] - rs[0]) < 1 && Math.abs(g.centre(TouchPad.L3)[1] - rs[1]) < 1);
+        float[] rsBox = g.editButtonBox(TouchPad.EDIT_RESET_ALL);
+        float[] l3Under = g.centre(TouchPad.L3);
+        check("edit: L3 under RESET ALL", l3Under[0] >= rsBox[0] && l3Under[0] <= rsBox[2]
+                && l3Under[1] >= rsBox[1] && l3Under[1] <= rsBox[3]);
         g.editDown(0, rs[0], rs[1]);
-        check("edit: a press there drags L3, not RESET", g.editMove(0, l3[0], l3[1]) && g.editUp(0, l3[0], l3[1]) == TouchPad.EDIT_NONE
+        check("edit: a press there drags L3, not RESET ALL", g.editMove(0, l3[0], l3[1]) && g.editUp(0, l3[0], l3[1]) == TouchPad.EDIT_NONE
                 && Math.abs(g.centre(TouchPad.L3)[0] - l3[0]) < 1);
         g.editDown(0, l3[0], l3[1]);
         g.editMove(0, rs[0], rs[1]);
         g.editUp(0, rs[0], rs[1]);
         g.editDown(0, rs[0], rs[1]);
         g.editMove(0, rs[0] + 2, rs[1] + 2);  // a tap's small wobble
-        check("edit: a tap on L3 lying on RESET is RESET", g.editUp(0, rs[0] + 2, rs[1] + 2) == TouchPad.EDIT_RESET
+        check("edit: a tap on L3 lying on RESET ALL is RESET ALL", g.editUp(0, rs[0] + 2, rs[1] + 2) == TouchPad.EDIT_RESET_ALL
                 && Math.abs(g.centre(TouchPad.L3)[0] - l3[0]) < 1);
         g.endEdit(true);
-        check("edit: after RESET + DONE nothing is moved", !g.moved() && g.layoutText().equals("wwe2k14 touch layout 1\n"));
+        check("edit: after RESET ALL + DONE nothing is moved", !g.moved() && g.layoutText().equals("wwe2k14 touch layout 1\n"));
         System.out.println(failures == 0 ? "all checks passed" : failures + " check(s) failed");
         System.exit(failures == 0 ? 0 : 1);
     }
