@@ -332,15 +332,39 @@ int main() {
             "decider check-b from 0x8268C454: struct=0x11111111 d=0x45577710 a=0x456BAF10 d_move=42071 a_move=809 "
             "stack=0x22222222 r30=0x33333333",
         "the check-B line (caller, d/a moves, stack arg, table base)");
-  Check(Has(CheckBAnnounceText(), "S147") && Has(CheckBAnnounceText(), "decider check-b probe on"),
-        "the check-B first-seen announce names the round");
+  Check(Has(CheckBAnnounceText(), "S150") && Has(CheckBAnnounceText(), "decider check-b probe on") &&
+            Has(CheckBAnnounceText(), "before the decider filter"),
+        "the check-B announce names the round and the liveness-before-filter rule (S150)");
+  Check(CheckBFirstSeenText(0x824EEF80u) == "decider check-b first seen from 0x824EEF80",
+        "the check-B first-seen line names the caller (any caller, not only the decider's)");
+  // Session 150: the tail-check probe — the point every decider path passes (table selection and both
+  // bypass branches join before it), so its line carries the final r28/r29 and the result.
+  Check(kTailCheckEntry == 0x825305A0u, "the tail-check is flat sub_825305A0 (PE 0x825353A0)");
+  Check(IsTailCheckDeciderSite(0x8268C504u) && !IsTailCheckDeciderSite(0x82657B20u) &&
+            !IsTailCheckDeciderSite(0x8267E084u) && !IsTailCheckDeciderSite(0x8268A410u) &&
+            !IsTailCheckDeciderSite(0x8268AD28u) && !IsTailCheckDeciderSite(0x8268C454u),
+        "only the decider's tail-check return address passes the filter (not the other four callers)");
+  Check(TailCheckText(0x8268C504u, 0x11111111u, 0x45577710u, 0x456BAF10u, 809, 809, 809, 0, 0x22222222u,
+                      0x33333333u, 1) ==
+            "decider tail-check from 0x8268C504: struct=0x11111111 d=0x45577710 a=0x456BAF10 d_move=809 "
+            "a_move=809 r28=809 r29=0 stack=0x22222222 r30=0x33333333 -> 1",
+        "the tail-check line (caller, d/a moves, final r28/r29, stack arg, table base, result)");
+  Check(Has(TailCheckText(0x8268C504u, 0x11111111u, 0x45577710u, 0x456BAF10u, 809, 809, 809, 0, 0x22222222u,
+                          0x33333333u, 0),
+            "-> 0"),
+        "the tail-check line shows a 0 result too (the decider refused before the pair)");
+  Check(Has(TailCheckAnnounceText(), "S150") && Has(TailCheckAnnounceText(), "decider tail-check probe on") &&
+            Has(TailCheckAnnounceText(), "before the filter"),
+        "the tail-check announce names the round and the liveness-before-filter rule");
+  Check(TailCheckFirstSeenText(0x82657B20u) == "decider tail-check first seen from 0x82657B20",
+        "the tail-check first-seen line names the caller (any caller, not only the decider's)");
   // The pair-block families (S143): family A is reverser-first (decider + strike fragments), family B is
   // attacker-first (handler path). The lock/hold and the dispatcher grapple pair are never blocked; any
   // other X/772 pair is unclassified; a pair whose second move is not 772 is not a counter pair at all.
   Check(ClassifyPair(595, 772) == PairBlockFamily::kFamilyA && ClassifyPair(596, 772) == PairBlockFamily::kFamilyA &&
             ClassifyPair(207, 772) == PairBlockFamily::kFamilyA && ClassifyPair(444, 772) == PairBlockFamily::kFamilyA &&
-            ClassifyPair(457, 772) == PairBlockFamily::kFamilyA,
-        "family A: 595, 596, 207, 444, 457 over 772");
+            ClassifyPair(451, 772) == PairBlockFamily::kFamilyA && ClassifyPair(457, 772) == PairBlockFamily::kFamilyA,
+        "family A: 595, 596, 207, 444, 451, 457 over 772 (451 = the 444/457 strike switch, S150)");
   Check(ClassifyPair(208, 772) == PairBlockFamily::kFamilyA && ClassifyPair(523, 772) == PairBlockFamily::kFamilyA &&
             ClassifyPair(524, 772) == PairBlockFamily::kFamilyA,
         "family A, classified from the beta.4 phone data: 208, 523, 524 over 772");
@@ -394,21 +418,26 @@ int main() {
   ProbeSession s147;
   s147.Announce();
   s147.CheckBoundary(100);
-  Check(Has(s147.CheckBAnnounce(), "S147") && s147.CheckBAnnounce().empty(), "the check-B announce fires once");
+  Check(Has(s147.CheckBAnnounce(), "S150") && s147.CheckBAnnounce().empty(), "the check-B announce fires once");
+  Check(Has(s147.TailCheckAnnounce(), "S150") && s147.TailCheckAnnounce().empty(),
+        "the tail-check announce fires once");
   s147.CheckBNote();
   s147.CheckBNote();
+  s147.TailCheckNote();
   s147.NewSiteNote();
   s147.PairBlockNote(PairBlockFamily::kFamilyA, true);
   s147.PairBlockNote(PairBlockFamily::kFamilyA, false);
   s147.PairBlockNote(PairBlockFamily::kFamilyB, true);
   s147.PairBlockNote(PairBlockFamily::kUnclassified, false);
   s147.PairBlockSkippedNote();
-  Check(s147.check_b_inputs() == 2 && s147.new_site() == 1 && s147.pair_would_skip() == 2 &&
+  Check(s147.check_b_inputs() == 2 && s147.tail_check_inputs() == 1 && s147.new_site() == 1 &&
+            s147.pair_would_skip() == 2 &&
             s147.pair_would_keep() == 1 && s147.pair_unclassified() == 1 && s147.pair_skipped() == 1,
         "the S147 counters (2 check-B inputs, 1 new site, 2 would-skip, 1 would-keep, 1 unclassified, 1 skipped)");
   Check(Has(s147.Summary(), "pair block would-skip 2, would-keep 1, unclassified 1, skipped 1") &&
-            Has(s147.Summary(), "check-b inputs 2") && Has(s147.Summary(), "new site 1"),
-        "the summary carries the S147 segment");
+            Has(s147.Summary(), "check-b inputs 2") && Has(s147.Summary(), "tail-check inputs 1") &&
+            Has(s147.Summary(), "new site 1"),
+        "the summary carries the S147 segment plus the S150 tail-check count");
   const HandlerEvent k1{0x45577710u, 0x456BAF10u, 1, 1, 0, 1, 0, 0x00, true, 0, 0, 0, 4000};
   Check(Has(s147.HandlerCall(k1), "-> 1"), "the skipped-outcome session: the NONZERO is logged");
   Check(s147.PairAssignSkipped(362, 772, 0x82551894u) ==

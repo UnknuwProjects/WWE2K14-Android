@@ -4,7 +4,8 @@
 
 Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
 (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
-sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 / sub_8254E608 / sub_82537280 / sub_8254ABD8 in src/*.h, in
+sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 / sub_8254E608 / sub_82537280 / sub_8254ABD8 /
+sub_825305A0 in src/*.h, in
 src/reversal_probe.h; every hook calls the original except the pair-assign skip path (Session 147), whose guard is
 pinned instead; the dead decider-entry hook of beta.4 stays gone from the code and the manifest;
 situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
@@ -69,8 +70,8 @@ PLANTS = [
     # Session 144 (beta.4, the S137 verification + probe round): the new-site constants, the family-A
     # set, the per-family would-skip decision, and the pair-block line.
     ('new_site', r'kNewSite = 0x8254EB44u;', 'kNewSite = 0x8254EB40u;'),
-    ('pair_family_a', r'move_x == 595 \|\| move_x == 596 \|\| move_x == 207 \|\| move_x == 444 \|\| move_x == 457',
-     'move_x == 594 || move_x == 596 || move_x == 207 || move_x == 444 || move_x == 457'),
+    ('pair_family_a', r'move_x == 595 \|\| move_x == 596 \|\| move_x == 207 \|\| move_x == 444 \|\| move_x == 451 \|\| move_x == 457',
+     'move_x == 594 || move_x == 596 || move_x == 207 || move_x == 444 || move_x == 451 || move_x == 457'),
     ('pair_block_skip_a', r'case PairBlockFamily::kFamilyA: return com_a != 0;',
      'case PairBlockFamily::kFamilyA: return com_a == 0;'),
     ('newsite_text', r'"82655818 new site from "', '"82655818 new site frm "'),
@@ -88,6 +89,13 @@ PLANTS = [
      '"; check-b input " + std::to_string(check_b_inputs_)'),
     ('check_b_site', r'kCheckBDeciderSite1 = 0x8268C454u;', 'kCheckBDeciderSite1 = 0x8268C450u;'),
     ('check_b_text', r'"decider check-b from "', '"decider check-b frm "'),
+    # Session 150 (the beta.6 silence): 451 joins family A, the tail-check site + line, and the
+    # summary segment that counts it.
+    ('pair_family_a_451', r'move_x == 444 \|\| move_x == 451', 'move_x == 444 || move_x == 452'),
+    ('tail_check_site', r'kTailCheckDeciderSite = 0x8268C504u;', 'kTailCheckDeciderSite = 0x8268C500u;'),
+    ('tail_check_text', r'"decider tail-check from "', '"decider tail-check frm "'),
+    ('tail_check_summary', r'"; tail-check inputs " \+ std::to_string\(tail_check_inputs_\)',
+     '"; tail-check input " + std::to_string(tail_check_inputs_)'),
 ]
 
 
@@ -151,10 +159,10 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8', 'sub_825305A0'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 7, 'seven hooks total in reversal_probe.h')
+        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 8, 'eight hooks total in reversal_probe.h')
         # Session 125: hook names are the FLAT addresses codegen emits under — the third starter was first
         # hooked under its PE name (sub_8253C080) and run #42 failed to link on __imp__sub_8253C080, which
         # no codegen defines. The PE name must not come back as a hook, an extern, or an original argument
@@ -166,7 +174,9 @@ def main():
         # the interaction-test hook calls the original by name; the three move-start hooks pass it to OnMoveStart, which calls it;
         # the pair-assign hook calls the original by name inside OnPairAssign (exactly one call site — the Session 147
         # skip path returns before it, and its guard is pinned below); the gate hook calls it by name inside
-        # OnGrappleGate; the check-B hook calls it by name inside OnCheckB (one call site, always reached)
+        # OnGrappleGate; the check-B hook calls it by name inside OnCheckB (one call site, always reached);
+        # the tail-check hook calls it by name inside OnTailCheck (two call sites: the non-decider
+        # pass-through and the decider path after the inputs are captured — checked separately below)
         for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8254ABD8'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
         for fn in ('sub_825370C8', 'sub_82537040', 'sub_82537280'):
@@ -270,6 +280,23 @@ def main():
               'OnCheckB logs only the decider\'s two check-B calls (LR filter)')
         check('CheckBInputText(lr, struct_ptr, d, a, ReadMoveId(d), ReadMoveId(a), stack_arg, r30)' in hook,
               'OnCheckB logs the decider inputs (struct, d/a moves, stack arg, r30)')
+        # Session 150 (the beta.6 silence): the check-B announce and first-seen sit BEFORE the LR
+        # filter (session 066 was silent and the announce inside the filter proved nothing), and the
+        # tail-check hook covers every decider path with the same liveness rule.
+        check(hook.index('s.CheckBAnnounce()') < hook.index('if (IsCheckBDeciderSite(lr)) {'),
+              'the check-B announce sits before the LR filter (liveness, S150)')
+        check(hook.index('NoteCheckBSite(lr)') < hook.index('if (IsCheckBDeciderSite(lr)) {'),
+              'the check-B first-seen sits before the LR filter (liveness, S150)')
+        check('REX_HOOK_RAW(sub_825305A0) { wwe2k14::reversal_probe::OnTailCheck(ctx, base); }' in hook,
+              'the tail-check hook is the flat entry sub_825305A0 (PE 0x825353A0, not a PE name)')
+        check(hook.index('s.TailCheckAnnounce()') < hook.index('if (!IsTailCheckDeciderSite(lr)) {'),
+              'the tail-check announce sits before the LR filter (liveness, S150)')
+        check(hook.index('NoteTailCheckSite(lr)') < hook.index('if (!IsTailCheckDeciderSite(lr)) {'),
+              'the tail-check first-seen sits before the LR filter (liveness, S150)')
+        check(len(re.findall(r'__imp__sub_825305A0\(ctx, base\);', hook)) == 2,
+              'the tail-check hook calls the original on both paths (pass-through and decider)')
+        check('TailCheckText(lr, struct_ptr, d, a, d_move, a_move, r28, r29, stack_arg, r30, uint32_t(ctx.r3.u64))' in hook,
+              'OnTailCheck logs the final r28/r29 and the result after the original runs')
         check('const bool classified = family != PairBlockFamily::kNotCounter && family != PairBlockFamily::kNever;' in hook,
               'OnPairAssign classifies before deciding (never-block and non-counter pairs pass through)')
         check('if (would_skip && cheats::g_auto_reverse.load(std::memory_order_acquire)) {' in hook,
@@ -288,6 +315,8 @@ def main():
               'the dead decider-input code stays gone')
         check(len(re.findall(r'^0x8254ABD8 = \{\}', manifest, re.M)) == 1,
               'one manifest entry for check B (0x8254ABD8, the gate/starter precedent)')
+        check(len(re.findall(r'^0x825305A0 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for the tail-check (0x825305A0, the gate/starter/check-B precedent)')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

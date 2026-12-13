@@ -109,6 +109,14 @@
 // log-only, the original always called. 208/523/524 join family A from the beta.4 data; 172 stays
 // unclassified. The full proof is AUTO-REVERSE-ROUND22-REPORT.md (scratch).
 //
+// Session 150 (the beta.6 silence): session 066 logged no check-B line, and the dissection showed
+// the silence proved nothing — the two decider call sites are alternatives inside a conditional
+// table selection (two bypass branches skip check B and still install 595/772), the session had
+// exactly one decider pair event, and the announce sat inside the LR filter. The check-B announce
+// and first-seen lines now sit before the filter, a tail-check probe (flat sub_825305A0) covers the
+// point every decider path passes, and 451 joins family A (the 444/457 strike switch, incoming move
+// 901); 560 and 172 stay unclassified.
+//
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
 #pragma once
@@ -132,7 +140,8 @@ REX_EXTERN(__imp__sub_824EEAB8);  // assign a paired move: (first char, second c
 REX_EXTERN(__imp__sub_825A0B50);  // Session 118: human (0) or CPU (nonzero) for a char (char) -> COM word; already emitted, no CONFIG entry
 REX_EXTERN(__imp__sub_8254E608);  // Session 120: the grapple reversal gate: (partner char) -> 0 / 1; the dispatcher asks it before assigning 362/772
 REX_EXTERN(__imp__sub_82537280);  // Session 124: the third move starter: (char, target, move in r5, variant in r6, flag in r7) -> the move; 56 direct bl callers. Session 125: the name is the FLAT address — codegen names functions flat (PE 0x8253C080); the PE name defined no symbol and run #42 failed to link on it.
-REX_EXTERN(__imp__sub_8254ABD8);  // Session 147: check B (flat; PE 0x8254F9D8), called twice by the decider — the decider-input probe v2 reads its inputs at the decider's two return addresses and always calls the original.
+REX_EXTERN(__imp__sub_8254ABD8);  // Session 147: check B (flat; PE 0x8254F9D8), called from the decider's conditional table selection — the decider-input probe v2 reads its inputs at the decider's two return addresses and always calls the original.
+REX_EXTERN(__imp__sub_825305A0);  // Session 150: the decider's tail-check (flat; PE 0x825353A0), on every decider path to the pair — logs the final r28/r29 and the result at the decider's return address, always calls the original.
 
 namespace wwe2k14::reversal_probe {
 
@@ -328,29 +337,67 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
 // fall-through inside the evaluator body (S145 census of the whole .text). This hook sits on check B
 // instead (flat sub_8254ABD8, PE 0x8254F9D8): a real entry with its own prologue and 5 direct `bl`
 // callers, two of them the decider's (return addresses flat 0x8268C454 / 0x8268C484, verified from
-// the disc image). Only the decider's two calls are logged; the other three callers pass straight
-// through. At those calls r31 is the struct, r30 the table base, and d/a are [struct+0x100] /
-// [struct+0x110] (the loads right before each `bl`); the inputs are captured and logged BEFORE the
-// original runs, and the original always runs — log-only, so the game plays exactly as before. The
-// pair line after it is the outcome. First-seen announce once per process
-// (ProbeSession::CheckBAnnounce).
+// the disc image). Only the decider's two calls are logged in detail. At those calls r31 is the
+// struct, r30 the table base, and d/a are [struct+0x100] / [struct+0x110] (the loads right before
+// each `bl`); the inputs are captured and logged BEFORE the original runs, and the original always
+// runs — log-only, so the game plays exactly as before. The pair line after it is the outcome.
+//
+// Session 150: session 066 was silent here, and the silence proved nothing — the two decider sites
+// are alternatives inside a conditional table selection (two bypass branches, PE 0x82691188 and
+// PE 0x82691198, jump past check B and still install 595/772), the session had one decider pair
+// event, and the announce sat inside the LR filter. The announce and a first-seen line per caller
+// now sit BEFORE the filter: if the hook is alive, the first caller of any kind leaves a line, and
+// silence next time means the hook itself is never reached.
 inline void OnCheckB(PPCContext& ctx, uint8_t* base) {
   const uint32_t lr = uint32_t(ctx.lr);
+  ProbeSession& s = Session();
+  if (const std::string announced = s.CheckBAnnounce(); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  if (NoteCheckBSite(lr)) REXLOG_INFO("[wwe2k14][reversal-probe] {}", CheckBFirstSeenText(lr));
   if (IsCheckBDeciderSite(lr)) {
     const uint32_t struct_ptr = uint32_t(ctx.r31.u64);
     const uint32_t r30 = uint32_t(ctx.r30.u64);
     const uint32_t stack_arg = ReadU32(uint32_t(ctx.r1.u64) + 144);
     const uint32_t d = ReadU32(struct_ptr + 0x100), a = ReadU32(struct_ptr + 0x110);
-    ProbeSession& s = Session();
     if (const std::string summary = s.CheckBoundary(ReadU32(kMatchClock)); !summary.empty())
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
-    if (const std::string announced = s.CheckBAnnounce(); !announced.empty())
-      REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
     REXLOG_INFO("[wwe2k14][reversal-probe] {}",
                 CheckBInputText(lr, struct_ptr, d, a, ReadMoveId(d), ReadMoveId(a), stack_arg, r30));
     s.CheckBNote();
   }
   __imp__sub_8254ABD8(ctx, base);  // the original always runs; this probe only reads and logs
+}
+
+// Session 150: the tail-check probe. The decider's last check before the gap and the pair assignment
+// (flat sub_825305A0, PE 0x825353A0; the decider calls it at PE 0x82691300, return address flat
+// 0x8268C504) sits after the join of the table selection and both bypass branches, so every decider
+// pass that reaches the pair goes through it — the coverage check B cannot give. At the decider's
+// call r31 is the struct, r30 the table base, r28/r29 the final selection, r3 = d and r4 = a (the
+// loads right before the `bl`), and the stack arg [r1+144] is still readable. The inputs are
+// captured before the original runs; the result (1 = on to the gap and the pair) is logged with
+// them, and the pair line after it is the outcome. Announce and first-seen sit before the LR
+// filter, like check B now does; the original always runs — log-only.
+inline void OnTailCheck(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  ProbeSession& s = Session();
+  if (const std::string announced = s.TailCheckAnnounce(); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  if (NoteTailCheckSite(lr)) REXLOG_INFO("[wwe2k14][reversal-probe] {}", TailCheckFirstSeenText(lr));
+  if (!IsTailCheckDeciderSite(lr)) {
+    __imp__sub_825305A0(ctx, base);  // not the decider: pass straight through
+    return;
+  }
+  const uint32_t struct_ptr = uint32_t(ctx.r31.u64);
+  const uint32_t r28 = uint32_t(ctx.r28.u64), r29 = uint32_t(ctx.r29.u64), r30 = uint32_t(ctx.r30.u64);
+  const uint32_t stack_arg = ReadU32(uint32_t(ctx.r1.u64) + 144);
+  const uint32_t d = ReadU32(struct_ptr + 0x100), a = ReadU32(struct_ptr + 0x110);
+  const uint32_t d_move = ReadMoveId(d), a_move = ReadMoveId(a);
+  if (const std::string summary = s.CheckBoundary(ReadU32(kMatchClock)); !summary.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+  __imp__sub_825305A0(ctx, base);  // the original always runs; this probe only reads and logs
+  REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+              TailCheckText(lr, struct_ptr, d, a, d_move, a_move, r28, r29, stack_arg, r30, uint32_t(ctx.r3.u64)));
+  s.TailCheckNote();
 }
 
 inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
@@ -507,3 +554,4 @@ REX_HOOK_RAW(sub_824EEAB8) { wwe2k14::reversal_probe::OnPairAssign(ctx, base); }
 REX_HOOK_RAW(sub_8254E608) { wwe2k14::reversal_probe::OnGrappleGate(ctx, base); }
 REX_HOOK_RAW(sub_82537280) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537280, "82537280", true); }
 REX_HOOK_RAW(sub_8254ABD8) { wwe2k14::reversal_probe::OnCheckB(ctx, base); }
+REX_HOOK_RAW(sub_825305A0) { wwe2k14::reversal_probe::OnTailCheck(ctx, base); }

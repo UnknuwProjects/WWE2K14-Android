@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.1-beta.7] - 2026-12-13
+
+### Added
+
+- Auto Reverse probes, the hold rule at last (Session 150): beta.6's first phone run proved the pair block and record-after-release, but the check-B probe stayed silent — and the silence proved nothing, because its announce sat inside the return-address filter. The wiring was right; the decider's two check-B calls turn out to be alternatives inside a conditional table selection, and the bypass branches skip check A, check B and the table yet still install the 595/772 counter, which is most likely the path beta.6's single decider event took. Check B now announces and reports first-seen per caller before the filter, so one match decides whether the hook lives. A new tail-check probe sits where every decider path passes — table and both bypasses — and records the final move pair, the result and the inputs for each evaluation, announced before its filter and counted in the match summary; that is the hold-versus-counter data two betas failed to collect, and the thing standing between us and a user strike force. Pair 451/772, seen for the first time on beta.6, is classified from the same switch as 444/457 and joins the family-A skip list; 560/772 and 172/772 stay log-only, the first because it leans towards an ordinary attack rather than a counter. Everything here is log-only apart from the 451 skip. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; the next normal match collects the hold rule without anyone having to land a manual reversal.
+
 ## [v0.7.1-beta.6] - 2026-12-13
 
 ### Added

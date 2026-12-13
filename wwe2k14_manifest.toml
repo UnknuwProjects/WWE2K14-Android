@@ -89,11 +89,22 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 #   (thunk + full body, incl. the epilogue path) before this ships; if the emit is not whole, drop this
 #   line and the hook in src/reversal_probe.h together, and the post-edge window probe still stands alone.
 0x8254ABD8 = {} # Decider check B (S147 beta.5, the decider-input probe v2); 5 direct bl callers, two of them
-#   the decider's (return addresses flat 0x8268C454 / 0x8268C484). A real function entry (own prologue +
-#   epilogue) inside the .pdata fragment that starts at PE 0x8254F788, so the bl-target discovery path
-#   never registers it — the gate (0x8254E608) and third-starter (0x82537280) precedent, not the
-#   0x825DB0C0 failure (that address was mid-switch, not an entry, and listing it split the switch
-#   function). Log-only: the hook filters on the decider's two return addresses, logs the inputs, and
-#   always calls the original. The beta.4 decider-entry entry that sat here is removed: session 064
-#   proved that hook never fires (the entry has no caller; execution arrives by fall-through), and
-#   whatever referenced the removed address went with it. CI link is the proof the symbol exists.
+#   the decider's (return addresses flat 0x8268C454 / 0x8268C484, alternatives inside a conditional
+#   table selection — S150: two bypass branches skip it and still install 595/772, which is why
+#   session 066 was silent; the announce now sits before the LR filter). A real function entry (own
+#   prologue + epilogue) inside the .pdata fragment that starts at PE 0x8254F788, so the bl-target
+#   discovery path never registers it — the gate (0x8254E608) and third-starter (0x82537280)
+#   precedent, not the 0x825DB0C0 failure (that address was mid-switch, not an entry, and listing it
+#   split the switch function). Log-only: the hook filters on the decider's two return addresses,
+#   logs the inputs, and always calls the original. The beta.4 decider-entry entry that sat here is
+#   removed: session 064 proved that hook never fires (the entry has no caller; execution arrives by
+#   fall-through), and whatever referenced the removed address went with it. CI link is the proof the
+#   symbol exists.
+0x825305A0 = {} # Decider tail-check (S150, the hold-vs-counter probe); 5 direct bl callers, one of them
+#   the decider's (return address flat 0x8268C504). A real function entry (own prologue + epilogue,
+#   body whole inside the fragment) inside the .pdata fragment that starts at PE 0x82535078, so the
+#   bl-target discovery path never registers it — the same gate/starter/check-B precedent, not the
+#   0x825DB0C0 failure. It sits after the join of the decider's table selection and both bypass
+#   branches, so every decider pass to the pair goes through it. Log-only: announce and first-seen
+#   before the LR filter, detail only for the decider's call, the original always runs. CI link is
+#   the proof the symbol exists; the phone run is the proof it fires.

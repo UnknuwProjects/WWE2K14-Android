@@ -302,6 +302,16 @@ inline std::string NewSiteText(uint32_t lr, uint32_t a, uint32_t b, uint32_t c, 
 // follows. What is lost against the beta.4 design: r28/r29 at decider entry (r28 is already
 // overwritten before check B) and decider entries that bail before check B; neither decides
 // counter vs hold.
+//
+// Session 150 (the beta.6 silence): session 066 logged no check-B line at all, and the dissection
+// found why that proved nothing. The two decider call sites are alternatives — exactly one runs
+// per table selection — and the table selection itself is conditional: two bypass branches
+// (PE 0x82691188, PE 0x82691198) jump past check A, check B and the table straight to the tail-check
+// join, and that path still installs 595/772. Session 066 had exactly one decider pair event, so it
+// may simply have taken a bypass. Worse, the announce sat inside the LR filter, so a dead hook and
+// a live hook whose callers were all filtered looked identical. The announce and a first-seen line
+// per caller now sit BEFORE the filter (the liveness rule every probe here follows), and the
+// tail-check probe below covers the point every decider path passes.
 inline constexpr uint32_t kCheckBEntry = 0x8254ABD8u;        // check B (flat; PE 0x8254F9D8)
 inline constexpr uint32_t kCheckBDeciderSite1 = 0x8268C454u;  // the decider's first `bl` check B return address (flat)
 inline constexpr uint32_t kCheckBDeciderSite2 = 0x8268C484u;  // the decider's second `bl` check B return address (flat)
@@ -313,8 +323,44 @@ inline std::string CheckBInputText(uint32_t lr, uint32_t struct_ptr, uint32_t d,
          " stack=" + Hex(stack_arg) + " r30=" + Hex(r30);
 }
 inline std::string CheckBAnnounceText() {
-  return "decider check-b probe on (S147): the decider's two check-B calls log their inputs (d/a moves, stack arg, r30); the pair line after it is the outcome";
+  return "decider check-b probe on (S150): every check-B caller is first-seen logged before the decider filter; the decider's two calls log their inputs";
 }
+inline std::string CheckBFirstSeenText(uint32_t lr) {
+  return "decider check-b first seen from " + Hex(lr);
+}
+// Shares NoteTestSite's set, like the gate: a check-B caller return address can never coincide with
+// a test or gate caller, so the shared set keeps the per-caller first-seen meaning for all three.
+inline bool NoteCheckBSite(uint32_t lr) { return NoteTestSite(lr); }
+// (A2) The tail-check probe (Session 150): the decider's last check before the gap and the pair
+// assignment, flat sub_825305A0 (PE 0x825353A0), a real entry inside the .pdata fragment that
+// starts at PE 0x82535078, with 5 direct `bl` callers — one of them the decider's (bl PE 0x82691300,
+// return address flat 0x8268C504). Every decider path that reaches the gap passes it: the table
+// selection and both bypass branches join before it, so unlike check B it cannot be skipped by a
+// bypass. At the decider's call r31 is the struct, r30 the table base, r28/r29 the final selection
+// (from the table, or carried in through a bypass), r3 = d, r4 = a, and the stack arg [r1+144] is
+// still readable. The result decides what happens next (1 = on to the gap and the pair, anything
+// else = return), and the pair line after it is the outcome — together they are the hold-vs-counter
+// data the check-B probe was meant to collect. Announce and first-seen sit before the LR filter,
+// log-only, the original always runs.
+inline constexpr uint32_t kTailCheckEntry = 0x825305A0u;        // the tail-check (flat; PE 0x825353A0)
+inline constexpr uint32_t kTailCheckDeciderSite = 0x8268C504u;  // the decider's `bl` tail-check return address (flat)
+inline bool IsTailCheckDeciderSite(uint32_t lr) { return lr == kTailCheckDeciderSite; }
+inline std::string TailCheckText(uint32_t lr, uint32_t struct_ptr, uint32_t d, uint32_t a, uint32_t d_move,
+                                 uint32_t a_move, uint32_t r28, uint32_t r29, uint32_t stack_arg, uint32_t r30,
+                                 uint32_t result) {
+  return "decider tail-check from " + Hex(lr) + ": struct=" + Hex(struct_ptr) + " d=" + Hex(d) + " a=" + Hex(a) +
+         " d_move=" + std::to_string(d_move) + " a_move=" + std::to_string(a_move) + " r28=" + std::to_string(r28) +
+         " r29=" + std::to_string(r29) + " stack=" + Hex(stack_arg) + " r30=" + Hex(r30) + " -> " +
+         std::to_string(result);
+}
+inline std::string TailCheckAnnounceText() {
+  return "decider tail-check probe on (S150): every decider pass logs its final r28/r29 and the tail-check result; callers are first-seen logged before the filter";
+}
+inline std::string TailCheckFirstSeenText(uint32_t lr) {
+  return "decider tail-check first seen from " + Hex(lr);
+}
+// Shares NoteTestSite's set, like check B above: caller return addresses never coincide.
+inline bool NoteTailCheckSite(uint32_t lr) { return NoteTestSite(lr); }
 // First-seen notes for the gate (round 3): true the first time a gate caller is seen, false after.
 // Shares NoteTestSite's set: a gate caller (a return address of `bl sub_8254E608`) can never coincide with
 // a test caller (a return address of `bl sub_82655818`), so the shared set keeps the per-caller first-seen
@@ -369,12 +415,16 @@ inline bool IsLockPair(uint32_t move_x, uint32_t move_y) { return move_x == 772 
 // is not 772 are not counter pairs at all. Session 064 (beta.4) classified three more from phone data
 // (S145): 208 (the same strike-fragment caller as 207, sessions 054-064), 523 (three manual user
 // counters, reverser-first) and 524 (523's sibling, same dispatcher move) join family A; 172 leans
-// family B on one sample and stays unclassified until a second one.
+// family B on one sample and stays unclassified until a second one. Session 066 (beta.6) added 451
+// (S150): the same strike switch as 444/457 (caller flat 0x824F08B8, incoming move 901 -> 451), the
+// registers are never swapped per case, so it is reverser-first like its siblings. 560 stays
+// unclassified: its site is the general interaction dispatcher and the pair appears in both
+// directions with no reversal window, so it is probably not a counter at all.
 enum class PairBlockFamily { kFamilyA, kFamilyB, kNever, kUnclassified, kNotCounter };
 inline PairBlockFamily ClassifyPair(uint32_t move_x, uint32_t move_y) {
   if (move_y != 772) return PairBlockFamily::kNotCounter;
   if (move_x == 772 || move_x == 323) return PairBlockFamily::kNever;  // lock/hold; normal grapple dispatcher pair
-  if (move_x == 595 || move_x == 596 || move_x == 207 || move_x == 444 || move_x == 457)
+  if (move_x == 595 || move_x == 596 || move_x == 207 || move_x == 444 || move_x == 451 || move_x == 457)
     return PairBlockFamily::kFamilyA;  // reverser-first: decider + strike fragments
   if (move_x == 208 || move_x == 523 || move_x == 524)
     return PairBlockFamily::kFamilyA;  // reverser-first, classified from the beta.4 phone data (S145)
@@ -647,6 +697,10 @@ struct ProbeSession {
     const std::lock_guard<std::mutex> lock(mutex_);
     ++check_b_inputs_;
   }
+  void TailCheckNote() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++tail_check_inputs_;
+  }
   void NewSiteNote() {
     const std::lock_guard<std::mutex> lock(mutex_);
     ++new_site_;
@@ -657,12 +711,19 @@ struct ProbeSession {
     check_b_announced_ = true;
     return CheckBAnnounceText();
   }
+  std::string TailCheckAnnounce() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (tail_check_announced_) return "";
+    tail_check_announced_ = true;
+    return TailCheckAnnounceText();
+  }
   // Counters, for the host test (Session 144 + 147).
   uint32_t pair_would_skip() const { return pair_skip_; }
   uint32_t pair_would_keep() const { return pair_keep_; }
   uint32_t pair_unclassified() const { return pair_unclass_; }
   uint32_t pair_skipped() const { return pair_skipped_; }
   uint32_t check_b_inputs() const { return check_b_inputs_; }
+  uint32_t tail_check_inputs() const { return tail_check_inputs_; }
   uint32_t new_site() const { return new_site_; }
   uint32_t out_skipped() const { return out_skipped_; }
 
@@ -701,17 +762,18 @@ struct ProbeSession {
   // them keeps the summary byte-identical to before.
   std::string ProbeSummaryLocked() const {
     if (pair_skip_ == 0 && pair_keep_ == 0 && pair_unclass_ == 0 && pair_skipped_ == 0 && check_b_inputs_ == 0 &&
-        new_site_ == 0)
+        tail_check_inputs_ == 0 && new_site_ == 0)
       return "";
     return "; pair block would-skip " + std::to_string(pair_skip_) + ", would-keep " + std::to_string(pair_keep_) +
            ", unclassified " + std::to_string(pair_unclass_) + ", skipped " + std::to_string(pair_skipped_) +
-           "; check-b inputs " + std::to_string(check_b_inputs_) + "; new site " + std::to_string(new_site_);
+           "; check-b inputs " + std::to_string(check_b_inputs_) +
+           "; tail-check inputs " + std::to_string(tail_check_inputs_) + "; new site " + std::to_string(new_site_);
   }
   void ResetLocked() {
     calls_ = nonzero_ = forced_ = rt_gt0_ = rt_presses_ = 0;
     out_362_ = out_79x_ = out_other_ = out_none_ = out_skipped_ = case3_pairs_ = 0;
     validity_calls_ = validity_nonzero_ = validity_zero_examples_ = 0;
-    pair_skip_ = pair_keep_ = pair_unclass_ = pair_skipped_ = check_b_inputs_ = new_site_ = 0;
+    pair_skip_ = pair_keep_ = pair_unclass_ = pair_skipped_ = check_b_inputs_ = tail_check_inputs_ = new_site_ = 0;
     validity_windows_.clear();  // the per-match windows reset; validity_seen_ does NOT (per process)
     pending_ = false;
     pending_a_ = pending_d_ = 0;
@@ -737,8 +799,10 @@ struct ProbeSession {
   std::set<std::tuple<uint32_t, uint32_t, uint32_t>> validity_seen_;
   // Session 144 + 147 (beta.4 + beta.5): the pair-block / check-B / new-site counters (per match;
   // reset at the boundary) and the check-B announce flag (per process, like announced_ — NOT reset).
-  uint32_t pair_skip_ = 0, pair_keep_ = 0, pair_unclass_ = 0, pair_skipped_ = 0, check_b_inputs_ = 0, new_site_ = 0;
+  uint32_t pair_skip_ = 0, pair_keep_ = 0, pair_unclass_ = 0, pair_skipped_ = 0, check_b_inputs_ = 0,
+           tail_check_inputs_ = 0, new_site_ = 0;
   bool check_b_announced_ = false;
+  bool tail_check_announced_ = false;
   bool pending_ = false;
   uint32_t pending_a_ = 0, pending_d_ = 0;
   int prev_rt_ = 0;
