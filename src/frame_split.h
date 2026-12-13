@@ -44,6 +44,9 @@ inline thread_local ThreadSums t_sums;
 struct WaitTotals {
   uint64_t fence = 0, fence_start = 0;
   uint64_t taken_fence = 0;  // the total at this thread's last TakeWaits
+  // S115 HOOKWAIT (adopted from upstream v0.5.4.2): the scene record's build after the game's release (frame_tick.h FinishStreamTail), NOT part of
+  // the frame's critical path: the update threads run meanwhile. Counted always, like the fence, so a phone log shows how much work moved.
+  uint64_t after_release = 0, taken_after_release = 0;
 };
 inline thread_local WaitTotals t_waits;
 
@@ -51,12 +54,15 @@ inline thread_local WaitTotals t_waits;
 // thread's totals against another's.
 struct WaitsMs {
   double fence = 0;
+  double after_release = 0;  // S115 HOOKWAIT: the record's build after the release (not in the frame's critical path)
 };
 inline WaitsMs TakeWaits() {
   WaitTotals& w = t_waits;
   WaitsMs r;
   r.fence = double(w.fence - w.taken_fence) / 1e6;
+  r.after_release = double(w.after_release - w.taken_after_release) / 1e6;
   w.taken_fence = w.fence;
+  w.taken_after_release = w.after_release;
   return r;
 }
 

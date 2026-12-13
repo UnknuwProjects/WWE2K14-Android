@@ -284,6 +284,7 @@ class FrameStats {
     // length less the swap thread's wait for our vblank tick, at least the render host's CPU (perf_hint_work.h); before, the whole length (always about the target).
     {
       const frame_split::WaitsMs waits = frame_split::TakeWaits();
+      last_after_release_ms_ = waits.after_release;   // S115 HOOKWAIT: the record build that left the critical path (the slow-frame line)
       const double hint_ms = perf_hint::g_perf_hint.Reporting() ? perf_hint_work::g_work.Take(ms, waits.fence, record_thread_ms) : ms;
       if (!g_frame_time_ignore_next.load(std::memory_order_relaxed)) perf_hint::g_perf_hint.OnFrame(hint_ms, last_gpu_ms_);
     }
@@ -373,7 +374,7 @@ class FrameStats {
       if (gpu_mhz > 0) gpu_part += fmt::format(" at {} MHz", gpu_mhz);
       REXLOG_INFO("[wwe2k14][frames] slow frame {}: {:.0f} ms (t={:.1f} s): game CPU {}, GPU thread {}, {}; made: "
                   "{} pipelines, {} images, {} shaders, {} texture loads ({:.1f} MB); {} files opened, {} memory "
-                  "probes; GPU waits {:.1f} ms{}{}{}{}",
+                  "probes; GPU waits {:.1f} ms{}{}{}{}{}",
                   frame, ms, t, game_cpu_ms >= 0 ? fmt::format("{:.1f} ms", game_cpu_ms) : std::string("-"),
                   gpu_thread_ms >= 0 ? fmt::format("{:.1f} ms", gpu_thread_ms) : std::string("-"), gpu_part,
                   pipelines - last_pipelines_, images - last_images_, shaders - last_shaders_,
@@ -381,6 +382,7 @@ class FrameStats {
                   probes - last_probes_, wait_ms, WaitSplit(wait_ms_by),
                   warm_kb != last_warm_kb_ ? fmt::format("; keep-warm {:.0f} MB", (warm_kb - last_warm_kb_) / 1024.0)
                                            : std::string(),
+                  last_after_release_ms_ > 0.05 ? fmt::format("; record after release {:.1f} ms", last_after_release_ms_) : std::string(),
                   last_scene_.empty() ? "" : fmt::format("; {:.1f} s after {}", t - last_scene_t_, last_scene_),
                   slow_logged_ == kMaxSlowLines ? " (further slow frames only in the CSV)" : "");
     }
@@ -751,6 +753,7 @@ class FrameStats {
   uint64_t last_cpu_ns_ = 0, last_gpu_thread_ns_ = 0, last_gpu_frames_done_ = 0, last_gpu_wait_us_ = 0, last_owner_gpu_frames_ = 0, last_owner_gpu_ns_ = 0;  // lane 269
   uint32_t last_pipelines_ = 0, last_images_ = 0, last_shaders_ = 0, last_files_ = 0, last_probes_ = 0;
   uint32_t slow_logged_ = 0;
+  double last_after_release_ms_ = 0.0;  // S115 HOOKWAIT: the last frame's record build after the game's release (Android TakeWaits)
   std::string last_scene_;
   double last_scene_t_ = 0.0;
   int gpu_thread_fd_ = -1;

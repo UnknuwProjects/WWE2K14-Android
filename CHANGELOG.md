@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.1-beta.6] - 2026-12-13
+
+### Added
+
+- Record after release (Session 148, adopted from upstream v0.5.4.2): the game no longer waits on the renderer at the end of every frame. The present now only latches the scene, the update thread is released, and the record build plus the post Tick run after that release on the same swap thread, in the same record-before-Tick order as before; a present outside the barrier window, or on another thread, still builds the whole scene at the present exactly as before. Three latch-safe contributors come with it (guest model, stage effects gate, weapon rows) so a frame can never mix two moments. The deferred-tail machinery this rides on was already in our tree and near-identical to upstream, which is why the change stays small. Kill switch `--wwe2k14_record_after_release=false` restores the old behaviour exactly; the log carries a `[rdr][tail]` census line whose deferred-emit violations must stay at zero, and slow-frame lines gain a `record after release` segment, so the phone run can prove the path is live. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. Unproven on a phone yet; upstream's roughly 11 ms saving on heavy frames was not measured on any phone, so the phone run decides whether the frame tail really shrinks on Mali without pacing or audio regressions.
+
 ## [v0.7.1-beta.5] - 2026-12-12
 
 ### Added

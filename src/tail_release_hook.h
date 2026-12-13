@@ -1,5 +1,7 @@
 // wwe2k14 - S102 U1: the hook that runs our present work after the game releases its update thread (docs\renderer\SWAP_TAIL.md).
-// Switch --wwe2k14_rdr_tail_release (PerFrame, default off; reader.h TailDecide). Included once, from wwe2k14_app.h.
+// S115 HOOKWAIT (adopted from upstream v0.5.4.2): the stream-free present latches and this hook finishes (frame_tick.h StreamFreePresentCore /
+// FinishStreamTail; --wwe2k14_record_after_release, default on). The reader's tail keeps its own switch (--wwe2k14_rdr_tail_release, default off;
+// reader.h TailDecide). Included once, from wwe2k14_app.h.
 //
 // sub_82C3BB38 (db frame_pacing.json frame_sync_release_clients, medium): the render-command thread's release of every barrier client (the update thread
 // CGameMainThread, CSkinModelUtil, CRenderParticleManager, CParallelDraw, OnlineUpdateOtherThread). One caller: sub_82BB5CC0 at 0x82BB5DE4

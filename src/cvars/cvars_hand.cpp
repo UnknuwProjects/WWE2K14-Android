@@ -27,3 +27,8 @@ REXCVAR_DEFINE_BOOL(wwe2k14_menu_touch, true, "wwe2k14",
                     "S114 (Android): touch on the menus (tap to pick, tap again to go in); the touch controls hide on the menus and a corner icon "
                     "brings them back, the pause keeps them. Off = the touch controls show everywhere and touching the menus does nothing. The "
                     "phone launcher's MENU TOUCH");
+
+// S115 HOOKWAIT (adopted from upstream v0.5.4.2): declared by src\renderer_game\frame_tick.h; defined here by hand (as ENTRWAIT2 above).
+REXCVAR_DEFINE_BOOL(wwe2k14_record_after_release, true, "wwe2k14",
+                    "S115 HOOKWAIT: the scene record's build (every contributor's Emit, the check, the hand-over to the renderer) runs after the game releases its "
+                    "update threads, not while they wait at the frame barrier; the present only takes the inputs. Off = the whole build at the present, as before");
