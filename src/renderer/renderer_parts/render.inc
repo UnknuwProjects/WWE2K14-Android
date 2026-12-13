@@ -338,6 +338,8 @@ void Renderer::Impl::Render(const Frame& frame, RenderMode mode) {
       step_class = class_of(frame.copies[step.index].dest.image);
     } else if (step.kind == StepKind::Dispatch) {   // S102 L1b: the first cube's class (the binder names the light cubes pre-light)
       step_class = class_of(frame.dispatches[step.index].cube[0]);
+    } else if (step.kind == StepKind::CrowdDispatch) {   // S156 CROWDGPU: crowd work, billed with the card bakes
+      step_class = kGpuCards;
     } else {
       step_class = kGpuOutput;
       records = (windowed || offscreen_out) && !presenting && mode != RenderMode::PersistentOnly;
@@ -356,8 +358,8 @@ void Renderer::Impl::Render(const Frame& frame, RenderMode mode) {
         step_src = class_of(frame.copies[step.index].source.image);
       } else if (step.kind == StepKind::Dispatch) {
         step_image = frame.dispatches[step.index].cube[0];   // S102 L1b
-      }
-      const uint8_t step_kind = step.kind == StepKind::Pass ? 0 : step.kind == StepKind::Copy ? 1 : step.kind == StepKind::Dispatch ? 5 : 2;   // (5 = a dispatch, S102 L1b)
+      }   // S156 CROWDGPU: no image (step_image stays 0)
+      const uint8_t step_kind = step.kind == StepKind::Pass ? 0 : step.kind == StepKind::Copy ? 1 : (step.kind == StepKind::Dispatch || step.kind == StepKind::CrowdDispatch) ? 5 : 2;   // (5 = a dispatch, S102 L1b)
       if (run_open && (step_class != run_class || census)) close_step(run_class);  // S102 G6: the census closes a run after every step
       run_class = step_class, run_open = true, run_image = step_image, run_kind = step_kind, run_src = step_src;
       run_pass = step.kind == StepKind::Pass ? step.index : 0xFFFFFFFFu;  // S102 G11
@@ -372,7 +374,7 @@ void Renderer::Impl::Render(const Frame& frame, RenderMode mode) {
     }
     crumb_prev_copy = step.kind == StepKind::Copy, crumb_prev_class = step_class;
     if (cs) {
-      cs->kind = step.kind == StepKind::Pass ? crumbs::kPass : step.kind == StepKind::Copy ? crumbs::kCopy : step.kind == StepKind::Dispatch ? crumbs::kDispatch : crumbs::kPresent;
+      cs->kind = step.kind == StepKind::Pass ? crumbs::kPass : step.kind == StepKind::Copy ? crumbs::kCopy : (step.kind == StepKind::Dispatch || step.kind == StepKind::CrowdDispatch) ? crumbs::kDispatch : crumbs::kPresent;
       cs->cls = step_class, cs->step = uint32_t(step_i), cs->index = step.index, cs->marker = step_marker;
       if (step.kind == StepKind::Pass) {
         const PassPlan& cp = passes[step.index];
@@ -381,7 +383,7 @@ void Renderer::Impl::Render(const Frame& frame, RenderMode mode) {
         cs->image = frame.copies[step.index].dest.image;
       } else if (step.kind == StepKind::Dispatch) {
         cs->image = frame.dispatches[step.index].cube[0];
-      }
+      }   // S156 CROWDGPU: no image
     }
     if (selftest_here && !selftest_stalled && int64_t(step_i) >= selftest_step && selftest_event && step_marker != crumbs::kNoMarker) {  // rplay --crumbs-selftest: the GPU stops here until the host sets the event
       // TEST ONLY, never in a player's frame: a host-set event waited on by a pending command buffer is invalid usage under today's spec (VUID-vkSetEvent-event-09543,
@@ -420,6 +422,8 @@ void Renderer::Impl::Render(const Frame& frame, RenderMode mode) {
         std::fprintf(ra, "\"k\":\"dispatch\",\"i\":%u,\"t\":[", step.index);
         img(frame.dispatches[step.index].cube[0]);
         std::fprintf(ra, "]}\n");
+      } else if (step.kind == StepKind::CrowdDispatch) {   // S156 CROWDGPU
+        std::fprintf(ra, "{\"k\":\"crowd_dispatch\",\"i\":%u,\"t\":[0,0,0,0]}\n", step.index);
       } else {
         std::fprintf(ra, "\"k\":\"present\",\"i\":%u,\"src\":", step.index);
         img(frame.presents[step.index].source.image);
@@ -473,6 +477,8 @@ void Renderer::Impl::Render(const Frame& frame, RenderMode mode) {
       step_i += taken - 1;
     } else if (step.kind == StepKind::Dispatch) {   // S102 L1b
       RecordLightCubes(slot.cmd, frame.dispatches[step.index], slot_index, ring_base);
+    } else if (step.kind == StepKind::CrowdDispatch) {   // S156 CROWDGPU
+      RecordCrowdDispatch(slot.cmd, frame.crowd_dispatches[step.index], slot_index, ring_base, geometry_offset);
     } else {
       if (frame_barrier_mode >= 2 && crumbs::g_frame_barrier_plant.load(std::memory_order_relaxed) != 1) RecordFrameBarrier(slot.cmd, "present"), frame_barrier_end_done = true;  // S102 D1 round 6 (mode 2)
       presenting = RecordPresent(slot.cmd, frame.presents[step.index], slot, ring_base, image_index);
@@ -602,7 +608,7 @@ void Renderer::Impl::Render(const Frame& frame, RenderMode mode) {
       }
       ++recorded;
       const crumbs::Step* c = crumb && k < crumb->n ? &crumb->steps[k] : nullptr;
-      const uint8_t want_kind = st.kind == StepKind::Pass ? crumbs::kPass : st.kind == StepKind::Copy ? crumbs::kCopy : st.kind == StepKind::Dispatch ? crumbs::kDispatch : crumbs::kPresent;
+      const uint8_t want_kind = st.kind == StepKind::Pass ? crumbs::kPass : st.kind == StepKind::Copy ? crumbs::kCopy : (st.kind == StepKind::Dispatch || st.kind == StepKind::CrowdDispatch) ? crumbs::kDispatch : crumbs::kPresent;
       if (!c || c->step != si || c->index != st.index || !(c->kind == want_kind || (want_kind == crumbs::kCopy && c->kind == crumbs::kCopyBatch))) { ++mismatched; continue; }
       if (c->kind == crumbs::kCopyBatch) si += c->draws - 1;
       ++k;

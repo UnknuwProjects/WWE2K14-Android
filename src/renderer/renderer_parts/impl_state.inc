@@ -149,6 +149,20 @@ struct Renderer::Impl {
   std::vector<VkDescriptorSet> lc_sets;
   bool LightCubesInit();
   void RecordLightCubes(VkCommandBuffer cmd, const DispatchOp& op, uint32_t slot_index, VkDeviceSize ring_base);
+  // ---- S156 CROWDGPU: the crowd pose + cull compute pipelines, made on the first CrowdGpuReady call (cg_state 0 untried, 1 ready,
+  // 2 failed, with the reason kept). One descriptor set of each pass per frame slot, updated at record time like the light cubes'.
+  // CrowdGpuReady may run on the record thread; the state is atomic and the build is under a mutex, once. ----
+  std::atomic<int> cg_state{0};
+  std::mutex cg_mutex;
+  std::string cg_why;
+  VkDescriptorSetLayout cg_pose_set_layout = VK_NULL_HANDLE, cg_cull_set_layout = VK_NULL_HANDLE;
+  VkPipelineLayout cg_pose_layout = VK_NULL_HANDLE, cg_cull_layout = VK_NULL_HANDLE;
+  VkShaderModule cg_pose_module = VK_NULL_HANDLE, cg_cull_module = VK_NULL_HANDLE;
+  VkPipeline cg_pose_pipeline = VK_NULL_HANDLE, cg_cull_pipeline = VK_NULL_HANDLE;
+  VkDescriptorPool cg_pool = VK_NULL_HANDLE;
+  std::vector<VkDescriptorSet> cg_pose_sets, cg_cull_sets;
+  bool CrowdGpuInit(std::string& why);
+  void RecordCrowdDispatch(VkCommandBuffer cmd, const CrowdDispatchOp& op, uint32_t slot_index, VkDeviceSize ring_base, VkDeviceSize geometry_base);
   ImageId dummy_image = kNoImage;
   ImageId dummy_cube = kNoImage;
   ImageId dummy_volume = kNoImage;

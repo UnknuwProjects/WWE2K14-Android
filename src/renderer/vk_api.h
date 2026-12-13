@@ -120,6 +120,7 @@
   X(vkCmdSetColorWriteMaskEXT)       \
   X(vkCmdDraw)                       \
   X(vkCmdDrawIndexed)                \
+  X(vkCmdDrawIndexedIndirect)        /* S156 CROWDGPU */ \
   X(vkCmdClearAttachments)           \
   X(vkCmdClearColorImage)            \
   X(vkCmdClearDepthStencilImage)     \

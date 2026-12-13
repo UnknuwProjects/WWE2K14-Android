@@ -245,9 +245,14 @@ struct SceneFrame {
 // the instances are the three world rows of each (the game's c76-c78 form: row r = c[4 r .. 4 r + 3], translation in the 4th column). The material is the
 // model's (bound by name as for any object), the vertex stage its yAudienceInst twin (FX_INST), the pixel stage the material's own.
 struct InstVertex { float pos[3], normal[3], uv[2]; };   // 32 bytes (the instanced layout)
+// S156 CROWDGPU: one mesh's posed vertices in a GPU buffer the crowd pose pass wrote (32 bytes a vertex, the InstVertex layout).
+struct GpuMeshRange { rdr::BufferId buffer = rdr::kNoBuffer; uint32_t offset = 0; uint32_t vertex_count = 0; };
 struct InstancedDraw {
   int model = -1;                                        // a front-end model
-  const std::vector<std::vector<InstVertex>>* posed = nullptr;  // required: per kept mesh
+  const std::vector<std::vector<InstVertex>>* posed = nullptr;  // per kept mesh; required unless gpu_posed is set
+  const std::vector<GpuMeshRange>* gpu_posed = nullptr;  // S156 CROWDGPU: per kept mesh, the pose pass's output instead of `posed`
+  rdr::BufferRange gpu_rows{};                           // S156 CROWDGPU: the cull pass's compacted instance rows (kNoBuffer: `worlds` is pushed as geometry)
+  rdr::BufferRange gpu_args{};                           // S156 CROWDGPU: the first indirect record (one 20-byte record a mesh, in the model's mesh order; kNoBuffer: a direct draw)
   const float* worlds = nullptr;                         // 12 floats an instance
   uint32_t count = 0;
   uint8_t group = rdr::kGrpOther;                        // S103 GSTP: the GPU group stamps' group of these draws (rdr::GroupId)
@@ -502,6 +507,9 @@ class FrontEnd : public ClothPoses {   // S112 CLOTHPUSH: the owner of the frame
   // a mesh that cannot be drawn instanced (no twin variant, an unsupported input) is counted in `stats` with the first reason, never drawn another way.
   uint32_t DrawInstanced(const InstancedDraw& draw, const StageCtx& ctx, rdr::FrameBuilder& fb, InstancedStats& stats);
   std::string InstancedRefusal(int model);   // S103 D2: "" or the reason DrawInstanced would refuse a mesh of this model (frame-independent checks)
+  // S156 CROWDGPU: the model's meshes in DrawInstanced's order: each mesh's kept-mesh index (`srcs`) and index count, so the crowd
+  // cull pass can fill one indirect record a mesh. False = no such model.
+  bool InstancedIndexCounts(int model, std::vector<uint32_t>& srcs, std::vector<uint32_t>& index_counts);
 
   // The coverage of everything drawn since the last Reset: per material class name.
   std::vector<EffectCoverage> Coverage() const;

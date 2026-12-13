@@ -93,6 +93,9 @@ class Renderer {
   void DestroyImage(ImageId image);
 
   BufferId CreateBuffer(size_t bytes, const void* initial);
+  // S156 CROWDGPU: a device-local buffer a compute pass writes and a draw reads (api.h BufferUsage bits; a transfer destination too, so
+  // UpdateBuffer fills it). kNoBuffer when the memory cannot be had: the caller keeps its CPU path.
+  BufferId CreateStorageBuffer(size_t bytes, uint8_t usage);
   // S103 PVR: `producer` only labels the copy in the [rdr][gpu][uploads] line (0 other, 1 posed model vertices, 2 cloth / CPU-skinned pieces; rdr::BufferProducer).
   void UpdateBuffer(BufferId buffer, size_t offset, const void* data, size_t bytes, uint8_t producer = 0);
   void DestroyBuffer(BufferId buffer);
@@ -145,6 +148,10 @@ class Renderer {
   bool ColourTargetable(Format format) const;
   // S102 L1b (light_cubes.h): the frame's queue can run a compute dispatch (false under rdr::g_force_no_compute), and the format can be written by a compute shader AND sampled (8-bit RGBA only).
   bool compute_supported() const;
+  // S156 CROWDGPU: the crowd pose + cull pipelines (api.h CrowdDispatchOp), made on the first call and kept. True = a CrowdDispatchOp
+  // may be recorded. False = no compute queue, or the driver refused a pipeline or descriptor pool: `why` names it, the caller poses
+  // and lists the crowd on the CPU exactly as before. Any thread; the first call may pay the driver's pipeline compile once.
+  bool CrowdGpuReady(std::string& why);
   // S103 PS1 (offline tools only; the game never calls it): the raw Vulkan handles (dispatchable, so plain pointers), for a tool that runs a compute pass of its own on the renderer's device and
   // queue while the renderer is idle (call WaitIdle first): frame_rig's picture compare, tools\scene\rig_metrics_gpu.h. No state is read or changed.
   struct RawVk { void* instance = nullptr; void* physical = nullptr; void* device = nullptr; void* queue = nullptr; uint32_t queue_family = 0; };

@@ -215,6 +215,18 @@ void Renderer::Impl::Compile(const Frame& frame) {
         steps.push_back({StepKind::Dispatch, op.index, false});
         break;
       }
+      case OpKind::CrowdDispatch: {   // S156 CROWDGPU: a step of its own, like the light cubes' dispatch; the buffers it names must be there
+        const CrowdDispatchOp& d = frame.crowd_dispatches[op.index];
+        const auto live_buffer = [&](BufferId id) { return id != kNoBuffer && id < buffers.high_water() && buffers[id].live; };
+        const bool bad = (d.pose_blocks && (!live_buffer(d.source) || !live_buffer(d.posed))) || (d.cull_groups && (!live_buffer(d.rows) || !live_buffer(d.args)));
+        if (bad) {
+          Problem("crowd_gpu_bad", "op %u: a crowd dispatch names a buffer that is not there", i);
+          break;
+        }
+        close(i);
+        steps.push_back({StepKind::CrowdDispatch, op.index, true});
+        break;
+      }
     }
   }
   close(frame.ops.count);
@@ -292,6 +304,7 @@ void Renderer::Impl::Compile(const Frame& frame) {
     } else if (step.kind == StepKind::Dispatch) {   // S102 L1b: the dispatch writes every texel of every cube it names
       const DispatchOp& d = frame.dispatches[step.index];
       for (uint32_t k = 0; k < d.cube_count && k < uint32_t(kMaxLightCubes); ++k) next_use[d.cube[k]] = kNextOverwrite;
+    } else if (step.kind == StepKind::CrowdDispatch) {   // S156 CROWDGPU: writes buffers only, no image state to decide
     } else {
       next_use[frame.presents[step.index].source.image] = kNextRead;
     }
@@ -352,7 +365,7 @@ void Renderer::Impl::Compile(const Frame& frame) {
     } else if (step.kind == StepKind::Dispatch) {   // S102 L1b
       const DispatchOp& d = frame.dispatches[step.index];
       for (uint32_t k = 0; k < d.cube_count && k < uint32_t(kMaxLightCubes); ++k) written_stamp[d.cube[k]] = frame_stamp;
-    }
+    }   // S156 CROWDGPU: a crowd dispatch reads and writes buffers only
   }
 
   // Persistent work runs exactly once per game frame, in order, even when the frame is never shown: anything writing an image that carries state, and
@@ -407,7 +420,8 @@ void Renderer::Impl::Compile(const Frame& frame) {
         carries |= c.carries_state || state_needed[d.cube[k]] || (!old_rule && ((c.desc.usage & kUsageLasting) || !c.ever_read));
       }
       step.persistent = carries;
-    }
+    }   // S156 CROWDGPU: a crowd dispatch is always persistent (the card bake reads its posed vertices in a frame that is never
+        // shown; a display-only redraw reads the buffers the full frame's dispatch left, as the light cubes' readers do)
     if (step.persistent) ++persistent_count;
   }
 #ifdef RDR_DEV

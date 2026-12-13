@@ -94,6 +94,7 @@ class FrameBuilder {
     copies_.clear();
     presents_.clear();
     dispatches_.clear();   // S102 L1b
+    crowd_dispatches_.clear();  // S156 CROWDGPU
     states_.Clear(fast, plant);
     dynamics_.Clear(fast, plant);
     samplers_.Clear(fast, plant);
@@ -129,6 +130,7 @@ class FrameBuilder {
   void Copy(const CopyOp& op) { Push(OpKind::Copy, copies_, op); }
   void Present(const PresentOp& op) { Push(OpKind::Present, presents_, op); }
   void Dispatch(const DispatchOp& op) { Push(OpKind::Dispatch, dispatches_, op); }   // S102 L1b
+  void CrowdDispatch(const CrowdDispatchOp& op) { Push(OpKind::CrowdDispatch, crowd_dispatches_, op); }  // S156 CROWDGPU
 
   uint32_t State(const DrawState& value) { return states_.Add(value); }
   uint32_t Dynamic(const DynamicState& value) { return dynamics_.Add(value); }
@@ -205,6 +207,7 @@ class FrameBuilder {
     frame.copies = MakeSpan(copies_);
     frame.presents = MakeSpan(presents_);
     frame.dispatches = MakeSpan(dispatches_);   // S102 L1b
+    frame.crowd_dispatches = MakeSpan(crowd_dispatches_);  // S156 CROWDGPU
     frame.states = MakeSpan(states_.items);
     frame.dynamics = MakeSpan(dynamics_.items);
     frame.samplers = MakeSpan(samplers_.items);
@@ -390,6 +393,7 @@ class FrameBuilder {
   std::vector<CopyOp> copies_;
   std::vector<PresentOp> presents_;
   std::vector<DispatchOp> dispatches_;   // S102 L1b
+  std::vector<CrowdDispatchOp> crowd_dispatches_;  // S156 CROWDGPU
   Dedup<DrawState> states_;
   Dedup<DynamicState> dynamics_;
   Dedup<SamplerDesc> samplers_;

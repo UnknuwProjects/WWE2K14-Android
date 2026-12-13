@@ -37,3 +37,8 @@ REXCVAR_DEFINE_BOOL(wwe2k14_record_after_release, true, "wwe2k14",
 REXCVAR_DEFINE_BOOL(wwe2k14_tip_indonesian, true, "wwe2k14",
                     "S151: the loading screen's tip and labels (the CLoadingScreenResourceManager text getter) are answered from the Indonesian "
                     "translation file when Indonesian is on. Off = the game's own leaf text, as before");
+
+// S156 CROWDGPU: read through the switch table (rdr_switches.h kCrowdGpu, PerFrame); defined here by hand (as ENTRWAIT2 above).
+REXCVAR_DEFINE_BOOL(wwe2k14_crowd_gpu, true, "wwe2k14",
+                    "S156: the crowd pose and cull run as compute passes on the GPU (once per class and palette, one cull dispatch a frame). "
+                    "Off = the CPU pose and CPU instance rows, exactly as before; a device that cannot dispatch falls back the same way");

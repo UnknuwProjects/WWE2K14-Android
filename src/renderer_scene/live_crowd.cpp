@@ -33,6 +33,8 @@
 #include "card_atlas_rule.h"                     // S103 CB1: the one-pass card atlas
 #include "crowd_card_quad.h"                     // S111 CARDCULL: the far card's quad and its cull (one source with tools\scene\cardcull_unit.cpp)
 #include "sampler_table.h"                       // S103 CB1: AnisoWanted (the atlas is used at 1x only)
+#include "../renderer/problem.h"              // S156 CROWDGPU: rdr::Log (the path census)
+#include "../renderer_adapter/rdr_switches.h"  // S156 CROWDGPU: wwe2k14_crowd_gpu (kCrowdGpu, PerFrame, default on)
 #include "../assets/model_create_scale.h"        // S111 MATLIVE review: kCrowdCreateScale (the crowd's model-create scale)
 
 namespace rdr_scene::live {
@@ -64,6 +66,13 @@ struct BodyClass {
   uint32_t slots = 0;   // S103 SN: 1 + the highest palette slot any kept vertex uses with a weight (PoseBody's index); 0 = none / unknown
   uint32_t identity_bad = 0;   // S103 SN (CENSUS ONLY, measured on bg04: every body has hundreds): used raw slots whose file palette map (Mesh::palette_nodes) is not slot -> node == slot. Not a refusal: the loader already turned each raw slot into the NODE index (Vertex::bones), and PoseBody indexes the node-ordered palette by it (the stands draw the same bodies that way with 0 bad bones)
   bool identity_known = false;   // the file gave the raw slots + the map for at least one kept mesh
+  // S156 CROWDGPU: the class's stored vertices in the GPU source buffer (uploaded once, when the class is first posed on the GPU),
+  // each mesh's first vertex inside the class, and the weighted bone references by bone (prefix sums), so the bad-bone count the CPU
+  // pose reports is the same number on the GPU path without skinning on the CPU.
+  uint32_t src_first = 0;
+  bool src_uploaded = false;
+  std::vector<uint32_t> mesh_first;
+  std::vector<uint32_t> bone_ref_prefix;
 };
 
 // What a record's asset names: "pac\bg\bgNN.pac" + entry "20000 + 40 * LOD + type" (a body) or "card:TT" (a far card).
@@ -312,12 +321,13 @@ BodyStatus AsyncBodies::Request(int arena, int lod, int type, assets::Model& out
 }
 
 std::string LiveCrowdCounts::Text() const {
-  char b[900];
+  char b[1100];  // S156 CROWDGPU: room for the GPU segment
   std::snprintf(b, sizeof b,
                 "crowd: record %u (runs %u); members drawn %u (floor %u, stored pose %u) skipped %u; cards drawn %u skipped %u; classes %u, bakes %u; draws %u; refused %u; misses %u; hard failures %u; hidden %u; "
-                "CPU pose %u verts %u us, bad bones %u%s%s%s%s",
+                "CPU pose %u verts %u us, bad bones %u; GPU crowd %s (pose jobs %u in %u dispatch(es), %u verts; cull groups %u, members %u; pack %u us)%s%s%s%s",
                 records_crowd, run_members, members_drawn, floor_drawn, stored_pose, members_skipped, cards_drawn, cards_skipped, classes_drawn, bakes, draws, refused, misses, hard_failures,
-                hidden_listed, verts_posed, pose_us, bad_bones, skip_why.empty() ? "" : "; skipped: ", skip_why.c_str(), refusal.empty() ? "" : "; refusal: ", refusal.c_str());
+                hidden_listed, verts_posed, pose_us, bad_bones, gpu_active ? "active" : "off", gpu_pose_jobs, gpu_pose_blocks, gpu_verts_posed, gpu_cull_groups, gpu_cull_members, gpu_pose_us,
+                skip_why.empty() ? "" : "; skipped: ", skip_why.c_str(), refusal.empty() ? "" : "; refusal: ", refusal.c_str());
   char p[260];   // S103 D4
   std::snprintf(p, sizeof p, "; props %u (drawn %u, hidden %u, skipped %u, in place %u, neutral picture %u), singles %u (node mismatch %u, nodes != file skeleton %u, file slot map != identity %u); light fallbacks %u", props_listed, props_drawn, props_hidden, props_skipped, props_in_place, props_neutral_picture, singles_listed, singles_node_mismatch, singles_nodes_differ, singles_slot_map_nonidentity, light_fallbacks);
   std::string fp;   // S103 FHB
@@ -333,18 +343,29 @@ namespace {
 struct PoseSlot {   // one posed body (every mesh): a (LOD group, type, palette) of this frame
   uint32_t lod = 0, type = 0, first = 0, count = 0;
   std::vector<std::vector<InstVertex>> meshes;
+  std::vector<GpuMeshRange> gpu_meshes;  // S156 CROWDGPU: the pose pass's output ranges (filled when the dispatch is built)
+  bool gpu = false;                      // S156 CROWDGPU: this slot is posed by the dispatch, not on the CPU
+  uint32_t bad_bones = 0;                // S156 CROWDGPU: counted into the frame only once the dispatch is built (the CPU fallback counts its own)
 };
 struct Group {      // the members of one posed body
   uint32_t lod = 0, type = 0, first = 0, count = 0;
-  std::vector<float> worlds;   // 12 floats a member
+  std::vector<float> worlds;   // 12 floats a member (on a GPU frame: every listed member, the density-culled ones too)
+  std::vector<uint32_t> ranks;  // S156 CROWDGPU: the density rank of each member in `worlds`, same order
+  uint32_t kept = 0;            // S156 CROWDGPU: members the density keeps (on the CPU path: worlds.size() / 12)
   uint32_t floor = 0;
   int pose = -1;
+  bool gpu = false;             // S156 CROWDGPU: drawn from the cull pass's rows + indirect records this frame
+  uint32_t cull_slot = 0, record_first = 0;
 };
 struct CardGroup {
   uint32_t first = kNoPalette, count = 0;
   std::vector<float> worlds;
+  std::vector<uint32_t> ranks;  // S156 CROWDGPU: as Group::ranks
+  uint32_t kept = 0;
   int pose = -1;
   bool baked = false;
+  bool gpu = false;             // S156 CROWDGPU: as Group::gpu
+  uint32_t cull_slot = 0, record_first = 0;
 };
 }  // namespace
 
@@ -504,6 +525,7 @@ struct LiveCrowd::Impl {
     tiles.fill(Tile{});
     for (auto& q : atlas_quads) q.clear();
     bad_bones_by_class.fill(0);
+    gpu_source_verts = 0;  // S156 CROWDGPU: the classes are gone; the source buffer is refilled for the next arena (the buffers themselves are kept)
     card_quad.clear();
     lit_models.clear(), frame_lights.clear(), lights_record = nullptr, lights_frame = ~0ull;   // S103 L4
     pages.Clear();   // S103 B4F (the models and the shared page image are gone)
@@ -552,6 +574,18 @@ struct LiveCrowd::Impl {
       clean.meshes.push_back(std::move(me));
     }
     if (clean.meshes.empty()) { c.failed = true, c.why = "no drawable mesh"; return; }
+    {  // S156 CROWDGPU: mesh offsets + the weighted bone references by bone (PoseBody's bad-bone rule, counted once here)
+      c.mesh_first.clear(), c.bone_ref_prefix.assign(c.slots + 1, 0);
+      uint32_t at = 0;
+      for (const std::vector<StoredVertex>& mesh : c.meshes) {
+        c.mesh_first.push_back(at);
+        at += uint32_t(mesh.size());
+        for (const StoredVertex& v : mesh)
+          for (int j = 0; j < 4; ++j)
+            if (v.weights[j] > 0.f && v.bones[j] < c.slots) ++c.bone_ref_prefix[size_t(v.bones[j]) + 1];
+      }
+      for (size_t k = 1; k < c.bone_ref_prefix.size(); ++k) c.bone_ref_prefix[k] += c.bone_ref_prefix[k - 1];
+    }
     std::vector<std::string> warnings;
     c.model = fe.AddModel(clean, warnings, &shared_images);
     c.ok = c.model >= 0;
@@ -675,17 +709,288 @@ struct LiveCrowd::Impl {
     PoseSlot& p = pose_pool[pose_used];
     p.lod = lod, p.type = type, p.first = first, p.count = count;
     p.meshes.resize(body.meshes.size());
-    const bool pal = first != kNoPalette && !options.fault_no_palettes;
-    const float* palette = pal ? t.bones[first].m : nullptr;
+    p.gpu_meshes.assign(body.meshes.size(), GpuMeshRange{});
+    // S156 CROWDGPU: on a GPU frame the slot is only registered here; BuildGpuDispatch packs it into the pose dispatch before the
+    // bake. A slot first asked for after that dispatch was built (a card body adopted during the bake) is posed on the CPU, as is
+    // every slot when the dispatch cannot be built (GpuFallbackToCpu).
+    p.gpu = gpu_frame && !gpu_dispatch_done;
+    if (p.gpu) {
+      const bool pal = first != kNoPalette && !options.fault_no_palettes;
+      const uint32_t nodes = pal ? count : 0;
+      uint32_t bad = 0;
+      if (pal && !body.bone_ref_prefix.empty()) {  // (no palette: PoseBody counts no bad bones, and neither does this)
+        const uint32_t covered = nodes < body.bone_ref_prefix.size() ? body.bone_ref_prefix[nodes] : body.bone_ref_prefix.back();
+        bad = body.bone_ref_prefix.back() - covered;
+      }
+      p.bad_bones = bad;
+      for (const std::vector<StoredVertex>& mesh : body.meshes) counts.gpu_verts_posed += uint32_t(mesh.size());
+      return int(pose_used++);
+    }
+    CpuPoseSlot(p, t, body, counts);
+    return int(pose_used++);
+  }
+
+  // The CPU pose of one registered slot (the path before S156, kept whole as the fallback).
+  void CpuPoseSlot(PoseSlot& p, const SceneTables& t, BodyClass& body, LiveCrowdCounts& counts) {
+    p.gpu = false;
+    p.meshes.resize(body.meshes.size());
+    const bool pal = p.first != kNoPalette && !options.fault_no_palettes;
+    const float* palette = pal ? t.bones[p.first].m : nullptr;
     PoseTimer timer(&counts.pose_us);
     uint32_t bad = 0;
     for (size_t k = 0; k < body.meshes.size(); ++k) {
-      bad += PoseBody(body.meshes[k], palette, pal ? count : 0, p.meshes[k]);
+      bad += PoseBody(body.meshes[k], palette, pal ? p.count : 0, p.meshes[k]);
       counts.verts_posed += uint32_t(body.meshes[k].size());
     }
     counts.bad_bones += bad;
-    bad_bones_by_class[lod * kTypes + type] += bad;
-    return int(pose_used++);
+    bad_bones_by_class[p.lod * kTypes + p.type] += bad;
+  }
+
+  // ---- S156 CROWDGPU: the crowd pose + cull on the GPU, with the CPU path above kept whole as the fallback ----
+  // The switch is wwe2k14_crowd_gpu (default on, PerFrame). A frame takes the GPU path only while the switch is on, the density is
+  // above zero (at 0% the gather drops everyone, as before) and the renderer made the pipelines; any failure while building the
+  // dispatch (a buffer that cannot be made, more groups than the constant block holds) puts the whole frame back on the CPU path
+  // (GpuFallbackToCpu: the gather kept every member and its rank, so the CPU compaction draws exactly the same crowd).
+  bool gpu_frame = false;          // this recorded frame gathers for the GPU path
+  bool gpu_dispatch_done = false;  // this frame's dispatch is built (a pose slot asked for later is posed on the CPU)
+  int gpu_density = 100;
+  rdr::BufferId gpu_source = rdr::kNoBuffer, gpu_posed_buf = rdr::kNoBuffer, gpu_rows_buf = rdr::kNoBuffer, gpu_args_buf = rdr::kNoBuffer;
+  uint32_t gpu_source_cap = 0, gpu_posed_cap = 0, gpu_rows_cap = 0, gpu_args_cap = 0;  // capacities, in vertices / members / records
+  uint32_t gpu_source_verts = 0;   // the source buffer's watermark for this arena
+  int gpu_census = 0;              // 0 nothing said, 1 GPU path said, 2 fallback said (the census logs on a change, once a process a state)
+  uint64_t gpu_frames = 0;
+  std::vector<uint32_t> gpu_pose_words, gpu_cull_words, gpu_ranks;
+  std::vector<float> gpu_set_worlds;
+
+  void GpuCensus(bool active, const std::string& why) {
+    const int state = active ? 1 : 2;
+    if (gpu_census == state) return;
+    gpu_census = state;
+    if (active)
+      ::rdr::Log("[crowd][gpu] pose + cull compute ACTIVE (--wwe2k14_crowd_gpu on): the crowd is posed once per class and palette on the GPU, one cull dispatch a frame; density still applies per member");
+    else
+      ::rdr::Log("[crowd][gpu] CPU fallback (%s): the crowd is posed and listed on the CPU, as before", why.c_str());
+  }
+
+  bool EnsureGpuBuffer(rdr::BufferId& id, uint32_t& cap, uint32_t need, uint32_t elem_bytes, uint8_t usage, uint32_t min_elems) {
+    if (id != rdr::kNoBuffer && cap >= need) return true;
+    uint32_t want = std::max({need, cap * 2, min_elems});
+    const rdr::BufferId fresh = renderer.CreateStorageBuffer(size_t(want) * elem_bytes, usage);
+    if (fresh == rdr::kNoBuffer) return false;
+    if (id != rdr::kNoBuffer) renderer.DestroyBuffer(id);  // delayed: frames in flight may still read it
+    id = fresh, cap = want;
+    return true;
+  }
+
+  // One class's stored vertices into the source buffer (16 floats a vertex, rdr_crowd_pose.comp's layout). Uploaded once per arena;
+  // a source buffer that grows loses its contents, so every uploaded class is sent again.
+  bool UploadClassSource(BodyClass& c) {
+    if (c.src_uploaded) return true;
+    uint32_t verts = 0;
+    for (const std::vector<StoredVertex>& mesh : c.meshes) verts += uint32_t(mesh.size());
+    c.src_first = gpu_source_verts;
+    gpu_source_verts += verts;
+    const rdr::BufferId before = gpu_source;
+    if (!EnsureGpuBuffer(gpu_source, gpu_source_cap, gpu_source_verts, 64, rdr::kBufStorage, 16384)) return false;
+    if (gpu_source != before)
+      for (BodyClass& other : classes)
+        if (other.ok && other.src_uploaded) {
+          other.src_uploaded = false;
+          if (!SendClassSource(other)) return false;
+        }
+    return SendClassSource(c);
+  }
+  bool SendClassSource(BodyClass& c) {
+    std::vector<float> packed;
+    for (size_t k = 0; k < c.meshes.size(); ++k) {
+      packed.clear();
+      packed.reserve(c.meshes[k].size() * 16);
+      for (const StoredVertex& v : c.meshes[k]) {
+        packed.insert(packed.end(), v.pos, v.pos + 3);
+        packed.insert(packed.end(), v.normal, v.normal + 3);
+        packed.insert(packed.end(), v.uv, v.uv + 2);
+        packed.insert(packed.end(), v.weights, v.weights + 4);
+        for (int j = 0; j < 4; ++j) packed.push_back(float(v.bones[j]));
+      }
+      renderer.UpdateBuffer(gpu_source, size_t(c.src_first + c.mesh_first[k]) * 64, packed.data(), packed.size() * sizeof(float));
+    }
+    c.src_uploaded = true;
+    return true;
+  }
+
+  // The whole frame back on the CPU path: compact each group's worlds by the same rank rule the cull shader would have applied, and
+  // pose every registered slot on the CPU. The picture is the CPU path's, exactly.
+  void GpuFallbackToCpu(const SceneTables& t, LiveCrowdCounts& counts, const std::string& why) {
+    gpu_frame = false;
+    counts.gpu_active = false;
+    counts.gpu_pose_jobs = counts.gpu_pose_blocks = counts.gpu_verts_posed = counts.gpu_cull_groups = counts.gpu_cull_members = 0;
+    const auto compact = [&](std::vector<float>& worlds, const std::vector<uint32_t>& ranks) {
+      size_t kept = 0;
+      for (size_t i = 0; i < ranks.size(); ++i) {
+        if (int(ranks[i]) >= gpu_density) continue;
+        if (kept != i) std::memcpy(&worlds[kept * 12], &worlds[i * 12], 12 * sizeof(float));
+        ++kept;
+      }
+      worlds.resize(kept * 12);
+    };
+    for (size_t i = 0; i < ngroups; ++i) {
+      groups[i].gpu = false;
+      compact(groups[i].worlds, groups[i].ranks);
+    }
+    for (CardGroup& cg : card_groups) {
+      cg.gpu = false;
+      compact(cg.worlds, cg.ranks);
+    }
+    for (size_t i = 0; i < pose_used; ++i) {
+      PoseSlot& p = pose_pool[i];
+      if (p.gpu) CpuPoseSlot(p, t, classes[p.lod * kTypes + p.type], counts);
+    }
+    GpuCensus(false, why);
+  }
+
+  // Pack and record this frame's pose + cull dispatch. Called once per recorded frame, after the member groups and the card poses
+  // are registered and before the card bake. False = the caller puts the frame on the CPU path (GpuFallbackToCpu).
+  bool BuildGpuDispatch(const SceneTables& t, LiveCrowdCounts& counts, rdr::FrameBuilder& fb, std::string& why) {
+    const auto t0 = std::chrono::steady_clock::now();
+    struct Job { uint32_t src_first, count, dst_first, nodes; const float* palette; PoseSlot* slot; uint32_t mesh; };
+    std::vector<Job> jobs;
+    uint32_t posed_verts = 0, max_job_verts = 0;
+    for (size_t i = 0; i < pose_used; ++i) {
+      PoseSlot& p = pose_pool[i];
+      if (!p.gpu) continue;
+      BodyClass& body = classes[p.lod * kTypes + p.type];
+      if (!UploadClassSource(body)) return why = "the crowd source buffer could not be made", false;
+      const bool pal = p.first != kNoPalette && !options.fault_no_palettes;
+      for (size_t k = 0; k < body.meshes.size(); ++k) {
+        const uint32_t n = uint32_t(body.meshes[k].size());
+        jobs.push_back(Job{body.src_first + body.mesh_first[k], n, posed_verts, pal ? p.count : 0, pal ? t.bones[p.first].m : nullptr, &p, uint32_t(k)});
+        p.gpu_meshes[k] = GpuMeshRange{gpu_posed_buf, posed_verts * 32, n};  // the buffer id is fixed up below, once its capacity is known
+        posed_verts += n;
+        max_job_verts = std::max(max_job_verts, n);
+      }
+    }
+    // The cull groups: the member groups with a pose, then the card types with cards. One indirect record a mesh of the group's model.
+    struct CullGroup { std::vector<float>* worlds; std::vector<uint32_t>* ranks; uint32_t kept; int model; bool* gpu; uint32_t* cull_slot; uint32_t* record_first; };
+    std::vector<CullGroup> cull;
+    for (size_t i = 0; i < ngroups; ++i) {
+      Group& g = groups[i];
+      if (g.pose < 0 || g.worlds.empty()) continue;
+      cull.push_back(CullGroup{&g.worlds, &g.ranks, g.kept, classes[g.lod * kTypes + g.type].model, &g.gpu, &g.cull_slot, &g.record_first});
+    }
+    for (uint32_t type = 0; type < kTypes; ++type) {
+      CardGroup& cg = card_groups[type];
+      if (cg.worlds.empty()) continue;
+      cull.push_back(CullGroup{&cg.worlds, &cg.ranks, cg.kept, card_model, &cg.gpu, &cg.cull_slot, &cg.record_first});
+    }
+    if (jobs.empty() && cull.empty()) return true;  // no crowd to pose or cull this frame: no dispatch, nothing to fall back from
+    std::vector<std::vector<uint32_t>> record_index_counts;
+    uint32_t records = 0, members = 0;
+    for (const CullGroup& g : cull) {
+      std::vector<uint32_t> srcs, index_counts;
+      if (g.model < 0 || !fe.InstancedIndexCounts(g.model, srcs, index_counts)) index_counts.assign(1, 0);
+      records += uint32_t(index_counts.size());
+      members += uint32_t(g.ranks->size());
+      record_index_counts.push_back(std::move(index_counts));
+    }
+    if (1 + 2 * cull.size() + (records + 1) / 2 > 512) return why = "too many crowd groups for one cull dispatch", false;
+    if (!EnsureGpuBuffer(gpu_posed_buf, gpu_posed_cap, std::max(posed_verts, 1u), 32, uint8_t(rdr::kBufStorage | rdr::kBufVertex), 16384))
+      return why = "the posed-vertex buffer could not be made", false;
+    if (!cull.empty() && !EnsureGpuBuffer(gpu_rows_buf, gpu_rows_cap, std::max(members, 1u), 48, uint8_t(rdr::kBufStorage | rdr::kBufVertex), 4096))
+      return why = "the instance-row buffer could not be made", false;
+    if (!cull.empty() && !EnsureGpuBuffer(gpu_args_buf, gpu_args_cap, std::max(records, 1u), 20, uint8_t(rdr::kBufStorage | rdr::kBufIndirect), 256))
+      return why = "the indirect-record buffer could not be made", false;
+    for (size_t i = 0; i < pose_used; ++i)
+      if (pose_pool[i].gpu)
+        for (GpuMeshRange& r : pose_pool[i].gpu_meshes) r.buffer = gpu_posed_buf;
+    // The pose constant blocks: job headers first, then the palettes' rows (3 vec4 a node). A job whose palette alone cannot fit a
+    // block (more than 170 nodes) cannot be posed this way: the frame falls back whole.
+    gpu_pose_words.clear();
+    uint32_t blocks = 0, max_jobs = 0;
+    for (size_t at = 0; at < jobs.size();) {
+      size_t end = at;
+      uint32_t words = 1;
+      while (end < jobs.size() && words + 1 + 3 * jobs[end].nodes <= 512) words += 1 + 3 * jobs[end].nodes, ++end;
+      if (end == at) return why = "a crowd palette is too large for one pose dispatch", false;
+      const size_t block_at = gpu_pose_words.size();
+      gpu_pose_words.resize(block_at + 2048, 0);
+      uint32_t* w = gpu_pose_words.data() + block_at;
+      const uint32_t njobs = uint32_t(end - at);
+      w[0] = njobs;
+      uint32_t row = 1 + njobs;
+      for (size_t j = at; j < end; ++j) {
+        const Job& job = jobs[j];
+        uint32_t* h = w + 4 * (1 + (j - at));
+        h[0] = job.src_first, h[1] = job.count, h[2] = job.dst_first, h[3] = job.nodes | (row << 16);
+        for (uint32_t node = 0; node < job.nodes; ++node) {
+          const float* m = job.palette + size_t(node) * 16;
+          for (int r = 0; r < 3; ++r) {
+            float rows4[4] = {m[r], m[4 + r], m[8 + r], m[12 + r]};
+            std::memcpy(w + 4 * (row + 3 * node + r), rows4, sizeof rows4);
+          }
+        }
+        row += 3 * job.nodes;
+      }
+      max_jobs = std::max(max_jobs, njobs);
+      ++blocks;
+      at = end;
+    }
+    // The cull constants, the members' rows and ranks (the geometry blob the cull shader reads).
+    gpu_cull_words.assign(2048, 0);
+    gpu_set_worlds.clear();
+    gpu_ranks.clear();
+    uint32_t slot_at = 0, record_at = 0;
+    for (size_t gi = 0; gi < cull.size(); ++gi) {
+      CullGroup& g = cull[gi];
+      const uint32_t first = uint32_t(gpu_ranks.size());
+      const uint32_t n = uint32_t(g.ranks->size());
+      gpu_set_worlds.insert(gpu_set_worlds.end(), g.worlds->begin(), g.worlds->end());
+      gpu_ranks.insert(gpu_ranks.end(), g.ranks->begin(), g.ranks->end());
+      uint32_t* h = gpu_cull_words.data() + 4 * (1 + 2 * gi);
+      h[0] = first, h[1] = n, h[2] = slot_at, h[3] = record_at;
+      h[4] = uint32_t(record_index_counts[gi].size());
+      *g.gpu = true, *g.cull_slot = slot_at, *g.record_first = record_at;
+      slot_at += n;
+      record_at += uint32_t(record_index_counts[gi].size());
+    }
+    gpu_cull_words[0] = uint32_t(cull.size()), gpu_cull_words[1] = records, gpu_cull_words[2] = uint32_t(gpu_density);
+    {
+      uint32_t r = 0;
+      for (const std::vector<uint32_t>& per_group : record_index_counts)
+        for (const uint32_t index_count : per_group) {
+          uint32_t* at = gpu_cull_words.data() + 4 * (1 + 2 * cull.size() + r / 2) + (r % 2) * 2;
+          at[0] = index_count;
+          ++r;
+        }
+    }
+    rdr::CrowdDispatchOp op;
+    op.source = gpu_source, op.posed = gpu_posed_buf, op.rows = gpu_rows_buf, op.args = gpu_args_buf;
+    if (blocks) op.pose_constants = fb.PushConstants(gpu_pose_words.data(), blocks * rdr::kCrowdConstantBytes);
+    op.pose_blocks = blocks;
+    op.pose_groups_y = max_jobs;
+    op.pose_groups_x = (max_job_verts + 63) / 64;
+    if (!cull.empty()) {
+      op.cull_constants = fb.PushConstants(gpu_cull_words.data(), rdr::kCrowdConstantBytes);
+      op.cull_groups = uint32_t(cull.size());
+      op.set_offset = fb.PushGeometry(gpu_set_worlds.data(), uint32_t(gpu_set_worlds.size() * sizeof(float)), 16);
+      op.set_bytes = uint32_t(gpu_set_worlds.size() * sizeof(float));
+      op.rank_offset = fb.PushGeometry(gpu_ranks.data(), uint32_t(gpu_ranks.size() * sizeof(uint32_t)), 16);
+      op.rank_bytes = uint32_t(gpu_ranks.size() * sizeof(uint32_t));
+    }
+    fb.CrowdDispatch(op);
+    gpu_dispatch_done = true;
+    counts.gpu_active = true;
+    counts.gpu_pose_jobs = uint32_t(jobs.size());
+    counts.gpu_pose_blocks = blocks;
+    counts.gpu_cull_groups = uint32_t(cull.size());
+    counts.gpu_cull_members = members;
+    for (size_t i = 0; i < pose_used; ++i)
+      if (pose_pool[i].gpu) counts.bad_bones += pose_pool[i].bad_bones, bad_bones_by_class[pose_pool[i].lod * kTypes + pose_pool[i].type] += pose_pool[i].bad_bones;
+    counts.gpu_pose_us = uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+    GpuCensus(true, "");
+    if (++gpu_frames == 1 || gpu_frames % 600 == 0)
+      ::rdr::Log("[crowd][gpu] frame %llu: pose jobs %u in %u dispatch(es), %u verts; cull groups %u, members %u, density %d%%; pack %u us",
+               (unsigned long long)gpu_frames, counts.gpu_pose_jobs, blocks, counts.gpu_verts_posed, counts.gpu_cull_groups, members, gpu_density, counts.gpu_pose_us);
+    return true;
   }
 
   // ---- S103 D4: the signs / foam hands ----
@@ -835,7 +1140,7 @@ struct LiveCrowd::Impl {
     if (ngroups == groups.size()) groups.emplace_back();
     Group& g = groups[ngroups];
     g.lod = lod, g.type = type, g.first = first, g.count = count, g.floor = 0, g.pose = -1;
-    g.worlds.clear();
+    g.worlds.clear(), g.ranks.clear(), g.kept = 0, g.gpu = false;  // S156 CROWDGPU
     last_group = ngroups++;
     return g;
   }
@@ -855,7 +1160,7 @@ struct LiveCrowd::Impl {
     for (uint32_t type = 0; type < kTypes; ++type) {
       CardGroup& cg = card_groups[type];
       if (cg.worlds.empty()) continue;
-      const uint32_t n = uint32_t(cg.worlds.size() / 12);
+      const uint32_t n = cg.kept;  // S156 CROWDGPU: kept, not worlds/12
       BodyClass* body = Resolve(0, type, counts);
       if (!body || card_model < 0) { counts.cards_skipped += n; if (body && counts.skip_why.empty()) counts.skip_why = "no card quad model"; cg.worlds.clear(); continue; }
       if (!EnsureAtlas()) { counts.cards_skipped += n; if (counts.skip_why.empty()) counts.skip_why = "no card picture image"; cg.worlds.clear(); continue; }
@@ -863,10 +1168,12 @@ struct LiveCrowd::Impl {
       j.type = type, j.black = options.fault_cards_black, j.d = InstancedDraw{}, j.pose = -1;
       if (!j.black) {
         const bool pal = cg.first != kNoPalette && !options.fault_no_palettes;
-        cg.pose = Pose(0, type, pal ? cg.first : kNoPalette, pal ? cg.count : 0, *record, *body, counts);   // (the members' pose of the same palette is reused)
+        if (cg.pose < 0) cg.pose = Pose(0, type, pal ? cg.first : kNoPalette, pal ? cg.count : 0, *record, *body, counts);   // (the members' pose of the same palette is reused; S156: on a GPU frame it was registered before the dispatch)
         j.pose = cg.pose;
         InstancedDraw& d = j.d;
-        d.no_blend = true, d.model = body->model, d.posed = &pose_pool[size_t(cg.pose)].meshes, d.worlds = identity, d.count = 1, d.view_proj = ortho, d.eye = eye, d.game_space = true, d.lights = LightsOf(body->model, counts);
+        d.no_blend = true, d.model = body->model, d.worlds = identity, d.count = 1, d.view_proj = ortho, d.eye = eye, d.game_space = true, d.lights = LightsOf(body->model, counts);
+        if (pose_pool[size_t(cg.pose)].gpu) d.gpu_posed = &pose_pool[size_t(cg.pose)].gpu_meshes;  // S156 CROWDGPU
+        else d.posed = &pose_pool[size_t(cg.pose)].meshes;
       }
       uint64_t key = 0;
       if (skip_same && !j.black) {
@@ -880,6 +1187,9 @@ struct LiveCrowd::Impl {
         const uint64_t pg[2] = {fe.texture_update_count(TexTag::Page), fe.texture_update_bytes(TexTag::Page)};   // the page's CONTENT (a key change sends it: the counters move)
         key = AtlasMix(key, pg, sizeof pg);
         key = AtlasMix(key, &made, sizeof made);
+        // S156 CROWDGPU: a GPU-posed bake's dry hash names the posed range, not its contents; the palette is the content, so it is mixed in here.
+        if (!j.black && pose_pool[size_t(j.pose)].gpu && cg.first != kNoPalette && !options.fault_no_palettes)
+          key = AtlasMix(key, record->bones[cg.first].m, size_t(cg.count) * sizeof(Mat4));
         Tile& t = tiles[type];
         if (t.valid && (t.key == key || options.fault_atlas_stale) && made > 0) {   // kept: the atlas holds exactly this picture
           ++counts.bakes_same_inputs;
@@ -941,7 +1251,8 @@ struct LiveCrowd::Impl {
       uint32_t made = 0;
       for (int part = 0; part < 3; ++part) {   // top gutter, bottom gutter, the tile
         InstancedDraw dd = j.d;
-        dd.posed = &pose_pool[size_t(j.pose)].meshes;
+        if (pose_pool[size_t(j.pose)].gpu) dd.posed = nullptr, dd.gpu_posed = &pose_pool[size_t(j.pose)].gpu_meshes;  // S156 CROWDGPU
+        else dd.posed = &pose_pool[size_t(j.pose)].meshes, dd.gpu_posed = nullptr;
         const rdr::Rect& vp = part == 0 ? top_vp : part == 1 ? bot_vp : main_vp;
         dd.viewport_rect = &vp, dd.scissor_rect = part == 0 ? &top_sc : part == 1 ? &bot_sc : &main_sc;
         const uint32_t m = fe.DrawInstanced(dd, bake, fb, st);
@@ -1119,9 +1430,23 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
     // One density for the whole recorded frame. The panel can write the live value from the UI thread
     // while this gather runs; taking it once here means the frame is all old or all new, never mixed.
     const int density_percent = crowd_density::LiveDensity(wwe2k14::start::Quality().crowd_density);
+    // S156 CROWDGPU: this frame's path, decided once before the gather (the gather keeps the density-culled members and their ranks
+    // only on a GPU frame, for the cull shader; at 0% the gather drops everyone as before). The switch is read per frame, so an A/B
+    // flip in one run takes effect on the next recorded frame; a device that cannot dispatch falls back, said once in the census.
+    s.gpu_density = density_percent;
+    s.gpu_dispatch_done = false;
+    s.gpu_frame = false;
+    if (density_percent > 0) {
+      if (!rdr_sw::BoolSeen(rdr_sw::kCrowdGpu, true, frames_)) s.GpuCensus(false, "--wwe2k14_crowd_gpu is off");
+      else {
+        std::string why;
+        if (s.renderer.CrowdGpuReady(why)) s.gpu_frame = true;
+        else s.GpuCensus(false, why);
+      }
+    }
     s.rank.NextFrame(frames_);
     s.ngroups = 0, s.last_group = 0, s.pose_used = 0, s.adopted = 0;
-    for (CardGroup& g : s.card_groups) g.first = kNoPalette, g.count = 0, g.worlds.clear(), g.pose = -1, g.baked = false;
+    for (CardGroup& g : s.card_groups) g.first = kNoPalette, g.count = 0, g.worlds.clear(), g.ranks.clear(), g.kept = 0, g.pose = -1, g.baked = false, g.gpu = false;  // S156 CROWDGPU
     for (auto& kv : s.prop_worlds) kv.second.clear();   // S103 D4
     s.pic_cache.BeginFrame();   // S103 D6 review 1: looked up again every frame (the bytes may have changed)
     if (!t) return;
@@ -1134,28 +1459,37 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
       // S103 SPB (SP2 M3; review M1): the player's CROWD DENSITY. A figure is drawn while its rank (0-99 of its world position: c76.w c77.w c78.w, the translation) is below the percent, as the stream binder does
       // (binder.h CrowdRank: the same tracker, so a waved sign keeps its rank) for the members AND the far cards (the stream's card path culls them too). 100 = every figure (the default: no test, no cost).
       // The decision is crowd_density.h Decide (unit test tools\crowd\crowd_density_test.cpp).
+      uint32_t rank = 0;  // S156 CROWDGPU: the member's density rank (0 at density 100, where Decide never asks)
       const auto verdict = crowd_density::Decide(info.card, s.options.no_cards, s.options.no_members, density_percent, [&]() {
         uint32_t w3, w7, w11;
         std::memcpy(&w3, rows + 3, 4), std::memcpy(&w7, rows + 7, 4), std::memcpy(&w11, rows + 11, 4);
-        return s.rank.Rank(w3, w7, w11);
+        return rank = s.rank.Rank(w3, w7, w11);
       });
       if (verdict == crowd_density::Figure::Skipped) {
         if (info.card) ++counts_.cards_skipped, skip("cards left out (no_cards)");
         else ++counts_.members_skipped, skip("members left out (no_members)");
         return;
       }
-      if (verdict == crowd_density::Figure::Culled) { ++counts_.density_culled; return; }
+      const bool culled = verdict == crowd_density::Figure::Culled;
+      if (culled) {
+        ++counts_.density_culled;
+        if (!s.gpu_frame) return;  // S156 CROWDGPU: on a GPU frame the member is kept with its rank; the cull shader drops it (or the CPU fallback compacts it away)
+      }
       if (info.card) {
         CardGroup& g = s.card_groups[info.type];
         if (g.first == kNoPalette && palette_ok) g.first = first, g.count = count;
         g.worlds.insert(g.worlds.end(), rows, rows + 12);
+        g.ranks.push_back(rank);
+        g.kept += !culled;
         return;
       }
       const bool pal = palette_ok && !s.options.fault_no_palettes;
-      if (!pal) ++counts_.stored_pose;   // no palette in the record: the stored pose, drawn and counted (never dropped)
+      if (!pal && !culled) ++counts_.stored_pose;   // no palette in the record: the stored pose, drawn and counted (never dropped)
       Group& g = s.GroupFor(info.lod, info.type, pal ? first : kNoPalette, pal ? count : 0);
       g.worlds.insert(g.worlds.end(), rows, rows + 12);
-      g.floor += floor;
+      g.ranks.push_back(rank);
+      g.kept += !culled;
+      g.floor += floor && !culled;
     };
     float rows[12];
     for (const Object& o : t->objects) {
@@ -1252,12 +1586,26 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
     for (size_t i = 0; i < s.ngroups; ++i) {
       Group& g = s.groups[i];
       BodyClass* body = s.Resolve(g.lod, g.type, counts_);
-      if (!body) { counts_.members_skipped += uint32_t(g.worlds.size() / 12); g.pose = -1; continue; }
+      if (!body) { counts_.members_skipped += g.kept; g.pose = -1; continue; }  // S156 CROWDGPU: kept, not worlds/12 (a GPU frame lists the culled too)
       g.pose = s.Pose(g.lod, g.type, g.first, g.count, *t, *body, counts_);
     }
     for (auto& kv : s.prop_worlds) {   // S103 D4: each key's class (built at Prefetch; here only when no Prefetch ran)
       if (kv.second.empty()) continue;
       if (!s.PreparePropClass(kv.first.first, counts_)) { counts_.props_skipped += uint32_t(kv.second.size() / 12); kv.second.clear(); }
+    }
+    // S156 CROWDGPU: register the card poses too, then build the one pose + cull dispatch before the bake reads the posed vertices.
+    // A card body that is not resident yet is left to the bake loops below (Resolve there; its pose then runs on the CPU).
+    if (s.gpu_frame) {
+      for (uint32_t type = 0; type < kTypes; ++type) {
+        CardGroup& cg = s.card_groups[type];
+        if (cg.worlds.empty() || s.options.fault_cards_black) continue;
+        BodyClass& body = s.classes[type];
+        if (!body.ok) continue;
+        const bool pal = cg.first != kNoPalette && !s.options.fault_no_palettes;
+        cg.pose = s.Pose(0, type, pal ? cg.first : kNoPalette, pal ? cg.count : 0, *t, body, counts_);
+      }
+      std::string why;
+      if (!s.BuildGpuDispatch(*t, counts_, fb, why)) s.GpuFallbackToCpu(*t, counts_, why);
     }
     // ---- the card bake: our own 64 x 64 picture per type with cards, from the type's near body posed with the card palette, LIT with the frame's crowd set (S103 L4: the game's bake runs skinned_lit_lm_vertex; the far card quad is then drawn UNLIT, the picture is already lit) ----
     float ortho[16] = {2.f / 164.f, 0, 0, 0, 0, -2.f / 250.f, 0, 0, 0, 0, 0.001f, 0, 0, -1.f, 0.5f, 1.f};  // the game's card camera (CROWD_CARDS_PROMOTION_MAP 1.3, lane CC: x 2/164, y -2/250 offset -1, z 0.001 + 0.5)
@@ -1273,7 +1621,7 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
     for (uint32_t type = 0; type < kTypes; ++type) {
       CardGroup& cg = s.card_groups[type];
       if (cg.worlds.empty()) continue;
-      const uint32_t n = uint32_t(cg.worlds.size() / 12);
+      const uint32_t n = cg.kept;  // S156 CROWDGPU: kept, not worlds/12 (a GPU frame lists the culled too)
       BodyClass* body = s.Resolve(0, type, counts_);
       if (!body || s.card_model < 0) { counts_.cards_skipped += n; if (body && counts_.skip_why.empty()) counts_.skip_why = "no card quad model"; cg.worlds.clear(); continue; }
       const rdr::ImageId image = s.CardImage(type);
@@ -1301,9 +1649,11 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
       ++counts_.bakes, ++counts_.bake_passes;
       if (s.options.fault_cards_black) { cg.baked = true; continue; }  // planted: the picture stays cleared (transparent black: the cut-out leaves nothing)
       const bool pal = cg.first != kNoPalette && !s.options.fault_no_palettes;
-      cg.pose = s.Pose(0, type, pal ? cg.first : kNoPalette, pal ? cg.count : 0, *t, *body, counts_);   // (the members' pose of the same palette is reused)
+      if (cg.pose < 0) cg.pose = s.Pose(0, type, pal ? cg.first : kNoPalette, pal ? cg.count : 0, *t, *body, counts_);   // (the members' pose of the same palette is reused; S156: on a GPU frame it was registered before the dispatch)
       InstancedDraw d;
-      d.no_blend = true, d.model = body->model, d.posed = &s.pose_pool[size_t(cg.pose)].meshes, d.worlds = kIdentity, d.count = 1, d.view_proj = ortho, d.eye = kEye, d.game_space = true, d.lights = s.LightsOf(body->model, counts_);
+      d.no_blend = true, d.model = body->model, d.worlds = kIdentity, d.count = 1, d.view_proj = ortho, d.eye = kEye, d.game_space = true, d.lights = s.LightsOf(body->model, counts_);
+      if (s.pose_pool[size_t(cg.pose)].gpu) d.gpu_posed = &s.pose_pool[size_t(cg.pose)].gpu_meshes;  // S156 CROWDGPU
+      else d.posed = &s.pose_pool[size_t(cg.pose)].meshes;
       StageCtx bake = ctx;
       bake.width = bake.height = kCardPictureSize;
       InstancedStats st;
@@ -1320,10 +1670,15 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
   // ---- the members: one instanced draw per (class, mesh) ----
   for (size_t i = 0; i < s.ngroups; ++i) {
     Group& g = s.groups[i];
-    if (g.pose < 0) continue;   // (counted as skipped at Maps)
-    const uint32_t n = uint32_t(g.worlds.size() / 12);
+    if (g.pose < 0 || !g.kept) continue;   // (counted as skipped at Maps; S156: a group the density culled whole draws nothing)
+    const uint32_t n = g.kept;
     InstancedDraw d;
-    d.model = s.classes[g.lod * kTypes + g.type].model, d.posed = &s.pose_pool[size_t(g.pose)].meshes, d.worlds = g.worlds.data(), d.count = n, d.view_proj = ctx.view_proj, d.eye = ctx.eye, d.game_space = true, d.lights = s.LightsOf(d.model, counts_);   // S103 L4
+    d.model = s.classes[g.lod * kTypes + g.type].model, d.worlds = g.worlds.data(), d.count = n, d.view_proj = ctx.view_proj, d.eye = ctx.eye, d.game_space = true, d.lights = s.LightsOf(d.model, counts_);   // S103 L4
+    if (g.gpu) {  // S156 CROWDGPU: the posed vertices, the kept rows and the indirect records are the dispatch's
+      d.gpu_posed = &s.pose_pool[size_t(g.pose)].gpu_meshes;
+      d.gpu_rows = rdr::BufferRange{s.gpu_rows_buf, g.cull_slot * 48};
+      d.gpu_args = rdr::BufferRange{s.gpu_args_buf, g.record_first * 20};
+    } else d.posed = &s.pose_pool[size_t(g.pose)].meshes;
     InstancedStats st;
     d.group = g.floor ? rdr::kGrpCrowdFloor : rdr::kGrpCrowd;   // S103 GSTP
     d.alpha_test = 0;   // S111 CROWDATEST: the stands members and the seated floor people draw with the crowd node's alpha test OFF (sub_82519508 audience_draw_entry), whatever the texture's alpha
@@ -1337,11 +1692,12 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
   // ---- the far cards: one instanced draw of the quad per type, the type's baked picture as slot 0 ----
   for (uint32_t type = 0; type < kTypes; ++type) {
     CardGroup& cg = s.card_groups[type];
-    const uint32_t n = uint32_t(cg.worlds.size() / 12);
+    const uint32_t n = cg.kept;  // S156 CROWDGPU: kept, not worlds/12
     if (!n) continue;
     if (s.card_model < 0 || !cg.baked) { counts_.cards_skipped += n; if (counts_.skip_why.empty()) counts_.skip_why = "card picture not baked"; continue; }
     InstancedDraw d;
     d.model = s.card_model, d.posed = s.frame_atlas ? s.AtlasQuad(type) : &s.card_quad, d.worlds = cg.worlds.data(), d.count = n, d.slot0 = s.frame_atlas ? s.atlas_image : s.card_image[type], d.tag_salt = s.frame_atlas ? type + 1u : 0u, d.aniso_override = s.frame_atlas ? 1 : 0;   // S103 CB1: the atlas tile's quad
+    if (cg.gpu) d.gpu_rows = rdr::BufferRange{s.gpu_rows_buf, cg.cull_slot * 48}, d.gpu_args = rdr::BufferRange{s.gpu_args_buf, cg.record_first * 20};  // S156 CROWDGPU
     d.view_proj = ctx.view_proj, d.eye = ctx.eye, d.game_space = true, d.clamp_slot0 = true;   // (S103 L4: the quad is the UNLIT variant: no light is read; S111 CARDCULL: back faces culled, DrawInstanced's own rule)
     d.plant_two_sided = s.options.fault_cards_two_sided;   // S111 CROWDCULLSRC planted twin (rig fault cards_two_sided): the pre-CARDCULL two-sided card, test only
     d.alpha_test = 1;   // S111 CROWDATEST: the far cards are the one crowd family the game tests (sub_825185B0 audience_draw_blocks turns the test and the blend on for its card loop)

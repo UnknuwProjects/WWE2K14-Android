@@ -93,7 +93,7 @@ struct Rect {
   uint32_t width = 0, height = 0;
 };
 
-enum class OpKind : uint8_t { Targets, Clear, Draw, Copy, Present, Dispatch /* S102 L1b */ };
+enum class OpKind : uint8_t { Targets, Clear, Draw, Copy, Present, Dispatch /* S102 L1b */, CrowdDispatch /* S156 CROWDGPU */ };
 
 struct Op {
   OpKind kind;
@@ -209,6 +209,7 @@ struct DrawOp {
   uint32_t fs_constants;
   BufferRange vertex[2];
   BufferRange index;      // kNoBuffer: not indexed
+  BufferRange indirect;   // S156 CROWDGPU: kNoBuffer = a direct draw; else one VkDrawIndexedIndirectCommand at this offset (count/instances then only feed the census)
   uint32_t count;         // indices or vertices
   uint32_t first;         // first index or vertex
   int32_t base_vertex;
@@ -253,6 +254,38 @@ struct DispatchOp {
   uint32_t constants = 0;
 };
 
+// S156 CROWDGPU: the crowd's two compute passes in one step, recorded before the card bake and the member draws that read their results.
+// Pose: `pose_blocks` constant blocks of 8,192 bytes at `pose_constants` in Frame::constants (rdr_crowd_pose.comp: job headers + palette
+// rows), one dispatch a block, stored vertices read from `source`, posed vertices written to `posed` (drawn as a vertex buffer).
+// Cull: one dispatch (rdr_crowd_cull.comp) with its constant block at `cull_constants`; the members' instance rows and density ranks are
+// read from this frame's geometry blob at `set_offset` / `rank_offset`, the kept rows are written compacted to `rows` (a vertex buffer)
+// and one indirect record a mesh to `args`. The step is persistent work: it runs in a frame that is never shown (the card bake reads the
+// posed vertices there), and a display-only redraw reads the buffers the full frame's step left, as the light cubes' readers do.
+constexpr uint32_t kCrowdConstantBytes = 8192;
+struct CrowdDispatchOp {
+  BufferId source = kNoBuffer;
+  BufferId posed = kNoBuffer;
+  BufferId rows = kNoBuffer;
+  BufferId args = kNoBuffer;
+  uint32_t pose_constants = 0;
+  uint32_t pose_blocks = 0;
+  uint32_t pose_groups_y = 0;  // the most jobs in any one block (the dispatch's y; a block with fewer jobs reads a zeroed header)
+  uint32_t pose_groups_x = 0;  // ceil(the most vertices in any job / 64)
+  uint32_t cull_constants = 0;
+  uint32_t cull_groups = 0;    // one workgroup a crowd group; 0 = no cull dispatch (no group this frame)
+  uint32_t set_offset = 0;     // byte offset into Frame::geometry: the members' instance rows (48 bytes a member)
+  uint32_t set_bytes = 0;
+  uint32_t rank_offset = 0;    // byte offset into Frame::geometry: one uint density rank a member, in the same order
+  uint32_t rank_bytes = 0;
+};
+
+// What a buffer made by Renderer::CreateStorageBuffer may be used as, besides the transfer destination every buffer gets.
+enum BufferUsage : uint8_t {
+  kBufStorage = 1,   // a compute shader reads or writes it
+  kBufVertex = 2,    // a draw reads it as a vertex buffer
+  kBufIndirect = 4,  // a draw reads its indirect command from it
+};
+
 template <class T>
 struct Span {
   const T* data = nullptr;
@@ -286,6 +319,7 @@ struct Frame {
   Span<CopyOp> copies;
   Span<PresentOp> presents;
   Span<DispatchOp> dispatches;   // S102 L1b
+  Span<CrowdDispatchOp> crowd_dispatches;  // S156 CROWDGPU
   Span<DrawState> states;
   Span<DynamicState> dynamics;
   Span<SamplerDesc> samplers;

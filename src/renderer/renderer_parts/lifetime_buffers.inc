@@ -401,9 +401,48 @@ BufferId Renderer::CreateBuffer(size_t bytes, const void* initial) {
   }
   vkBindBufferMemory(dev, entry.buffer, entry.memory.memory, entry.memory.offset);
   entry.bytes = bytes;
+  entry.vk_usage = info.usage;  // S156 CROWDGPU
   entry.live = true;
   if (initial && entry.memory.mapped) std::memcpy(entry.memory.mapped, initial, bytes);  // a new buffer: the GPU cannot be using it yet
   else if (initial) UpdateBuffer(BufferId(id), 0, initial, bytes);
+  return BufferId(id);
+}
+
+BufferId Renderer::CreateStorageBuffer(size_t bytes, uint8_t usage) {  // S156 CROWDGPU
+  Impl& im = *impl_;
+  const uint32_t id = im.buffers.Add();
+  if (!id) {
+    Problem("buffer_table_full", "more than %u buffers", kChunkSize * kMaxChunks);
+    return kNoBuffer;
+  }
+  BufferEntry& entry = im.buffers[id];
+  VkDevice dev = im.device.device();
+  VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  info.size = bytes;
+  info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | ((usage & kBufStorage) ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0) |
+               ((usage & kBufVertex) ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0) | ((usage & kBufIndirect) ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0);
+  if (vkCreateBuffer(dev, &info, nullptr, &entry.buffer) != VK_SUCCESS) {
+    Problem("buffer_create_failed", "%zu bytes (storage)", bytes);
+    entry.buffer = VK_NULL_HANDLE;
+    im.buffers.Remove(id);
+    return kNoBuffer;
+  }
+  VkMemoryRequirements needs{};
+  vkGetBufferMemoryRequirements(dev, entry.buffer, &needs);
+  const bool direct = im.device.caps().unified_memory;
+  const VkMemoryPropertyFlags required = direct ? (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+  if (!im.allocator.Alloc(needs, required, 0, true, entry.memory)) {
+    Problem("buffer_memory_failed", "%zu bytes (storage)", bytes);
+    vkDestroyBuffer(dev, entry.buffer, nullptr);
+    entry.buffer = VK_NULL_HANDLE;
+    im.buffers.Remove(id);
+    return kNoBuffer;
+  }
+  vkBindBufferMemory(dev, entry.buffer, entry.memory.memory, entry.memory.offset);
+  entry.bytes = bytes;
+  entry.vk_usage = info.usage;
+  entry.live = true;
+  entry.host = false, entry.last_read = 0;
   return BufferId(id);
 }
 
@@ -465,6 +504,7 @@ BufferId Renderer::CreateHostBuffer(size_t bytes, uint8_t** mapped) {   // S103 
   }
   vkBindBufferMemory(dev, entry.buffer, entry.memory.memory, entry.memory.offset);
   entry.bytes = bytes;
+  entry.vk_usage = info.usage;  // S156 CROWDGPU
   entry.live = true;
   entry.host = true, entry.last_read = 0;
   im.host_buffers.fetch_add(1, std::memory_order_relaxed);

@@ -763,7 +763,8 @@ def main():
             plain_todo.append(path)
 
     # S102 lane L1b (docs\renderer\PRELIGHT_DIRECT.md section 9): the light-cube compute shader (rdr_skin_once.comp is built by tools\shaders\build_skin_once.py, not here) and its planted twin (the faces swapped)
-    for comp, defines, suffix in (('rdr_light_cubes.comp', (), ''), ('rdr_light_dirs.comp', (), ''), ('rdr_light_dirs.comp', ('FACE_SWAP',), '_swap')):
+    for comp, defines, suffix in (('rdr_light_cubes.comp', (), ''), ('rdr_light_dirs.comp', (), ''), ('rdr_light_dirs.comp', ('FACE_SWAP',), '_swap'),
+                                  ('rdr_crowd_pose.comp', (), ''), ('rdr_crowd_cull.comp', (), '')):  # S156 CROWDGPU: the crowd pose + cull passes
         path = os.path.join(SOURCE, comp)
         header = os.path.join(OUT, comp.replace('.', '_') + suffix + '.h')
         if force or not os.path.exists(header) or os.path.getmtime(header) < max(os.path.getmtime(path), newest_include):

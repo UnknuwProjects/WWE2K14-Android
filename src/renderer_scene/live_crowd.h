@@ -117,6 +117,9 @@ struct LiveCrowdCounts {
   uint32_t hard_failures = 0;                       // classes whose body cannot be loaded (cached: not retried)
   uint32_t verts_posed = 0;                         // vertices skinned on the CPU this frame (each (LOD, type, palette) once)
   uint32_t pose_us = 0;                             // microseconds of that CPU pose
+  // S156 CROWDGPU: this frame's GPU crowd work (0 on the CPU path). gpu_pose_us is the CPU time spent packing the dispatch, not GPU time.
+  uint32_t gpu_pose_jobs = 0, gpu_pose_blocks = 0, gpu_verts_posed = 0, gpu_cull_groups = 0, gpu_cull_members = 0, gpu_pose_us = 0;
+  bool gpu_active = false;                          // the pose + cull dispatches were recorded this frame
   uint32_t bad_bones = 0;                           // vertex bone references past the palette this frame (LiveCrowd::BadBonesByClass)
   uint32_t hidden_listed = 0;                       // record crowd objects with the hidden flag (not drawn unless fault_ignore_hidden)
   uint32_t foreign = 0;                             // S103 D2: Crowd-class objects whose asset is not a crowd body (not skipped: another applier draws them)

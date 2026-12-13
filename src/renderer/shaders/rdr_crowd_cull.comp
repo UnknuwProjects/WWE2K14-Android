@@ -1,0 +1,67 @@
+#version 450
+// S156 CROWDGPU: the crowd cull pass. One workgroup per crowd group (a
+// member group of one posed body, or a far-card type); its members are
+// walked in chunks of 128, in the record's order. The game's classifier
+// and LiveCrowd's gather already decided who is listed; this pass applies
+// the player's CROWD DENSITY (a member is kept while its rank, made on the
+// CPU by the same tracker the CPU path uses, is below the percent), writes
+// the kept members' instance rows compacted in order, and fills the group's
+// indirect draw records {index count, kept count, 0, 0, 0}, one a mesh.
+// Built by tools/renderer/compile_shaders.py.
+layout(local_size_x = 128) in;
+
+// w[0] = {groups, records, density (1..100), -}
+// w[1 + 2 g] = group g {first member in Set/Ranks, count, first slot in
+// Rows, first record in Args}; w[2 + 2 g] = {records of the group, -, -, -}
+// w[1 + 2 groups + r / 2] = record r's index count (.x even r, .z odd r).
+layout(set = 0, binding = 0) uniform Constants { uvec4 w[512]; } c;
+layout(std430, set = 0, binding = 1) readonly buffer Set { vec4 s[]; } set_rows;  // 3 vec4 a member (the c76-c78 rows)
+layout(std430, set = 0, binding = 2) readonly buffer Ranks { uint v[]; } ranks;   // the density rank of each member, 0..99
+layout(std430, set = 0, binding = 3) writeonly buffer Rows { vec4 o[]; } rows;    // 3 vec4 an instance, compacted per group
+layout(std430, set = 0, binding = 4) writeonly buffer Args { uint a[]; } args;    // 5 words a record (VkDrawIndexedIndirectCommand)
+
+shared uint scan[128];
+
+void main() {
+  uint g = gl_WorkGroupID.x;
+  uint lid = gl_LocalInvocationID.x;
+  uvec4 head = c.w[0];
+  uvec4 gw = c.w[1u + 2u * g];
+  uint first = gw.x;
+  uint n = gw.y;
+  uint base = gw.z;
+  uint density = head.z;
+  uint running = 0u;
+  for (uint chunk = 0u; chunk < n; chunk += 128u) {
+    uint k = chunk + lid;
+    uint keep = (k < n && ranks.v[first + k] < density) ? 1u : 0u;
+    scan[lid] = keep;
+    barrier();
+    for (uint off = 1u; off < 128u; off <<= 1u) {  // inclusive prefix sum of the kept bits
+      uint add = lid >= off ? scan[lid - off] : 0u;
+      barrier();
+      scan[lid] += add;
+      barrier();
+    }
+    if (keep != 0u) {
+      uint src = (first + k) * 3u;
+      uint slot = (base + running + scan[lid] - 1u) * 3u;
+      rows.o[slot] = set_rows.s[src];
+      rows.o[slot + 1u] = set_rows.s[src + 1u];
+      rows.o[slot + 2u] = set_rows.s[src + 2u];
+    }
+    running += scan[127];
+    barrier();  // the next chunk writes scan[] again
+  }
+  uint rec_first = gw.w;
+  uint rec_count = c.w[2u + 2u * g].x;
+  for (uint r = lid; r < rec_count; r += 128u) {
+    uint rec = rec_first + r;
+    uvec4 q = c.w[1u + 2u * head.x + (rec >> 1u)];
+    args.a[rec * 5u] = (rec & 1u) == 0u ? q.x : q.z;
+    args.a[rec * 5u + 1u] = running;
+    args.a[rec * 5u + 2u] = 0u;
+    args.a[rec * 5u + 3u] = 0u;
+    args.a[rec * 5u + 4u] = 0u;
+  }
+}

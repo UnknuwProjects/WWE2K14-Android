@@ -61,6 +61,8 @@ static census_flush::Site g_cf_half, g_cf_fetch, g_cf_lean, g_cf_barrier, g_cf_o
 #include "shaders/spv/rdr_light_cubes_comp.h"  // S102 L1b
 #include "shaders/spv/rdr_light_dirs_comp.h"  // S102 L1b review F7: the direction table
 #include "shaders/spv/rdr_light_dirs_comp_swap.h"  // S102 L1b (the planted twin)
+#include "shaders/spv/rdr_crowd_pose_comp.h"  // S156 CROWDGPU
+#include "shaders/spv/rdr_crowd_cull_comp.h"  // S156 CROWDGPU
 namespace rdr { constexpr uint8_t kBlitTag = 0xFE; }  // S102 G2: a stamp class of its own for the cap's blit (summed into output AND reported apart)
 #include "vk_api.h"
 
@@ -96,6 +98,7 @@ constexpr uint64_t kMaxStagedBytes = 256ull << 20;
 #include "renderer_parts/compile.inc"  // split: compile
 #include "renderer_parts/record_pass.inc"  // split: record_pass
 #include "renderer_parts/half_cubes_copy.inc"  // split: half_cubes_copy
+#include "renderer_parts/crowd_compute.inc"  // split: crowd_compute (S156 CROWDGPU)
 #include "renderer_parts/present_dlss_overlay.inc"  // split: present_dlss_overlay
 #include "renderer_parts/render.inc"  // split: render
 #include "renderer_parts/gpu_time.inc"  // split: gpu_time

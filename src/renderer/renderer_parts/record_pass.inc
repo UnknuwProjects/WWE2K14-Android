@@ -17,7 +17,8 @@ void Renderer::Impl::RecordPass(VkCommandBuffer cmd, const Frame& frame, const P
       if (frame.ops[i - 1].kind == OpKind::Draw) { plant_op = i - 1; break; }
   const auto plant_draw = [&](const DrawOp& d) {  // S102 M1 test plant (rplay --counts-plant N): one extra draw, the repeat of the draw before it. The picture is not meant to be judged.
     plant_done = true;
-    if (d.index.buffer != kNoBuffer) vkCmdDrawIndexed(cmd, d.count, d.instances, d.first, d.base_vertex, 0), ++pc.indexed_draws, pc.indices += uint64_t(d.count) * d.instances;
+    if (d.indirect.buffer != kNoBuffer) vkCmdDrawIndexedIndirect(cmd, buffers[d.indirect.buffer].buffer, d.indirect.offset, 1, 20), ++pc.indexed_draws, pc.indices += uint64_t(d.count) * d.instances;  // S156 CROWDGPU
+    else if (d.index.buffer != kNoBuffer) vkCmdDrawIndexed(cmd, d.count, d.instances, d.first, d.base_vertex, 0), ++pc.indexed_draws, pc.indices += uint64_t(d.count) * d.instances;
     else vkCmdDraw(cmd, d.count, d.instances, d.first, 0), ++pc.draws, pc.vertices += uint64_t(d.count) * d.instances;
     pc.area_px += dyn_area_now;
   };
@@ -306,7 +307,8 @@ void Renderer::Impl::RecordPass(VkCommandBuffer cmd, const Frame& frame, const P
             vkCmdBindIndexBuffer(cmd, buffer, draw.index.offset + (frame_owned ? geometry_base : 0), draw.index_32bit ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
             ++pc.index_binds;
           }
-          vkCmdDrawIndexed(cmd, draw.count, draw.instances, draw.first, draw.base_vertex, 0);
+          if (draw.indirect.buffer != kNoBuffer) vkCmdDrawIndexedIndirect(cmd, buffers[draw.indirect.buffer].buffer, draw.indirect.offset, 1, 20);  // S156 CROWDGPU
+          else vkCmdDrawIndexed(cmd, draw.count, draw.instances, draw.first, draw.base_vertex, 0);
           ++pc.indexed_draws, pc.indices += uint64_t(draw.count) * draw.instances;
         } else {
           vkCmdDraw(cmd, draw.count, draw.instances, draw.first, 0);
@@ -628,7 +630,8 @@ void Renderer::Impl::RecordPass(VkCommandBuffer cmd, const Frame& frame, const P
       }
       int32_t draw_base_vertex = draw.base_vertex;
       if (crumbs::g_plant.load(std::memory_order_relaxed) == 5 && !plant5_done) plant5_done = true, draw_base_vertex += 1 << 22;  // S102 D1 TEST ONLY (rplay --crumbs-plant 5): one vertex fetch a frame far past its vertex buffer: GPU-assisted validation must flag it
-      vkCmdDrawIndexed(cmd, draw.count, draw.instances, draw.first, draw_base_vertex, 0);
+      if (draw.indirect.buffer != kNoBuffer) vkCmdDrawIndexedIndirect(cmd, buffers[draw.indirect.buffer].buffer, draw.indirect.offset, 1, 20);  // S156 CROWDGPU
+      else vkCmdDrawIndexed(cmd, draw.count, draw.instances, draw.first, draw_base_vertex, 0);
       ++pc.indexed_draws, pc.indices += uint64_t(draw.count) * draw.instances;  // S102 M1
     } else {
       vkCmdDraw(cmd, draw.count, draw.instances, draw.first, 0);

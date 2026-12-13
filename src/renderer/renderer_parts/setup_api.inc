@@ -51,7 +51,7 @@ bool Renderer::Impl::Init(const RendererOptions& opts, std::string& error) {
   // The ring: one section per frame in flight, for constants and dynamic geometry.
   VkBufferCreateInfo ring_info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   ring_info.size = kRingSection * opts.frames_in_flight;
-  ring_info.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+  ring_info.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;  // S156 CROWDGPU: the cull pass reads the members' rows + ranks from the geometry blob
   vkCreateBuffer(dev, &ring_info, nullptr, &ring);
   VkMemoryRequirements ring_needs{};
   vkGetBufferMemoryRequirements(dev, ring, &ring_needs);
@@ -251,6 +251,15 @@ void Renderer::Impl::Shutdown() {
   if (lc_pool) vkDestroyDescriptorPool(dev, lc_pool, nullptr);
   if (lc_layout) vkDestroyPipelineLayout(dev, lc_layout, nullptr);
   if (lc_set_layout) vkDestroyDescriptorSetLayout(dev, lc_set_layout, nullptr);
+  if (cg_pose_pipeline) vkDestroyPipeline(dev, cg_pose_pipeline, nullptr);  // S156 CROWDGPU
+  if (cg_cull_pipeline) vkDestroyPipeline(dev, cg_cull_pipeline, nullptr);
+  if (cg_pose_module) vkDestroyShaderModule(dev, cg_pose_module, nullptr);
+  if (cg_cull_module) vkDestroyShaderModule(dev, cg_cull_module, nullptr);
+  if (cg_pool) vkDestroyDescriptorPool(dev, cg_pool, nullptr);
+  if (cg_pose_layout) vkDestroyPipelineLayout(dev, cg_pose_layout, nullptr);
+  if (cg_cull_layout) vkDestroyPipelineLayout(dev, cg_cull_layout, nullptr);
+  if (cg_pose_set_layout) vkDestroyDescriptorSetLayout(dev, cg_pose_set_layout, nullptr);
+  if (cg_cull_set_layout) vkDestroyDescriptorSetLayout(dev, cg_cull_set_layout, nullptr);
   vkDestroyBuffer(dev, ring, nullptr);
   vkDestroyPipelineCache(dev, pipeline_cache, nullptr);
   vkDestroyDescriptorPool(dev, constants_pool, nullptr);

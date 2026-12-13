@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.1-beta.9] - 2026-12-13
+
+### Added
+
+- Crowd posing and culling on the GPU (Session 156, adopted from upstream v0.5.3): the crowd is posed once per class and palette in a compute pass and culled with one dispatch a frame, instead of the CPU listing every spectator each frame. The members that survive are exactly the ones the CPU path kept, and live density from beta.8 still applies per member. Two things differ from upstream on purpose: there is a kill switch, `--wwe2k14_crowd_gpu=false`, and a full CPU fallback — switch off, density 0, no compute, a refused pipeline or a failed buffer all return the frame to the old path exactly, where upstream would leave empty stands. The log carries a `[crowd][gpu]` census line, ACTIVE or CPU fallback with the reason, so the phone run can prove which path ran. This is the last beta slot before the stable release, and it is the test: upstream measured this on an Adreno phone, never on Mali, so whether compute behaves on Mali-G68 with the MaliSX2 driver is exactly what this beta decides. If it misbehaves, the release default can be flipped without another round. This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days.
+
 ## [v0.7.1-beta.8] - 2026-12-13
 
 ### Added

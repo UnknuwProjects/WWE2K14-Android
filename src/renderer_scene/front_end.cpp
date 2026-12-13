@@ -3444,7 +3444,7 @@ bool FrontEnd::Record(const SceneFrame& frame, rdr::FrameBuilder& fb, const Live
 // bound by name like any object's (BindMaterial), its yAudience vertex variant swapped for the instanced twin, the constants filled by name (Resolve) for an identity world.
 uint32_t FrontEnd::DrawInstanced(const InstancedDraw& d, const StageCtx& sctx, rdr::FrameBuilder& fb, InstancedStats& st) {
   const auto refuse = [&](const std::string& why) { ++st.meshes_refused; if (st.first_refusal.empty()) st.first_refusal = why; };
-  if (d.model < 0 || size_t(d.model) >= models_.size() || !models_[size_t(d.model)]->live || !d.posed || !d.worlds || d.count == 0) return 0;
+  if (d.model < 0 || size_t(d.model) >= models_.size() || !models_[size_t(d.model)]->live || (!d.posed && !d.gpu_posed) || !d.worlds || d.count == 0) return 0;  // S156 CROWDGPU: gpu_posed stands in for posed
   ModelData& m = Mod(d.model);
   ApplyLmRow(m);   // S103 B3: the crowd takes the frame's row too (SetLmRow ran at this frame's Record)
   const float* vp = d.view_proj ? d.view_proj : sctx.view_proj;
@@ -3471,9 +3471,13 @@ uint32_t FrontEnd::DrawInstanced(const InstancedDraw& d, const StageCtx& sctx, r
   bool have_instances = false;
   std::vector<uint8_t>& block = inst_block_;  // (kept across frames: no per-frame allocation)
   uint32_t draws = 0;
+  uint32_t mesh_ord = 0;  // S156 CROWDGPU: the mesh's place in the model's order (its indirect record), counted even for a refused mesh
   for (const ModelData::Mesh& me : m.meshes) {
+    const uint32_t ord = mesh_ord++;
     if (me.chunk || me.skinned || me.placement >= 0) { refuse("mesh is skinned / placed: not an instanced crowd piece"); continue; }
-    if (size_t(me.src) >= d.posed->size() || (*d.posed)[size_t(me.src)].size() != me.vertex_count) { refuse("posed vertices missing or of another count for mesh " + std::to_string(me.src)); continue; }
+    if (d.gpu_posed) {  // S156 CROWDGPU: the pose pass's range for this mesh
+      if (size_t(me.src) >= d.gpu_posed->size() || (*d.gpu_posed)[size_t(me.src)].buffer == rdr::kNoBuffer || (*d.gpu_posed)[size_t(me.src)].vertex_count != me.vertex_count) { refuse("GPU posed vertices missing or of another count for mesh " + std::to_string(me.src)); continue; }
+    } else if (size_t(me.src) >= d.posed->size() || (*d.posed)[size_t(me.src)].size() != me.vertex_count) { refuse("posed vertices missing or of another count for mesh " + std::to_string(me.src)); continue; }
     const assets::Material fallback;
     const assets::Material& mat = me.material >= 0 ? m.materials[size_t(me.material)] : fallback;
     const Bound& b = BindMaterial(m, me.material, false, LmMode::Own);
@@ -3570,7 +3574,8 @@ uint32_t FrontEnd::DrawInstanced(const InstancedDraw& d, const StageCtx& sctx, r
       set.slots[slot].vertex = 1;
     }
     if (dry) {   // S103 CB1: the inputs of this mesh's draw, hashed; nothing pushed or recorded
-      const std::vector<InstVertex>& hv = (*d.posed)[size_t(me.src)];
+      const std::vector<InstVertex> empty_verts;  // S156 CROWDGPU: a GPU-posed bake hashes its range (below), not CPU vertices
+      const std::vector<InstVertex>& hv = d.gpu_posed ? empty_verts : (*d.posed)[size_t(me.src)];
       const rdr::DynamicState hd = tested ? AlphaDynamic(dynamic, pcls, options_.plant_old_alpha_ref) : dynamic;
       mix(&state, sizeof state), mix(&hd, sizeof hd);
       for (const rdr::TextureSlot& ts : set.slots) mix(&ts.image, sizeof ts.image), mix(&ts.kind, sizeof ts.kind), mix(&ts.vertex, sizeof ts.vertex);
@@ -3578,11 +3583,11 @@ uint32_t FrontEnd::DrawInstanced(const InstancedDraw& d, const StageCtx& sctx, r
       mix(&hm, sizeof hm), mix(&me.src, sizeof me.src);
       pack(b.choice.vs, kVariants[b.choice.vs]), pack(ps, fv);
       mix(hv.data(), hv.size() * sizeof(InstVertex)), mix(d.worlds, size_t(d.count) * 48u);
+      if (d.gpu_posed) { const GpuMeshRange& gr = (*d.gpu_posed)[size_t(me.src)]; mix(&gr.buffer, sizeof gr.buffer), mix(&gr.offset, sizeof gr.offset), mix(&gr.vertex_count, sizeof gr.vertex_count); }  // S156 CROWDGPU (the caller mixes the palette itself)
       ++draws;
       continue;
     }
-    if (!have_instances) instance_offset = fb.PushGeometry(d.worlds, d.count * 48u, 16), have_instances = true;
-    const std::vector<InstVertex>& verts = (*d.posed)[size_t(me.src)];
+    if (!have_instances && d.gpu_rows.buffer == rdr::kNoBuffer) instance_offset = fb.PushGeometry(d.worlds, d.count * 48u, 16), have_instances = true;  // S156 CROWDGPU: GPU rows need no push
     rdr::DrawOp op{};
     op.state = fb.State(state);
     op.dynamic = fb.Dynamic(tested ? AlphaDynamic(dynamic, pcls, options_.plant_old_alpha_ref) : dynamic);
@@ -3590,8 +3595,10 @@ uint32_t FrontEnd::DrawInstanced(const InstancedDraw& d, const StageCtx& sctx, r
     op.vs_constants = pack(b.choice.vs, kVariants[b.choice.vs]);
     const uint32_t vs_pushed = pushed_bytes;
     op.fs_constants = pack(ps, fv);
-    op.vertex[0] = {rdr::kFrameGeometry, fb.PushGeometry(verts.data(), uint32_t(verts.size() * sizeof(InstVertex)), 16)};
-    op.vertex[1] = {rdr::kFrameGeometry, instance_offset};
+    if (d.gpu_posed) { const GpuMeshRange& gr = (*d.gpu_posed)[size_t(me.src)]; op.vertex[0] = {gr.buffer, gr.offset}; }  // S156 CROWDGPU
+    else { const std::vector<InstVertex>& verts = (*d.posed)[size_t(me.src)]; op.vertex[0] = {rdr::kFrameGeometry, fb.PushGeometry(verts.data(), uint32_t(verts.size() * sizeof(InstVertex)), 16)}; }
+    op.vertex[1] = d.gpu_rows.buffer != rdr::kNoBuffer ? d.gpu_rows : rdr::BufferRange{rdr::kFrameGeometry, instance_offset};  // S156 CROWDGPU
+    if (d.gpu_args.buffer != rdr::kNoBuffer) op.indirect = {d.gpu_args.buffer, d.gpu_args.offset + ord * 20u};  // S156 CROWDGPU: one record a mesh
     op.index = {m.ib, me.ib_offset};
     op.index_32bit = 1;
     op.count = me.index_count;
@@ -3638,6 +3645,14 @@ std::string FrontEnd::InstancedRefusal(int model) {
     if (InstLayoutFor(b.choice.vs) == 0xFFFF) return std::string("instanced twin ") + kVariants[vs_twin].name + " reads an input the instanced layout does not carry";
   }
   return std::string();
+}
+
+// S156 CROWDGPU: the meshes of an instanced model in DrawInstanced's order, for the cull pass's indirect records.
+bool FrontEnd::InstancedIndexCounts(int model, std::vector<uint32_t>& srcs, std::vector<uint32_t>& index_counts) {
+  srcs.clear(), index_counts.clear();
+  if (model < 0 || size_t(model) >= models_.size() || !models_[size_t(model)]->live) return false;
+  for (const ModelData::Mesh& me : Mod(model).meshes) srcs.push_back(uint32_t(me.src)), index_counts.push_back(me.index_count);
+  return true;
 }
 
 // S101 lane 15: a live texture (the entrance's tron video frames, the stage light-map page) takes a new picture. The caller gives RGBA8 of the

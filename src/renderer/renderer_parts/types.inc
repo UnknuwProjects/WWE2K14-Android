@@ -142,6 +142,7 @@ struct BufferEntry {
   VkBuffer buffer = VK_NULL_HANDLE;
   Allocation memory;
   size_t bytes = 0;
+  VkBufferUsageFlags vk_usage = 0;  // S156 CROWDGPU: what it was made with (the crowd dispatch checks its buffers before binding them)
   bool live = false;
   bool host = false;        // S103 PF2: made by CreateHostBuffer (the host writes it in place)
   uint64_t last_read = 0;   // S103 PF2: (host buffers) the newest Render serial whose draws name this buffer, + 1; 0 = never (atomic_ref: Render writes, the front end reads)
@@ -339,7 +340,7 @@ struct PassPlan {
   bool depth_cleared = false;  // a full depth / stencil clear became the load op
 };
 
-enum class StepKind : uint8_t { Pass, Copy, Present, Dispatch /* S102 L1b */ };
+enum class StepKind : uint8_t { Pass, Copy, Present, Dispatch /* S102 L1b */, CrowdDispatch /* S156 CROWDGPU */ };
 struct Step {
   StepKind kind;
   uint32_t index;
