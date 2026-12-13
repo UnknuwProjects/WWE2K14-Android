@@ -48,6 +48,7 @@
 #include "renderer_scene/props_map_switch.h"             // S103 PMS: rdr_scene::props_map::g_on (stored here, both builds)
 #include "renderer_scene/floor_blood_switch.h"           // S111 BLOODMOD: rdr_scene::floor_blood::g_on (the permanent blood mod; stored here, both builds)
 #include "renderer_scene/stage_lmpage.h"              // S103 L8: the stage-page fade switch (stored here, both builds)
+#include "renderer_scene/crowd_density.h"             // the live crowd density the panel writes mid-match (seeded from PlayerQuality below)
 
 REXCVAR_DEFINE_BOOL(wwe2k14_rdr_soft_particles, true, "wwe2k14",
                     "S103 PRT: soft particles (the game's GMEV type-11 switch): a batch drawn soft fades by the gap to our scene depth (one depth copy a frame that has one). Off = soft batches are drawn hard, no copy. Read once at start");
@@ -249,6 +250,9 @@ const Applied& ApplyStartSettings() {
   rdr::g_low_tier.store(q.low_tier, std::memory_order_relaxed);   // live_map_chain.cpp runs no chain under LOW; the stream's output levers read it too
   }
   a.quality = q;
+  // Crowd density can change mid-match from the in-game panel. Seed its live atomic with the start
+  // value; after this the panel owns it and PlayerQuality stays the start snapshot.
+  rdr_scene::crowd_density::SetLiveDensity(q.crowd_density);
   // S103 L8 (stage_lmpage.h): the stage-page fade switch, StartOnly, stored here for both builds (reader.h used to copy it inside its stream-only block)
   rdr_scene::stage_lmpage::g_on.store(REXCVAR_GET(wwe2k14_rdr_stage_lmpage), std::memory_order_relaxed);
   rdr_scene::floor_blood::g_on.store(REXCVAR_GET(wwe2k14_mods_permanent_blood), std::memory_order_relaxed);   // S111 BLOODMOD: the mod (both builds store it; the weapon drawer and the pool hook read it)

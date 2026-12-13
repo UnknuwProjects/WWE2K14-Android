@@ -36,11 +36,12 @@
 // so writing to the game's own settings file instead would be silently discarded at the next launch. Every change
 // is saved at once, the launcher's way (no Apply step); what the change needs is written next to it:
 //
-//   APPLIES AT ONCE     texture filtering (the SDK's anisotropic_override is read per draw), the
-//     performance overlay and dynamic resolution in GRAPHICS (the overlay is read every present, the
-//     controller reads the dynamic-resolution flag every frame), menu touch (applied when the panel
-//     closes), permanent blood (the switch is read every frame) and the cheats (the tick reads the
-//     live switches).
+//   APPLIES AT ONCE     texture filtering (the SDK's anisotropic_override is read per draw), crowd
+//     density (the crowd gather reads the live atomic once per recorded frame), the performance
+//     overlay and dynamic resolution in GRAPHICS (the overlay is read every present, the controller
+//     reads the dynamic-resolution flag every frame), menu touch (applied when the panel closes),
+//     permanent blood (the switch is read every frame) and the cheats (the tick reads the live
+//     switches). A preset's crowd density is live too; the rest of a preset still needs a restart.
 //   APPLIES AFTER RESTART  everything else, including the render-scale slider (which also triggers the
 //     "Preparing shaders" precompile before the next PLAY, since the draw scale is in the precompile key).
 //
@@ -88,6 +89,7 @@
 #include "../input_script.h"  // g_picker_pad_filter: the pad gate's slot (the music picker's, lane 291)
 #include "../renderer_scene/sampler_table.h"  // g_aniso_override: the live texture-filter path
 #include "../renderer_scene/floor_blood_switch.h"  // g_on: the live permanent-blood switch
+#include "../renderer_scene/crowd_density.h"       // the live crowd density the crowd gather reads
 #include "../touch_state.h"  // MenuTouchLive's switch, flipped while the panel is open
 #include "../cheats.h"       // CHEATS tab: the toggles' live switches (the tick reads them, the panel writes them)
 
@@ -438,16 +440,16 @@ inline void ApplyPreset(Values& v, int preset) {
   v.sgsr = p.sgsr;
 }
 
-// True when a setting that needs a restart differs from what this run started with. Texture filtering, the
-// performance overlay, dynamic resolution, menu touch, permanent blood and the cheats are the live ones, so
-// they are the fields left out here.
+// True when a setting that needs a restart differs from what this run started with. Texture filtering,
+// crowd density, the performance overlay, dynamic resolution, menu touch, permanent blood and the cheats
+// are the live ones, so they are the fields left out here.
 inline bool RestartDirty(const Values& cur, const Values& opened) {
   return cur.quality_tier != opened.quality_tier || cur.resolution != opened.resolution ||
          cur.render_percent != opened.render_percent || cur.frame_rate != opened.frame_rate ||
          cur.fps_lock != opened.fps_lock || cur.aspect != opened.aspect || cur.sgsr != opened.sgsr ||
          cur.shadows != opened.shadows ||
          cur.depth_of_field != opened.depth_of_field || cur.film_grain != opened.film_grain ||
-         cur.crowd_density != opened.crowd_density || cur.language != opened.language ||
+         cur.language != opened.language ||
          cur.driver != opened.driver || cur.touch_mode != opened.touch_mode ||
          cur.touch_size != opened.touch_size || cur.touch_opacity != opened.touch_opacity ||
          cur.touch_vibrate != opened.touch_vibrate ||
@@ -487,6 +489,16 @@ inline void ApplyDynamicResLive(bool on) {
 // again (the drawer stops drawing the kept views).
 inline void ApplyPermanentBloodLive(bool on) {
   rdr_scene::floor_blood::g_on.store(on, std::memory_order_relaxed);
+}
+
+// Crowd density applies at once: the stream-free crowd gather reads this atomic once per recorded
+// frame (live_crowd.cpp), so the next frame already uses the new value and no frame mixes two values.
+// The flag is kept in step for anything that reads it later; PlayerQuality is not written here, it
+// stays the start snapshot (start_settings.h).
+inline void ApplyCrowdDensityLive(int density) {
+  const int clamped = std::clamp(density, 0, 100);
+  rex::cvar::SetFlagByName("gpu_scene_crowd_density", std::to_string(clamped));
+  rdr_scene::crowd_density::SetLiveDensity(clamped);
 }
 
 // Menu touch applies at the close, no restart: the panel holds the switch off while it is open and gives
@@ -606,6 +618,8 @@ inline void LeaveLow(State& s, int tier) {
       (v.crowd_density == 70 || v.crowd_density == 50 || v.crowd_density == 0)) {
     v.crowd_density = s.low_prev_crowd;
     SaveInt("crowd_density", v.crowd_density);
+    ApplyCrowdDensityLive(v.crowd_density);
+    REXLOG_INFO("[wwe2k14][panel] crowd density {}% (live, LOW left)", v.crowd_density);
   }
   s.low_prev_crowd = -1;
   v.quality_tier = tier;
@@ -679,7 +693,7 @@ class Panel final : public rex::ui::ImGuiDialog { public:
       }
       if (!ec) s.storage_saves = n;
     }
-    REXLOG_INFO("[wwe2k14][panel] settings opened (storage %s)", s.storage_root.c_str());
+    REXLOG_INFO("[wwe2k14][panel] settings opened (storage {})", s.storage_root);
   }
 
   void OnClosed() {
@@ -691,6 +705,9 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     SaveInt("crowd_density", s.cur.crowd_density);
     SaveInt("touch_size", s.cur.touch_size);
     SaveInt("touch_opacity", s.cur.touch_opacity);
+    REXLOG_INFO("[wwe2k14][panel] settings closed (crowd density {}% live, restart {})",
+                rdr_scene::crowd_density::LiveDensity(s.cur.crowd_density),
+                RestartDirty(s.cur, s.opened) ? "needed" : "not needed");
     if (s.gate_installed) {
       // What was held at the close stays hidden until it is let go (the picker's release latch, S1). The gate
       // stays installed while the latch drains: handing the slot back now would leave the latch with no reader,
@@ -961,7 +978,7 @@ class Panel final : public rex::ui::ImGuiDialog { public:
         cur.texture_filter = i;
         ApplyTextureFilterLive(i);
         SaveInt("texture_filter", i);
-        REXLOG_INFO("[wwe2k14][panel] texture filtering %s (live)", kFilterNames[i]);
+        REXLOG_INFO("[wwe2k14][panel] texture filtering {} (live)", kFilterNames[i]);
       }
     }
 
@@ -974,6 +991,29 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     }
     Note("%s", T("Lowers the resolution a step while the phone cannot keep up, then steps back up when it can. Applies at once - no restart.",
                  "Menurunkan resolusi selangkah saat HP tidak sanggup, lalu naik lagi saat sudah bisa. Langsung berlaku - tanpa restart."));
+
+    // Crowd density is live: the crowd gather reads the atomic once per recorded frame, so dragging
+    // this thins or refills the arena behind the panel straight away. The file is written when the
+    // finger lets go, like the render-scale slider; OnClosed saves the draft too.
+    GroupLabel(T("CROWD DENSITY", "KEPADATAN PENONTON"), scale);
+    {
+      int crowd = cur.crowd_density;
+      if (ImGui::SliderInt("##crowd_live", &crowd, 0, 100, "%d%%")) {
+        crowd = (std::clamp(crowd, 0, 100) + 5) / 10 * 10;
+        if (crowd != cur.crowd_density) {
+          cur.crowd_density = crowd;
+          ApplyCrowdDensityLive(crowd);
+        }
+      }
+      if (ImGui::IsItemDeactivatedAfterEdit()) {
+        SaveInt("crowd_density", cur.crowd_density);
+        REXLOG_INFO("[wwe2k14][panel] crowd density {}% (live)", cur.crowd_density);
+      }
+    }
+    // ("100%%": a bare % in a Note format string is a conversion - the old "100%" read a vararg that was
+    // never passed. Both languages escape it.)
+    Note("%s", T("100%% is the normal look; 0%% is an empty arena. Applies at once - no restart.",
+                 "100%% tampilan normal; 0%% arena kosong. Langsung berlaku - tanpa restart."));
 
     // The performance overlay, here with the other live rows: it applies at once, not on restart, so the
     // rows say so. The mode is the master switch (OFF = all off, LIGHT/VERBOSE = the saved meter selection);
@@ -1027,8 +1067,8 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     auto T = [&](const char* en, const char* id) { return ind ? id : en; };
     ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 0.85f), "%s",
                        T("APPLIES AFTER RESTART", "BERLAKU SETELAH RESTART"));
-    Note("%s", T("Everything below takes effect when the game restarts.",
-                 "Semua di bawah ini berlaku saat game di-restart."));
+    Note("%s", T("Everything below takes effect when the game restarts, except a preset's crowd density, which applies at once.",
+                 "Semua di bawah ini berlaku saat game di-restart, kecuali kepadatan penonton dari preset, yang langsung berlaku."));
     if (cur.render_percent != s.opened.render_percent || EffectiveDrawHeight(cur) != EffectiveDrawHeight(s.opened))
       Note("%s", T("The render scale changed: shaders prepare once before the game starts.",
                    "Skala render berubah: shader disiapkan sekali sebelum game dimulai."));
@@ -1048,7 +1088,9 @@ class Panel final : public rex::ui::ImGuiDialog { public:
         ApplyPreset(cur, i);
         s.slider_percent = RenderPercentFromDrawHeight(EffectiveDrawHeight(cur));
         SavePreset(cur);
-        REXLOG_INFO("[wwe2k14][panel] preset %s applied", kPanelPresets[i].name);
+        ApplyCrowdDensityLive(cur.crowd_density);   // the preset's crowd is live; the rest waits for the restart
+        REXLOG_INFO("[wwe2k14][panel] preset {} applied (crowd density {}% live, the rest after restart)",
+                    kPanelPresets[i].name, cur.crowd_density);
       }
     }
     if (preset < 0 && cur.quality_tier != 0)
@@ -1160,19 +1202,8 @@ class Panel final : public rex::ui::ImGuiDialog { public:
     if (ToggleRow(T("DEPTH OF FIELD", "DEPTH OF FIELD"), &cur.depth_of_field)) SaveBool("depth_of_field", cur.depth_of_field);
     if (ToggleRow(T("VINTAGE LOOK (RETRO ARENAS)", "TAMPILAN VINTAGE (ARENA RETRO)"), &cur.film_grain))
       SaveBool("film_grain", cur.film_grain);
-    GroupLabel(T("CROWD DENSITY", "KEPADATAN PENONTON"), scale);
-    {
-      int crowd = cur.crowd_density;
-      if (ImGui::SliderInt("##crowd", &crowd, 0, 100, "%d%%")) {
-        crowd = (std::clamp(crowd, 0, 100) + 5) / 10 * 10;
-        if (crowd != cur.crowd_density) cur.crowd_density = crowd;
-      }
-      if (ImGui::IsItemDeactivatedAfterEdit()) SaveInt("crowd_density", cur.crowd_density);
-    }
-    // ("100%%": a bare % in a Note format string is a conversion - the old "100%" read a vararg that was
-    // never passed. Both languages escape it.)
-    Note("%s", T("100%% is the normal look; 0%% is an empty arena.",
-                 "100%% tampilan normal; 0%% arena kosong."));
+    // Crowd density used to sit here, restart-only. It is live now, so its slider is in DrawLive with
+    // the other settings that apply at once; a preset above still sets it, live, as part of the bundle.
   }
 
   void DrawDriver(State& s, float scale) {

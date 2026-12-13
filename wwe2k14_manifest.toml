@@ -108,3 +108,23 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 #   branches, so every decider pass to the pair goes through it. Log-only: announce and first-seen
 #   before the LR filter, detail only for the decider's call, the original always runs. CI link is
 #   the proof the symbol exists; the phone run is the proof it fires.
+0x8256E478 = {} # Strike counter eligibility predicate (S154, the strike-gate probe); 10 direct bl callers,
+#   four of them the 523/772 sites (return addresses flat 0x824F24F0 / 0x82680BAC / 0x826BE07C /
+#   0x826BE26C). A real function entry (own prologue + epilogue) inside the .pdata fragment that
+#   starts at PE 0x825731D0, so the bl-target discovery path never registers it — the same
+#   gate/starter/check-B precedent, not the 0x825DB0C0 failure. Log-only: announce and first-seen
+#   before any filter, detail for human-involved and 523-site calls, the original always runs and
+#   no return is flipped. CI link is the proof the symbol exists; the phone run is the proof it fires.
+0x82550920 = {} # Strike paired value function (S154); 9 direct bl callers, paired with the predicate
+#   above at the 523/772 sites, which refuse when it returns -1. A real function entry (own
+#   prologue + epilogue) inside the .pdata fragment that starts at PE 0x825551A8 — the same
+#   precedent as above. Log-only: announce and first-seen before the filter, detail for human
+#   calls, the original always runs. CI link is the proof the symbol exists.
+0x824F5000 = {} # Strike 444/457 switch caller (S154); 15 direct bl callers. A real function entry
+#   (own prologue + epilogue) inside the .pdata fragment that starts at PE 0x824F9DD8 — the same
+#   precedent as above. Log-only: announce and first-seen before the filter, detail for
+#   human-involved calls, the original always runs. CI link is the proof the symbol exists.
+0x8281C4D0 = {} # Loading-screen text getter (S151 tip round 6); a .pdata START with no direct bl
+#   caller - every caller reaches it through the thunk at 0x8281C8C8 (27 bl sites in the loading
+#   page, incl. the dynamic tip id), so listing it makes codegen emit its thunk for the hook in
+#   src/gfx_menu.h. CI link is the proof the symbol exists.

@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.1-beta.8] - 2026-12-13
+
+### Added
+
+- Loading-screen tips in Indonesian (Session 151): the tip display point is found at last. Tips are read through the loading screen resource manager's own text getter, and every caller reaches it through one thunk, which is why five rounds of probes never saw it. The getter now answers from the Indonesian payload that already ships, with a liveness announce before any filter and a kill switch, `--wwe2k14_tip_indonesian=false`. The payload covers 607 of the 747 tip ids; the rest are people's names, places and events that stay original and fall back safely. One quoted label is corrected to match its menu entry. Unproven on a phone yet; one normal match in Indonesian decides.
+- Crowd density, live at last (Session 153): the panel slider only ever saved the value to a file, so changing crowd mid-match did nothing until a restart — proven on the phone, where a match kept running at 50% after the slider was set to 0. The slider now lives in the live section and applies as it moves, 0% empties the arena for real, and presets apply their crowd live too; the rest of a preset still needs a restart and says so. Unproven on a phone yet, including the hitch when raising crowd from 0% mid-match.
+- Strike counter probes (Session 154): grapple reversal is automatic and CPU counters are blocked, but a user strike counter is still manual, and beta.7 proved it never passes the decider. The strongest force candidate is the eligibility predicate gating the 523 counter sites, but nothing yet proves it is reached, or that it refuses, on the windows where the user fails — so this beta does not force anything. Three log-only probes watch the predicate, its paired value function and the 444/457 switch caller, announced before their filters, and the match summary carries the deciding count. One normal match separates the three shapes: the decision sits upstream, a selective force is safe to build next, or the predicate alone is not enough. Strike is not automatic in this beta, and saying so plainly is part of the change.
+
+This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days.
+
 ## [v0.7.1-beta.7] - 2026-12-13
 
 ### Added

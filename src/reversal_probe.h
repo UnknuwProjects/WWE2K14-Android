@@ -1,4 +1,4 @@
-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): seven hooks that name the game's reversal decision from
+// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): eleven hooks that name the game's reversal decision from
 // a phone match. Included once, from src/situation_director.h, next to the OMG hook. With the AUTO REVERSE toggle off
 // (the default) every hook calls the original and only reads and logs; nothing is written to the game, so a match with
 // the probe plays exactly like a match without it. Each log fires only when a reversal is actually happening (the
@@ -142,6 +142,9 @@ REX_EXTERN(__imp__sub_8254E608);  // Session 120: the grapple reversal gate: (pa
 REX_EXTERN(__imp__sub_82537280);  // Session 124: the third move starter: (char, target, move in r5, variant in r6, flag in r7) -> the move; 56 direct bl callers. Session 125: the name is the FLAT address — codegen names functions flat (PE 0x8253C080); the PE name defined no symbol and run #42 failed to link on it.
 REX_EXTERN(__imp__sub_8254ABD8);  // Session 147: check B (flat; PE 0x8254F9D8), called from the decider's conditional table selection — the decider-input probe v2 reads its inputs at the decider's two return addresses and always calls the original.
 REX_EXTERN(__imp__sub_825305A0);  // Session 150: the decider's tail-check (flat; PE 0x825353A0), on every decider path to the pair — logs the final r28/r29 and the result at the decider's return address, always calls the original.
+REX_EXTERN(__imp__sub_8256E478);  // Session 154: the strike counter eligibility predicate (flat; PE 0x82573278; attacker, reverser, mode) — log-only, always calls the original.
+REX_EXTERN(__imp__sub_82550920);  // Session 154: the paired value function the 523 sites gate on (flat; PE 0x82555720; char, mode) — log-only, always calls the original.
+REX_EXTERN(__imp__sub_824F5000);  // Session 154: the 444/457 move switch's caller (flat; PE 0x824F9E00; reverser, attacker, candidate move) — log-only, always calls the original.
 
 namespace wwe2k14::reversal_probe {
 
@@ -179,6 +182,13 @@ inline uint32_t ReadMoveId(uint32_t ch) {
   const uint32_t p = ReadU32(ch + 0x1C);
   if (!Plausible(p)) return 0;
   return (ReadU32(p) >> 16) & 0xFFFFu;
+}
+// One human/CPU reading through the game's own predicate and the Caller save/restore (0 = human).
+// The Caller restores the whole context snapshot it was built from, so a result already captured
+// in a local survives it; nothing here writes the context.
+inline uint32_t ReadCom(PPCContext& ctx, uint8_t* base, uint32_t ch) {
+  scene_director::Caller call(ctx, base);
+  return call(__imp__sub_825A0B50, {ch});
 }
 
 // A test call from the handler (lr 0x825517B0), return 0 included: the RT question is decided by the return-0
@@ -400,6 +410,85 @@ inline void OnTailCheck(PPCContext& ctx, uint8_t* base) {
   s.TailCheckNote();
 }
 
+// Session 154 (the strike hunt): session 068 proved the manual strike counters never pass the
+// decider — 523/772 installs through four sites gated by one eligibility predicate (flat
+// sub_8256E478, PE 0x82573278; r3 = attacker, r4 = reverser, r5 = mode) plus the paired value
+// function below, and 444/457 through a move switch whose caller is flat sub_824F5000
+// (PE 0x824F9E00; r3 = reverser, r4 = attacker, r5 = candidate move). No log has yet shown a
+// failed strike window reaching any of these gates, or which gate refuses it, so the three hooks
+// here are log-only: announce and first-seen before any filter, inputs captured before the
+// original, the original always runs, and no return is flipped. A normal match then separates
+// the three shapes that decide the next round: the gates are never reached without RT (the
+// decision sits further upstream), the predicate refuses a human reverser at a 523 site (the
+// one shape a selective force could flip), or the paired value returns -1 (a predicate force
+// alone would not install the pair).
+inline void OnStrikePredicate(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  ProbeSession& s = Session();
+  if (const std::string announced = s.StrikePredicateAnnounce(); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  if (NoteStrikePredicateSite(lr)) REXLOG_INFO("[wwe2k14][reversal-probe] {}", StrikePredicateFirstSeenText(lr));
+  const uint32_t attacker = uint32_t(ctx.r3.u64), reverser = uint32_t(ctx.r4.u64), mode = uint32_t(ctx.r5.u64);
+  const uint32_t attacker_move = ReadMoveId(attacker), reverser_move = ReadMoveId(reverser);
+  const uint32_t clock = ReadU32(kMatchClock);
+  if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+  __imp__sub_8256E478(ctx, base);  // the original always runs; this probe only reads and logs
+  const uint32_t result = uint32_t(ctx.r3.u64);
+  const uint32_t com_attacker = ReadCom(ctx, base, attacker);
+  const uint32_t com_reverser = ReadCom(ctx, base, reverser);
+  const bool human_involved = com_attacker == 0 || com_reverser == 0;
+  s.StrikePredicateNote(human_involved, IsStrike523Site(lr), com_reverser == 0, result);
+  if (human_involved || IsStrike523Site(lr))
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                StrikePredicateText(lr, attacker, com_attacker, attacker_move, reverser, com_reverser,
+                                    reverser_move, mode, clock, result));
+}
+
+inline void OnStrikePairValue(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  ProbeSession& s = Session();
+  if (const std::string announced = s.StrikePairValueAnnounce(); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  if (NoteStrikePairValueSite(lr)) REXLOG_INFO("[wwe2k14][reversal-probe] {}", StrikePairValueFirstSeenText(lr));
+  const uint32_t ch = uint32_t(ctx.r3.u64), mode = uint32_t(ctx.r4.u64);
+  const uint32_t move = ReadMoveId(ch);
+  const uint32_t clock = ReadU32(kMatchClock);
+  if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+  __imp__sub_82550920(ctx, base);  // the original always runs; this probe only reads and logs
+  const int32_t result = int32_t(ctx.r3.u32);
+  const uint32_t com = ReadCom(ctx, base, ch);
+  s.StrikePairValueNote(com == 0, result);
+  if (com == 0)
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", StrikePairValueText(lr, ch, com, move, mode, clock, result));
+}
+
+inline void OnStrikeSwitchCaller(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  ProbeSession& s = Session();
+  if (const std::string announced = s.StrikeSwitchCallerAnnounce(); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  if (NoteStrikeSwitchCallerSite(lr))
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", StrikeSwitchCallerFirstSeenText(lr));
+  const uint32_t reverser = uint32_t(ctx.r3.u64), attacker = uint32_t(ctx.r4.u64),
+                 candidate = uint32_t(ctx.r5.u64);
+  const uint32_t reverser_move = ReadMoveId(reverser), attacker_move = ReadMoveId(attacker);
+  const uint32_t clock = ReadU32(kMatchClock);
+  if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+  __imp__sub_824F5000(ctx, base);  // the original always runs; this probe only reads and logs
+  const uint32_t result = uint32_t(ctx.r3.u64);
+  const uint32_t com_reverser = ReadCom(ctx, base, reverser);
+  const uint32_t com_attacker = ReadCom(ctx, base, attacker);
+  const bool human_involved = com_reverser == 0 || com_attacker == 0;
+  s.StrikeSwitchCallerNote(human_involved);
+  if (human_involved)
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                StrikeSwitchCallerText(lr, reverser, com_reverser, reverser_move, attacker, com_attacker,
+                                       attacker_move, candidate, clock, result));
+}
+
 inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
   const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64), move_x = uint32_t(ctx.r5.u64),
                  move_y = uint32_t(ctx.r6.u64), lr = uint32_t(ctx.lr);
@@ -555,3 +644,6 @@ REX_HOOK_RAW(sub_8254E608) { wwe2k14::reversal_probe::OnGrappleGate(ctx, base); 
 REX_HOOK_RAW(sub_82537280) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537280, "82537280", true); }
 REX_HOOK_RAW(sub_8254ABD8) { wwe2k14::reversal_probe::OnCheckB(ctx, base); }
 REX_HOOK_RAW(sub_825305A0) { wwe2k14::reversal_probe::OnTailCheck(ctx, base); }
+REX_HOOK_RAW(sub_8256E478) { wwe2k14::reversal_probe::OnStrikePredicate(ctx, base); }
+REX_HOOK_RAW(sub_82550920) { wwe2k14::reversal_probe::OnStrikePairValue(ctx, base); }
+REX_HOOK_RAW(sub_824F5000) { wwe2k14::reversal_probe::OnStrikeSwitchCaller(ctx, base); }

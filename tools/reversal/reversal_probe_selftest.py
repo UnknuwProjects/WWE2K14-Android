@@ -96,6 +96,14 @@ PLANTS = [
     ('tail_check_text', r'"decider tail-check from "', '"decider tail-check frm "'),
     ('tail_check_summary', r'"; tail-check inputs " \+ std::to_string\(tail_check_inputs_\)',
      '"; tail-check input " + std::to_string(tail_check_inputs_)'),
+    # Session 154 (the strike hunt): the predicate 523 sites, the three gate lines, and the
+    # summary segment that counts them. Log-only — no return is flipped in this round.
+    ('strike_523_site', r'kStrike523Site2 = 0x82680BACu;', 'kStrike523Site2 = 0x82680BA8u;'),
+    ('strike_predicate_text', r'"strike predicate from "', '"strike predicate frm "'),
+    ('strike_pair_value_text', r'"strike pair-value from "', '"strike pair-value frm "'),
+    ('strike_switch_caller_text', r'"strike switch-caller from "', '"strike switch-caller frm "'),
+    ('strike_summary', r'"; strike predicate calls " \+ std::to_string\(strike_predicate_calls_\)',
+     '"; strike predicate call " + std::to_string(strike_predicate_calls_)'),
 ]
 
 
@@ -159,10 +167,10 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8', 'sub_825305A0'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8', 'sub_825305A0', 'sub_8256E478', 'sub_82550920', 'sub_824F5000'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 8, 'eight hooks total in reversal_probe.h')
+        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 11, 'eleven hooks total in reversal_probe.h')
         # Session 125: hook names are the FLAT addresses codegen emits under — the third starter was first
         # hooked under its PE name (sub_8253C080) and run #42 failed to link on __imp__sub_8253C080, which
         # no codegen defines. The PE name must not come back as a hook, an extern, or an original argument
@@ -177,7 +185,7 @@ def main():
         # OnGrappleGate; the check-B hook calls it by name inside OnCheckB (one call site, always reached);
         # the tail-check hook calls it by name inside OnTailCheck (two call sites: the non-decider
         # pass-through and the decider path after the inputs are captured — checked separately below)
-        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8254ABD8'):
+        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8254ABD8', 'sub_8256E478', 'sub_82550920', 'sub_824F5000'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
         for fn in ('sub_825370C8', 'sub_82537040', 'sub_82537280'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
@@ -297,6 +305,30 @@ def main():
               'the tail-check hook calls the original on both paths (pass-through and decider)')
         check('TailCheckText(lr, struct_ptr, d, a, d_move, a_move, r28, r29, stack_arg, r30, uint32_t(ctx.r3.u64))' in hook,
               'OnTailCheck logs the final r28/r29 and the result after the original runs')
+        # Session 154 (the strike hunt): three log-only gate probes — the 523 eligibility
+        # predicate, its paired value function, and the 444/457 switch caller. Announce and
+        # first-seen before any filter, original always runs, and the exactly-four-ctx.r3 check
+        # above proves no return is flipped in this round.
+        check('REX_HOOK_RAW(sub_8256E478) { wwe2k14::reversal_probe::OnStrikePredicate(ctx, base); }' in hook,
+              'the strike predicate hook is the flat entry sub_8256E478 (PE 0x82573278, not a PE name)')
+        check(hook.index('s.StrikePredicateAnnounce()') < hook.index('if (human_involved || IsStrike523Site(lr))'),
+              'the strike predicate announce sits before the detail filter (liveness, S154)')
+        check(hook.index('NoteStrikePredicateSite(lr)') < hook.index('if (human_involved || IsStrike523Site(lr))'),
+              'the strike predicate first-seen sits before the detail filter (liveness, S154)')
+        check('StrikePredicateText(lr, attacker, com_attacker, attacker_move, reverser, com_reverser,' in hook,
+              'OnStrikePredicate logs attacker/reverser roles and the original result')
+        check('REX_HOOK_RAW(sub_82550920) { wwe2k14::reversal_probe::OnStrikePairValue(ctx, base); }' in hook,
+              'the strike pair-value hook is the flat entry sub_82550920 (PE 0x82555720, not a PE name)')
+        check(hook.index('s.StrikePairValueAnnounce()') < hook.index('if (com == 0)\n    REXLOG_INFO("[wwe2k14][reversal-probe] {}", StrikePairValueText'),
+              'the strike pair-value announce sits before the detail filter (liveness, S154)')
+        check(hook.index('NoteStrikePairValueSite(lr)') < hook.index('StrikePairValueText(lr, ch, com, move, mode, clock, result)'),
+              'the strike pair-value first-seen sits before the detail line (liveness, S154)')
+        check('REX_HOOK_RAW(sub_824F5000) { wwe2k14::reversal_probe::OnStrikeSwitchCaller(ctx, base); }' in hook,
+              'the strike switch-caller hook is the flat entry sub_824F5000 (PE 0x824F9E00, not a PE name)')
+        check(hook.index('s.StrikeSwitchCallerAnnounce()') < hook.index('StrikeSwitchCallerText(lr, reverser, com_reverser, reverser_move, attacker, com_attacker,'),
+              'the strike switch-caller announce sits before the detail line (liveness, S154)')
+        check(hook.index('NoteStrikeSwitchCallerSite(lr)') < hook.index('StrikeSwitchCallerText(lr, reverser, com_reverser, reverser_move, attacker, com_attacker,'),
+              'the strike switch-caller first-seen sits before the detail line (liveness, S154)')
         check('const bool classified = family != PairBlockFamily::kNotCounter && family != PairBlockFamily::kNever;' in hook,
               'OnPairAssign classifies before deciding (never-block and non-counter pairs pass through)')
         check('if (would_skip && cheats::g_auto_reverse.load(std::memory_order_acquire)) {' in hook,
@@ -317,6 +349,12 @@ def main():
               'one manifest entry for check B (0x8254ABD8, the gate/starter precedent)')
         check(len(re.findall(r'^0x825305A0 = \{\}', manifest, re.M)) == 1,
               'one manifest entry for the tail-check (0x825305A0, the gate/starter/check-B precedent)')
+        check(len(re.findall(r'^0x8256E478 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for the strike predicate (0x8256E478, the same precedent)')
+        check(len(re.findall(r'^0x82550920 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for the strike pair-value (0x82550920, the same precedent)')
+        check(len(re.findall(r'^0x824F5000 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for the strike switch caller (0x824F5000, the same precedent)')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

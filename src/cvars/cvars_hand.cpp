@@ -32,3 +32,8 @@ REXCVAR_DEFINE_BOOL(wwe2k14_menu_touch, true, "wwe2k14",
 REXCVAR_DEFINE_BOOL(wwe2k14_record_after_release, true, "wwe2k14",
                     "S115 HOOKWAIT: the scene record's build (every contributor's Emit, the check, the hand-over to the renderer) runs after the game releases its "
                     "update threads, not while they wait at the frame barrier; the present only takes the inputs. Off = the whole build at the present, as before");
+
+// S151 TIP: declared by src\gfx_menu.h; defined here by hand (as ENTRWAIT2 above).
+REXCVAR_DEFINE_BOOL(wwe2k14_tip_indonesian, true, "wwe2k14",
+                    "S151: the loading screen's tip and labels (the CLoadingScreenResourceManager text getter) are answered from the Indonesian "
+                    "translation file when Indonesian is on. Off = the game's own leaf text, as before");

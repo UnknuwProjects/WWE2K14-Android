@@ -20,7 +20,8 @@ namespace wwe2k14::start {
 
 // What the player's quality settings ask of the picture. One struct, read by the stream binder (binder.h g_crowd_density ... are references into g_quality) and by the stream-free scene draw
 // (post_from_record.cpp: DoF / film; live_map_shadow.cpp: shadows / half rate; live_crowd.cpp: density + rank). Written once at start, before any reader thread exists; the tools (fview, rplay) write it
-// from their own flags. Defaults = the launcher's defaults (everything on, full crowd).
+// from their own flags. Defaults = the launcher's defaults (everything on, full crowd). Crowd density is the one field the in-game panel can also change mid-match: that live value is the atomic in
+// renderer_scene/crowd_density.h, seeded from this struct at start, so this struct stays the start snapshot and is never written from the UI thread.
 struct PlayerQuality {
   int crowd_density = 100;        // CROWD DENSITY, percent of the members drawn (--gpu_scene_crowd_density)
   bool density_track = true;      // the density rank follows a member that moves (crowd_rank.h; --wwe2k14_rdr_density_track)

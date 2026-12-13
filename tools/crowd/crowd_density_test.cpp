@@ -5,6 +5,9 @@
 //   2. density 50: the cards are culled the way the members are: the same figures (equal rank) are kept / left out, and about half of each are drawn (the review's finding: cards ignored the density).
 //   3. density 0: nothing is drawn. no_cards / no_members: Skipped (a skip, not a cull) at any density, before any rank is asked.
 //   4. the stream binder's rule is the same: kept = rank < density.
+//   5. the live value the panel writes mid-match: before any write the start value is used, after a
+//      write the written value wins, writes are clamped to 0..100, and signs / foam hands are drawn
+//      at every density above zero and left out at zero.
 // Plant old_early_return: the first stream-free version (cards return before the density test): check 2 must fail.
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +39,19 @@ static Figure DecideOld(bool card, bool no_cards, bool no_members, int density, 
 }
 
 int main(int argc, char** argv) {
+  // The live density first, while nothing has written it yet: the start value is the fallback.
+  Check(LiveDensity(50) == 50 && LiveDensity(140) == 100 && LiveDensity(-20) == 0,
+        "live density: no write yet, the clamped start value is used");
+  SetLiveDensity(0);
+  Check(LiveDensity(50) == 0, "live density: a panel write wins over the start value");
+  SetLiveDensity(140);
+  Check(LiveDensity(50) == 100, "live density: a write above 100 is clamped");
+  SetLiveDensity(-20);
+  Check(LiveDensity(50) == 0, "live density: a write below 0 is clamped");
+  Check(!PropsDrawn(0) && PropsDrawn(10) && PropsDrawn(100),
+        "signs / foam hands: left out at 0%, drawn above it");
+  SetLiveDensity(100);
+
   const bool plant = argc > 2 && std::string(argv[1]) == "--plant" && std::string(argv[2]) == "old_early_return";
   const auto decide = [&](bool card, bool nc, bool nm, int d, auto rank) { return plant ? DecideOld(card, nc, nm, d, rank) : Decide(card, nc, nm, d, rank); };
   rdr_adapter::CrowdRankTracker tracker;

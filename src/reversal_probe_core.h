@@ -361,6 +361,72 @@ inline std::string TailCheckFirstSeenText(uint32_t lr) {
 }
 // Shares NoteTestSite's set, like check B above: caller return addresses never coincide.
 inline bool NoteTailCheckSite(uint32_t lr) { return NoteTestSite(lr); }
+// Session 154 (the strike hunt): session 068 proved the manual strike counters never pass the
+// decider — 523/772 installs through four sites that share one eligibility predicate, flat
+// sub_8256E478 (PE 0x82573278; r3 = attacker, r4 = reverser, r5 = mode), and 444/457 through a
+// move switch whose caller is flat sub_824F5000 (PE 0x824F9E00; r3 = reverser, r4 = attacker,
+// r5 = candidate move). The 523 sites also require the paired value function flat sub_82550920
+// (PE 0x82555720; r3 = char, r4 = mode) to return anything but -1. What no log has shown yet is
+// whether a failed strike window reaches any of these gates at all, and if it does, which one
+// refuses — so all three are log-only probes here, announce and first-seen before any filter,
+// original always called. No return is flipped: forcing the predicate before that evidence
+// exists could install a counter from a state the game had ruled ineligible.
+inline constexpr uint32_t kStrikePredicateEntry = 0x8256E478u;  // eligibility predicate (flat; PE 0x82573278)
+inline constexpr uint32_t kStrike523Site1 = 0x824F24F0u;
+inline constexpr uint32_t kStrike523Site2 = 0x82680BACu;
+inline constexpr uint32_t kStrike523Site3 = 0x826BE07Cu;
+inline constexpr uint32_t kStrike523Site4 = 0x826BE26Cu;
+inline bool IsStrike523Site(uint32_t lr) {
+  return lr == kStrike523Site1 || lr == kStrike523Site2 || lr == kStrike523Site3 || lr == kStrike523Site4;
+}
+inline std::string StrikePredicateText(uint32_t lr, uint32_t attacker, uint32_t com_attacker, uint32_t attacker_move,
+                                       uint32_t reverser, uint32_t com_reverser, uint32_t reverser_move,
+                                       uint32_t mode, uint32_t clock, uint32_t result) {
+  return "strike predicate from " + Hex(lr) + ": attacker=" + Hex(attacker) +
+         " com_attacker=" + std::to_string(com_attacker) + " attacker_move=" + std::to_string(attacker_move) +
+         " reverser=" + Hex(reverser) + " com_reverser=" + std::to_string(com_reverser) +
+         " reverser_move=" + std::to_string(reverser_move) + " mode=" + std::to_string(mode) +
+         " clk=" + std::to_string(clock) + " -> " + std::to_string(result);
+}
+inline std::string StrikePredicateAnnounceText() {
+  return "strike predicate probe on (S154): callers are first-seen logged before the filter; human-involved and 523-site calls log attacker/reverser, mode and the original result";
+}
+inline std::string StrikePredicateFirstSeenText(uint32_t lr) {
+  return "strike predicate first seen from " + Hex(lr);
+}
+inline bool NoteStrikePredicateSite(uint32_t lr) { return NoteTestSite(lr); }
+inline constexpr uint32_t kStrikePairValueEntry = 0x82550920u;  // paired value function (flat; PE 0x82555720)
+inline std::string StrikePairValueText(uint32_t lr, uint32_t ch, uint32_t com, uint32_t move, uint32_t mode,
+                                       uint32_t clock, int32_t result) {
+  return "strike pair-value from " + Hex(lr) + ": char=" + Hex(ch) + " com=" + std::to_string(com) +
+         " char_move=" + std::to_string(move) + " mode=" + std::to_string(mode) + " clk=" + std::to_string(clock) +
+         " -> " + std::to_string(result);
+}
+inline std::string StrikePairValueAnnounceText() {
+  return "strike pair-value probe on (S154): callers are first-seen logged before the filter; human calls log the value the 523 sites gate on (-1 refuses)";
+}
+inline std::string StrikePairValueFirstSeenText(uint32_t lr) {
+  return "strike pair-value first seen from " + Hex(lr);
+}
+inline bool NoteStrikePairValueSite(uint32_t lr) { return NoteTestSite(lr); }
+inline constexpr uint32_t kStrikeSwitchCallerEntry = 0x824F5000u;  // 444/457 switch caller (flat; PE 0x824F9E00)
+inline std::string StrikeSwitchCallerText(uint32_t lr, uint32_t reverser, uint32_t com_reverser,
+                                          uint32_t reverser_move, uint32_t attacker, uint32_t com_attacker,
+                                          uint32_t attacker_move, uint32_t candidate, uint32_t clock,
+                                          uint32_t result) {
+  return "strike switch-caller from " + Hex(lr) + ": reverser=" + Hex(reverser) +
+         " com_reverser=" + std::to_string(com_reverser) + " reverser_move=" + std::to_string(reverser_move) +
+         " attacker=" + Hex(attacker) + " com_attacker=" + std::to_string(com_attacker) +
+         " attacker_move=" + std::to_string(attacker_move) + " candidate=" + std::to_string(candidate) +
+         " clk=" + std::to_string(clock) + " -> " + std::to_string(result);
+}
+inline std::string StrikeSwitchCallerAnnounceText() {
+  return "strike switch-caller probe on (S154): callers are first-seen logged before the filter; human-involved calls log reverser/attacker, the candidate move and the original result";
+}
+inline std::string StrikeSwitchCallerFirstSeenText(uint32_t lr) {
+  return "strike switch-caller first seen from " + Hex(lr);
+}
+inline bool NoteStrikeSwitchCallerSite(uint32_t lr) { return NoteTestSite(lr); }
 // First-seen notes for the gate (round 3): true the first time a gate caller is seen, false after.
 // Shares NoteTestSite's set: a gate caller (a return address of `bl sub_8254E608`) can never coincide with
 // a test caller (a return address of `bl sub_82655818`), so the shared set keeps the per-caller first-seen
@@ -705,6 +771,28 @@ struct ProbeSession {
     const std::lock_guard<std::mutex> lock(mutex_);
     ++new_site_;
   }
+  // Session 154: the strike-gate counters. The predicate count that matters is a human reverser
+  // refused (result 0) at one of the four 523 sites — that is the only shape a later force could
+  // flip — so it is counted apart from raw calls.
+  void StrikePredicateNote(bool human_involved, bool site_523, bool human_reverser, uint32_t result) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++strike_predicate_calls_;
+    if (human_involved) ++strike_predicate_human_;
+    if (site_523 && human_reverser && result == 0) ++strike_predicate_523_human_zero_;
+  }
+  void StrikePairValueNote(bool human, int32_t result) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++strike_pair_value_calls_;
+    if (human) {
+      ++strike_pair_value_human_;
+      if (result == -1) ++strike_pair_value_human_minus1_;
+    }
+  }
+  void StrikeSwitchCallerNote(bool human_involved) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++strike_switch_caller_calls_;
+    if (human_involved) ++strike_switch_caller_human_;
+  }
   std::string CheckBAnnounce() {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (check_b_announced_) return "";
@@ -717,6 +805,24 @@ struct ProbeSession {
     tail_check_announced_ = true;
     return TailCheckAnnounceText();
   }
+  std::string StrikePredicateAnnounce() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (strike_predicate_announced_) return "";
+    strike_predicate_announced_ = true;
+    return StrikePredicateAnnounceText();
+  }
+  std::string StrikePairValueAnnounce() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (strike_pair_value_announced_) return "";
+    strike_pair_value_announced_ = true;
+    return StrikePairValueAnnounceText();
+  }
+  std::string StrikeSwitchCallerAnnounce() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (strike_switch_caller_announced_) return "";
+    strike_switch_caller_announced_ = true;
+    return StrikeSwitchCallerAnnounceText();
+  }
   // Counters, for the host test (Session 144 + 147).
   uint32_t pair_would_skip() const { return pair_skip_; }
   uint32_t pair_would_keep() const { return pair_keep_; }
@@ -726,6 +832,14 @@ struct ProbeSession {
   uint32_t tail_check_inputs() const { return tail_check_inputs_; }
   uint32_t new_site() const { return new_site_; }
   uint32_t out_skipped() const { return out_skipped_; }
+  uint32_t strike_predicate_calls() const { return strike_predicate_calls_; }
+  uint32_t strike_predicate_human() const { return strike_predicate_human_; }
+  uint32_t strike_predicate_523_human_zero() const { return strike_predicate_523_human_zero_; }
+  uint32_t strike_pair_value_calls() const { return strike_pair_value_calls_; }
+  uint32_t strike_pair_value_human() const { return strike_pair_value_human_; }
+  uint32_t strike_pair_value_human_minus1() const { return strike_pair_value_human_minus1_; }
+  uint32_t strike_switch_caller_calls() const { return strike_switch_caller_calls_; }
+  uint32_t strike_switch_caller_human() const { return strike_switch_caller_human_; }
 
  private:
   std::string SummaryLocked() const {
@@ -762,18 +876,28 @@ struct ProbeSession {
   // them keeps the summary byte-identical to before.
   std::string ProbeSummaryLocked() const {
     if (pair_skip_ == 0 && pair_keep_ == 0 && pair_unclass_ == 0 && pair_skipped_ == 0 && check_b_inputs_ == 0 &&
-        tail_check_inputs_ == 0 && new_site_ == 0)
+        tail_check_inputs_ == 0 && new_site_ == 0 && strike_predicate_calls_ == 0 &&
+        strike_pair_value_calls_ == 0 && strike_switch_caller_calls_ == 0)
       return "";
     return "; pair block would-skip " + std::to_string(pair_skip_) + ", would-keep " + std::to_string(pair_keep_) +
            ", unclassified " + std::to_string(pair_unclass_) + ", skipped " + std::to_string(pair_skipped_) +
            "; check-b inputs " + std::to_string(check_b_inputs_) +
-           "; tail-check inputs " + std::to_string(tail_check_inputs_) + "; new site " + std::to_string(new_site_);
+           "; tail-check inputs " + std::to_string(tail_check_inputs_) + "; new site " + std::to_string(new_site_) +
+           "; strike predicate calls " + std::to_string(strike_predicate_calls_) + " human " +
+           std::to_string(strike_predicate_human_) + " 523-human-zero " +
+           std::to_string(strike_predicate_523_human_zero_) + "; strike pair-value calls " +
+           std::to_string(strike_pair_value_calls_) + " human " + std::to_string(strike_pair_value_human_) +
+           " human-minus1 " + std::to_string(strike_pair_value_human_minus1_) + "; strike switch-caller calls " +
+           std::to_string(strike_switch_caller_calls_) + " human " + std::to_string(strike_switch_caller_human_);
   }
   void ResetLocked() {
     calls_ = nonzero_ = forced_ = rt_gt0_ = rt_presses_ = 0;
     out_362_ = out_79x_ = out_other_ = out_none_ = out_skipped_ = case3_pairs_ = 0;
     validity_calls_ = validity_nonzero_ = validity_zero_examples_ = 0;
     pair_skip_ = pair_keep_ = pair_unclass_ = pair_skipped_ = check_b_inputs_ = tail_check_inputs_ = new_site_ = 0;
+    strike_predicate_calls_ = strike_predicate_human_ = strike_predicate_523_human_zero_ = 0;
+    strike_pair_value_calls_ = strike_pair_value_human_ = strike_pair_value_human_minus1_ = 0;
+    strike_switch_caller_calls_ = strike_switch_caller_human_ = 0;
     validity_windows_.clear();  // the per-match windows reset; validity_seen_ does NOT (per process)
     pending_ = false;
     pending_a_ = pending_d_ = 0;
@@ -803,6 +927,13 @@ struct ProbeSession {
            tail_check_inputs_ = 0, new_site_ = 0;
   bool check_b_announced_ = false;
   bool tail_check_announced_ = false;
+  // Session 154: the strike-gate counters (per match) and announce flags (per process).
+  uint32_t strike_predicate_calls_ = 0, strike_predicate_human_ = 0, strike_predicate_523_human_zero_ = 0;
+  uint32_t strike_pair_value_calls_ = 0, strike_pair_value_human_ = 0, strike_pair_value_human_minus1_ = 0;
+  uint32_t strike_switch_caller_calls_ = 0, strike_switch_caller_human_ = 0;
+  bool strike_predicate_announced_ = false;
+  bool strike_pair_value_announced_ = false;
+  bool strike_switch_caller_announced_ = false;
   bool pending_ = false;
   uint32_t pending_a_ = 0, pending_d_ = 0;
   int prev_rt_ = 0;

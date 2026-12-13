@@ -82,11 +82,13 @@ REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_probe_text_all);
 // fraction of the bilinear rate.
 REXCVAR_DECLARE(int32_t, wwe2k14_texture_filter);
 REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_probe_text);
+REXCVAR_DECLARE(bool, wwe2k14_tip_indonesian);
 
 REX_EXTERN(__imp__sub_822563F8);
 REX_EXTERN(__imp__sub_82256510);
 REX_EXTERN(__imp__sub_82256700);
 REX_EXTERN(__imp__sub_822567F8);
+REX_EXTERN(__imp__sub_8281C4D0);
 REX_EXTERN(__imp__sub_83424808);
 REX_EXTERN(__imp__sub_82B1B0C0);
 REX_EXTERN(__imp__sub_82B1B138);
@@ -1170,6 +1172,48 @@ REX_HOOK_RAW(sub_822567F8) {
   }
   REXLOG_INFO("[wwe2k14][gfxmenu] direct text id 822567F8 {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
               GuestStr(base, ctx.r3.u32), lr, Frame());
+}
+
+// Round 6 (S151): the loading tip's own getter. CLoadingScreenResourceManager::ReadEndProcess
+// (sub_8281CC48) loads leaf 10 + language from the loading PACH and registers it as a text bank
+// (sub_8281C7A8); the page then asks this function for each label and tip id (r3 = the manager,
+// r4 = the text id, the answer is the string). Callers reach it through the one-instruction thunk
+// at 8281C8C8, which is why the getter-family hooks above never saw a tip id. Answering here from
+// the same payload puts the tip, its title, and the loading labels into Indonesian; a miss runs
+// the original. The announce sits before every filter, so one traced match proves the hook fires
+// even if no id matches. --wwe2k14_tip_indonesian=false turns the substitution off.
+// SKIP-ORIGINAL: our Indonesian text for the id, answered here; every other id runs the original
+REX_HOOK_RAW(sub_8281C4D0) {
+  using namespace wwe2k14::gfx_menu;
+  const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  const bool probe = REXCVAR_GET(wwe2k14_gfxmenu_probe) && REXCVAR_GET(wwe2k14_gfxmenu_probe_text);
+  if (probe) {
+    static std::atomic<bool> announced = false;
+    if (!announced.exchange(true, std::memory_order_relaxed))
+      REXLOG_INFO("[wwe2k14][tiprobe] loading text getter 8281C4D0 alive id={} lr={:08X} frame={}", id, lr, Frame());
+  }
+  if (REXCVAR_GET(wwe2k14_tip_indonesian) && wwe2k14::indonesian_strings::Enabled()) {
+    if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
+      if (const uint32_t guest = IndonesianTextFor(id, *s)) {
+        ctx.r3.u64 = guest;
+        if (probe) {
+          std::lock_guard<std::mutex> lock(g_text_mutex);
+          if (g_text_seen.insert(id).second)
+            REXLOG_INFO("[wwe2k14][tiprobe] loading text id {} answered in Indonesian lr={:08X} frame={}", id, lr,
+                        Frame());
+        }
+        return;
+      }
+    }
+  }
+  __imp__sub_8281C4D0(ctx, base);
+  if (!probe) return;
+  {
+    std::lock_guard<std::mutex> lock(g_text_mutex);
+    if (!g_text_seen.insert(id).second) return;
+  }
+  REXLOG_INFO("[wwe2k14][tiprobe] loading text id {} = '{}' lr={:08X} frame={}", id, GuestStr(base, ctx.r3.u32), lr,
+              Frame());
 }
 
 // Round 3: the loading tip does not go through any of the four string getters (the probe was silent through the

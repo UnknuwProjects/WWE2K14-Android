@@ -358,6 +358,41 @@ int main() {
         "the tail-check announce names the round and the liveness-before-filter rule");
   Check(TailCheckFirstSeenText(0x82657B20u) == "decider tail-check first seen from 0x82657B20",
         "the tail-check first-seen line names the caller (any caller, not only the decider's)");
+  // Session 154: the strike-gate probes — the eligibility predicate behind the four 523/772
+  // sites, the paired value function those sites also gate on, and the 444/457 switch caller.
+  // Log-only: no return is flipped until a phone match shows which gate refuses a human reverser.
+  Check(kStrikePredicateEntry == 0x8256E478u, "the strike predicate is flat sub_8256E478 (PE 0x82573278)");
+  Check(IsStrike523Site(0x824F24F0u) && IsStrike523Site(0x82680BACu) && IsStrike523Site(0x826BE07Cu) &&
+            IsStrike523Site(0x826BE26Cu) && !IsStrike523Site(0x826BE138u) && !IsStrike523Site(0x826C5EC8u) &&
+            !IsStrike523Site(0x8257611Cu),
+        "only the four 523/772 return addresses are 523 sites (not 522/525/helper callers)");
+  Check(StrikePredicateText(0x82680BACu, 0x45577710u, 1, 20600, 0x456BAF10u, 0, 50480, 0, 11583, 0) ==
+            "strike predicate from 0x82680BAC: attacker=0x45577710 com_attacker=1 attacker_move=20600 "
+            "reverser=0x456BAF10 com_reverser=0 reverser_move=50480 mode=0 clk=11583 -> 0",
+        "the strike predicate line (attacker/reverser roles, mode, clock, original result)");
+  Check(Has(StrikePredicateAnnounceText(), "S154") && Has(StrikePredicateAnnounceText(), "before the filter"),
+        "the strike predicate announce names the round and the liveness-before-filter rule");
+  Check(StrikePredicateFirstSeenText(0x8257611Cu) == "strike predicate first seen from 0x8257611C",
+        "the strike predicate first-seen line names the caller (any caller, not only a 523 site)");
+  Check(kStrikePairValueEntry == 0x82550920u, "the strike pair-value is flat sub_82550920 (PE 0x82555720)");
+  Check(StrikePairValueText(0x82680B90u, 0x456BAF10u, 0, 50480, 0, 11583, -1) ==
+            "strike pair-value from 0x82680B90: char=0x456BAF10 com=0 char_move=50480 mode=0 clk=11583 -> -1",
+        "the strike pair-value line (the -1 the 523 sites refuse on)");
+  Check(Has(StrikePairValueAnnounceText(), "S154") && Has(StrikePairValueAnnounceText(), "before the filter"),
+        "the strike pair-value announce names the round and the liveness-before-filter rule");
+  Check(StrikePairValueFirstSeenText(0x82680B90u) == "strike pair-value first seen from 0x82680B90",
+        "the strike pair-value first-seen line names the caller");
+  Check(kStrikeSwitchCallerEntry == 0x824F5000u,
+        "the strike switch caller is flat sub_824F5000 (PE 0x824F9E00)");
+  Check(StrikeSwitchCallerText(0x826BDED0u, 0x456BAF10u, 0, 805, 0x45577710u, 1, 20600, 822, 9000, 1) ==
+            "strike switch-caller from 0x826BDED0: reverser=0x456BAF10 com_reverser=0 reverser_move=805 "
+            "attacker=0x45577710 com_attacker=1 attacker_move=20600 candidate=822 clk=9000 -> 1",
+        "the strike switch-caller line (reverser/attacker roles, candidate move, clock, result)");
+  Check(Has(StrikeSwitchCallerAnnounceText(), "S154") &&
+            Has(StrikeSwitchCallerAnnounceText(), "before the filter"),
+        "the strike switch-caller announce names the round and the liveness-before-filter rule");
+  Check(StrikeSwitchCallerFirstSeenText(0x826BDED0u) == "strike switch-caller first seen from 0x826BDED0",
+        "the strike switch-caller first-seen line names the caller");
   // The pair-block families (S143): family A is reverser-first (decider + strike fragments), family B is
   // attacker-first (handler path). The lock/hold and the dispatcher grapple pair are never blocked; any
   // other X/772 pair is unclassified; a pair whose second move is not 772 is not a counter pair at all.
@@ -421,6 +456,12 @@ int main() {
   Check(Has(s147.CheckBAnnounce(), "S150") && s147.CheckBAnnounce().empty(), "the check-B announce fires once");
   Check(Has(s147.TailCheckAnnounce(), "S150") && s147.TailCheckAnnounce().empty(),
         "the tail-check announce fires once");
+  Check(Has(s147.StrikePredicateAnnounce(), "S154") && s147.StrikePredicateAnnounce().empty(),
+        "the strike predicate announce fires once");
+  Check(Has(s147.StrikePairValueAnnounce(), "S154") && s147.StrikePairValueAnnounce().empty(),
+        "the strike pair-value announce fires once");
+  Check(Has(s147.StrikeSwitchCallerAnnounce(), "S154") && s147.StrikeSwitchCallerAnnounce().empty(),
+        "the strike switch-caller announce fires once");
   s147.CheckBNote();
   s147.CheckBNote();
   s147.TailCheckNote();
@@ -430,14 +471,30 @@ int main() {
   s147.PairBlockNote(PairBlockFamily::kFamilyB, true);
   s147.PairBlockNote(PairBlockFamily::kUnclassified, false);
   s147.PairBlockSkippedNote();
+  s147.StrikePredicateNote(true, true, true, 0);    // the one shape a later force could flip
+  s147.StrikePredicateNote(true, true, true, 1);    // human reverser, predicate already allows
+  s147.StrikePredicateNote(true, false, false, 0);  // human attacker, CPU reverser: never counted as flippable
+  s147.StrikePairValueNote(true, -1);
+  s147.StrikePairValueNote(true, 523);
+  s147.StrikePairValueNote(false, -1);
+  s147.StrikeSwitchCallerNote(true);
+  s147.StrikeSwitchCallerNote(false);
+  Check(s147.strike_predicate_calls() == 3 && s147.strike_predicate_human() == 3 &&
+            s147.strike_predicate_523_human_zero() == 1 && s147.strike_pair_value_calls() == 3 &&
+            s147.strike_pair_value_human() == 2 && s147.strike_pair_value_human_minus1() == 1 &&
+            s147.strike_switch_caller_calls() == 2 && s147.strike_switch_caller_human() == 1,
+        "the S154 strike-gate counters (only a human reverser refused at a 523 site is flippable)");
   Check(s147.check_b_inputs() == 2 && s147.tail_check_inputs() == 1 && s147.new_site() == 1 &&
             s147.pair_would_skip() == 2 &&
             s147.pair_would_keep() == 1 && s147.pair_unclassified() == 1 && s147.pair_skipped() == 1,
         "the S147 counters (2 check-B inputs, 1 new site, 2 would-skip, 1 would-keep, 1 unclassified, 1 skipped)");
   Check(Has(s147.Summary(), "pair block would-skip 2, would-keep 1, unclassified 1, skipped 1") &&
             Has(s147.Summary(), "check-b inputs 2") && Has(s147.Summary(), "tail-check inputs 1") &&
-            Has(s147.Summary(), "new site 1"),
-        "the summary carries the S147 segment plus the S150 tail-check count");
+            Has(s147.Summary(), "new site 1") &&
+            Has(s147.Summary(), "strike predicate calls 3 human 3 523-human-zero 1") &&
+            Has(s147.Summary(), "strike pair-value calls 3 human 2 human-minus1 1") &&
+            Has(s147.Summary(), "strike switch-caller calls 2 human 1"),
+        "the summary carries the S147 segment plus the S150 and S154 counts");
   const HandlerEvent k1{0x45577710u, 0x456BAF10u, 1, 1, 0, 1, 0, 0x00, true, 0, 0, 0, 4000};
   Check(Has(s147.HandlerCall(k1), "-> 1"), "the skipped-outcome session: the NONZERO is logged");
   Check(s147.PairAssignSkipped(362, 772, 0x82551894u) ==
@@ -450,9 +507,13 @@ int main() {
   const std::string s147summary = s147.CheckBoundary(50);  // a smaller clock is a new match
   Check(Has(s147summary, "pair block would-skip 2") && s147.check_b_inputs() == 0 && s147.new_site() == 0 &&
             s147.pair_would_skip() == 0 && s147.pair_would_keep() == 0 && s147.pair_unclassified() == 0 &&
-            s147.pair_skipped() == 0 && s147.out_skipped() == 0,
+            s147.pair_skipped() == 0 && s147.out_skipped() == 0 && s147.strike_predicate_calls() == 0 &&
+            s147.strike_pair_value_calls() == 0 && s147.strike_switch_caller_calls() == 0,
         "the boundary flushes the S147 counters and resets them for the new match");
   Check(s147.CheckBAnnounce().empty(), "the check-B announce does not repeat after the boundary (per process)");
+  Check(s147.StrikePredicateAnnounce().empty() && s147.StrikePairValueAnnounce().empty() &&
+            s147.StrikeSwitchCallerAnnounce().empty(),
+        "the S154 announces do not repeat after the boundary (per process)");
   ProbeSession s147q;
   Check(Has(s147q.Summary(), "reversal probe match summary:") && !Has(s147q.Summary(), "pair block") &&
             !Has(s147q.Summary(), "check-b"),

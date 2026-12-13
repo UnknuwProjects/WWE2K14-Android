@@ -1116,6 +1116,9 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
       }
     ++frames_;
     s.rank.enabled = wwe2k14::start::Quality().density_track;   // S103 SPB (SP2 M3)
+    // One density for the whole recorded frame. The panel can write the live value from the UI thread
+    // while this gather runs; taking it once here means the frame is all old or all new, never mixed.
+    const int density_percent = crowd_density::LiveDensity(wwe2k14::start::Quality().crowd_density);
     s.rank.NextFrame(frames_);
     s.ngroups = 0, s.last_group = 0, s.pose_used = 0, s.adopted = 0;
     for (CardGroup& g : s.card_groups) g.first = kNoPalette, g.count = 0, g.worlds.clear(), g.pose = -1, g.baked = false;
@@ -1131,7 +1134,7 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
       // S103 SPB (SP2 M3; review M1): the player's CROWD DENSITY. A figure is drawn while its rank (0-99 of its world position: c76.w c77.w c78.w, the translation) is below the percent, as the stream binder does
       // (binder.h CrowdRank: the same tracker, so a waved sign keeps its rank) for the members AND the far cards (the stream's card path culls them too). 100 = every figure (the default: no test, no cost).
       // The decision is crowd_density.h Decide (unit test tools\crowd\crowd_density_test.cpp).
-      const auto verdict = crowd_density::Decide(info.card, s.options.no_cards, s.options.no_members, wwe2k14::start::Quality().crowd_density, [&]() {
+      const auto verdict = crowd_density::Decide(info.card, s.options.no_cards, s.options.no_members, density_percent, [&]() {
         uint32_t w3, w7, w11;
         std::memcpy(&w3, rows + 3, 4), std::memcpy(&w7, rows + 7, 4), std::memcpy(&w11, rows + 11, 4);
         return s.rank.Rank(w3, w7, w11);
@@ -1218,6 +1221,7 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
       if (s.options.no_props) { ++counts_.props_skipped; skip("signs / foam hands left out (no_props)"); continue; }
       if (pr.flags & kCpfHidden) { ++counts_.props_hidden; continue; }
       if (s.PropInPlaceSkipped(pr)) { ++counts_.props_in_place; continue; }   // S103 SG2: the stream draws it in place
+      if (!crowd_density::PropsDrawn(density_percent)) { ++counts_.density_culled; continue; }   // 0%: an empty arena, signs and foam hands included
       float c[12];
       std::memcpy(c, pr.c, sizeof c);
       if (s.options.fault_props_transposed)   // planted: the 3x3 read transposed

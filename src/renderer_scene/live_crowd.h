@@ -102,7 +102,7 @@ struct LiveCrowdOptions {
 struct LiveCrowdCounts {
   uint32_t records_crowd = 0;                       // visible crowd objects (and run members) of the record
   uint32_t members_drawn = 0, members_skipped = 0;  // near members (stands blocks and floor people)
-  uint32_t density_culled = 0;                      // S103 SPB: members left out by the player's CROWD DENSITY rank (start_settings.h PlayerQuality; not a skip: the player asked)
+  uint32_t density_culled = 0;                      // S103 SPB: figures and, at 0%, signs / foam hands left out by the player's CROWD DENSITY (crowd_density.h live value; not a skip: the player asked)
   uint32_t floor_drawn = 0;                         // of the members_drawn: the seated floor people
   uint32_t stored_pose = 0;                         // members drawn at their stored pose (no palette in the record)
   uint32_t cards_drawn = 0, cards_skipped = 0;
