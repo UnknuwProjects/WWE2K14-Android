@@ -3526,7 +3526,7 @@ class App {
     const fs::path zip = ShareZip(newest, out.size() > 1 ? out[1] : fs::path());
     out.push_back(logs_ / "launcher.log");
     // Session 73: the last run's start-up record and Android's reason for its end (and its native crash record).
-    for (const char* extra : {"startup.txt", "stderr.txt", "last_game_exit.txt", "last_game_exit_trace.bin", "last_launcher_exit.txt", "run_history.txt"}) {
+    for (const char* extra : {"startup.txt", "stderr.txt", "last_game_exit.txt", "last_game_exit_trace.bin", "last_launcher_exit.txt", "run_history.txt", "touch_editor.txt"}) {
       if (fs::is_regular_file(logs_ / extra, ec)) out.push_back(logs_ / extra);
     }
     if (!zip.empty()) out = {zip};
@@ -3617,7 +3617,9 @@ class App {
     add(frames);
     add(memory);
     add(num.empty() ? fs::path() : logs / fs::u8path("flight_" + num + ".txt"));  // S105 A6W: the run's stack dump (loader watch / stall / hang), when the game wrote one
-    for (const char* extra : {"startup.txt", "stderr.txt", "hang.txt", "last_game_exit.txt", "last_game_exit_trace.bin", "last_launcher_exit.txt", "run_history.txt"}) add(logs / extra);
+    // S166: touch_editor.txt, the button editor's own lines (TouchOverlay.java): opened, closed,
+    // a combo made / changed / deleted, the layout written - the only editor evidence a report carries.
+    for (const char* extra : {"startup.txt", "stderr.txt", "hang.txt", "last_game_exit.txt", "last_game_exit_trace.bin", "last_launcher_exit.txt", "run_history.txt", "touch_editor.txt"}) add(logs / extra);
     add(files_ / rdr::present_probe::kFlagFile);  // S114 MALIDIAG: the present band-aid's flag, when the game wrote one
     // Session 98: the last tron export's timings and progress (our own numbers, no game data) for the speed work
     add(TronsDir() / "timings.json");

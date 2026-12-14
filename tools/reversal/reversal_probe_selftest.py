@@ -5,7 +5,7 @@
 Compiles tools/reversal/reversal_probe_test.cpp against src/ (g++, else clang++) and runs it; then each PLANTED TWIN
 (a copy of the core with one fault, in a temp folder) must make it fail. TEXT CHECKS pin the wiring: one hook of each of
 sub_82655818 / sub_825370C8 / sub_82537040 / sub_824EEAB8 / sub_8254E608 / sub_82537280 / sub_8254ABD8 /
-sub_825305A0 in src/*.h, in
+sub_825305A0 / sub_8225B630 in src/*.h, in
 src/reversal_probe.h; every hook calls the original except the pair-assign skip path (Session 147), whose guard is
 pinned instead; the dead decider-entry hook of beta.4 stays gone from the code and the manifest;
 situation_director.h includes reversal_probe.h (its one includer). Exit 0 = all passed.
@@ -134,6 +134,9 @@ PLANTS = [
     # Session 164 (the grapple-freeze watchdog): the thresholds, the arm pair, the once-per-
     # episode and clock-freshness gates, and the dump / post-skip / recovered / summary lines.
     ('freeze_silence', r'kFreezeSilenceMs = 10000;', 'kFreezeSilenceMs = 1000;'),
+    # Session 166: the dump tier past the quiet tier, and the pose-still comparison.
+    ('freeze_dump_ms', r'kFreezeDumpMs = 20000;', 'kFreezeDumpMs = 10000;'),
+    ('freeze_pose_still', r'a\.state == freeze_quiet_a_\.state', 'a.state != freeze_quiet_a_.state'),
     ('freeze_clock_advance', r'kFreezeClockAdvance = 300;', 'kFreezeClockAdvance = 301;'),
     ('freeze_skip_throttle', r'kFreezeSkipThrottleMs = 2000;', 'kFreezeSkipThrottleMs = 2001;'),
     ('freeze_grapple_move', r'kGrappleMove = 100;', 'kGrappleMove = 101;'),
@@ -146,6 +149,21 @@ PLANTS = [
     ('freeze_post_skip_text', r'"freeze-watch post-skip state: moves "', '"freeze-watch post-skip states: moves "'),
     ('freeze_recovered_text', r'"freeze-watch recovered: episode "', '"freeze-watch recoverd: episode "'),
     ('freeze_summary', r'"; freeze-watch episodes "', '"; freeze-watch episode "'),
+    # Session 166 (the 42040 hold probe): the hold entry, the two dispatcher sites, their
+    # filters and lines, and the once-per-process announce. Log-only — the wiring checks below
+    # pin the fifteenth hook, its original call, the extra tail-check original call and the
+    # manifest entry, while the exactly-five-ctx.r3 check above proves no result is flipped.
+    ('hold_entry', r'kHoldEntry = 0x8225B630u;', 'kHoldEntry = 0x8225B634u;'),
+    ('hold_dispatcher_site', r'kHoldDispatcherSite = 0x8268A44Cu;', 'kHoldDispatcherSite = 0x8268A448u;'),
+    ('dispatcher_distance_site', r'kDispatcherTailCheckSite = 0x8268A410u;',
+     'kDispatcherTailCheckSite = 0x8268A414u;'),
+    ('hold_site_filter_any', r'return lr == kHoldDispatcherSite;', 'return true;'),
+    ('dispatcher_distance_filter_any', r'return lr == kDispatcherTailCheckSite;', 'return true;'),
+    ('hold_entry_text', r'"strike hold entry from "', '"strike hold entry frm "'),
+    ('hold_first_seen_text', r'"strike hold entry first seen from "', '"strike hold entry first see from "'),
+    ('dispatcher_distance_text', r'"strike dispatcher distance from "', '"strike dispatcher distance frm "'),
+    ('hold_announce_text', r'original result, log-only', 'original result, log-onli'),
+    ('hold_announce_once', r'if \(hold_entry_announced_\) return "";', 'if (false) return "";'),
 ]
 
 
@@ -209,10 +227,10 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8', 'sub_825305A0', 'sub_8256E478', 'sub_82550920', 'sub_824F5000', 'sub_82680A20', 'sub_824F1DA0', 'sub_82686BE8'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8', 'sub_825305A0', 'sub_8256E478', 'sub_82550920', 'sub_824F5000', 'sub_82680A20', 'sub_824F1DA0', 'sub_82686BE8', 'sub_8225B630'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 14, 'fourteen hooks total in reversal_probe.h')
+        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 15, 'fifteen hooks total in reversal_probe.h')
         # Session 125: hook names are the FLAT addresses codegen emits under — the third starter was first
         # hooked under its PE name (sub_8253C080) and run #42 failed to link on __imp__sub_8253C080, which
         # no codegen defines. The PE name must not come back as a hook, an extern, or an original argument
@@ -225,9 +243,11 @@ def main():
         # the pair-assign hook calls the original by name inside OnPairAssign (exactly one call site — the Session 147
         # skip path returns before it, and its guard is pinned below); the gate hook calls it by name inside
         # OnGrappleGate; the check-B hook calls it by name inside OnCheckB (one call site, always reached);
-        # the tail-check hook calls it by name inside OnTailCheck (two call sites: the non-decider
-        # pass-through and the decider path after the inputs are captured — checked separately below)
-        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8254ABD8', 'sub_8256E478', 'sub_82550920', 'sub_824F5000', 'sub_824F1DA0'):
+        # the tail-check hook calls it by name inside OnTailCheck (three call sites since Session
+        # 166: the dispatcher's distance check, the non-decider pass-through and the decider path
+        # after the inputs are captured — checked separately below); the hold-entry hook calls it
+        # by name inside OnHoldEntry (one call site, always reached)
+        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8254ABD8', 'sub_8256E478', 'sub_82550920', 'sub_824F5000', 'sub_824F1DA0', 'sub_8225B630'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
         for fn in ('sub_825370C8', 'sub_82537040', 'sub_82537280'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
@@ -347,8 +367,8 @@ def main():
               'the tail-check announce sits before the LR filter (liveness, S150)')
         check(hook.index('NoteTailCheckSite(lr)') < hook.index('if (!IsTailCheckDeciderSite(lr)) {'),
               'the tail-check first-seen sits before the LR filter (liveness, S150)')
-        check(len(re.findall(r'__imp__sub_825305A0\(ctx, base\);', hook)) == 2,
-              'the tail-check hook calls the original on both paths (pass-through and decider)')
+        check(len(re.findall(r'__imp__sub_825305A0\(ctx, base\);', hook)) == 3,
+              'the tail-check hook calls the original on all three paths (dispatcher distance, pass-through and decider, S166)')
         check('TailCheckText(lr, struct_ptr, d, a, d_move, a_move, r28, r29, stack_arg, r30, uint32_t(ctx.r3.u64))' in hook,
               'OnTailCheck logs the final r28/r29 and the result after the original runs')
         # Session 154 (the strike hunt): three log-only gate probes — the 523 eligibility
@@ -448,6 +468,23 @@ def main():
         check('state.state = ReadU32(ch + 0x4C4);' in hook and 'state.f164 = ReadU32(ch + 0x164);' in hook and
               'state.f3a4 = ReadU32(ch + 0x3A4);' in hook,
               'the freeze char state reads only the proven fields (0x4C4 state, 0x164/0x3A4 decider inputs)')
+        # Session 166 (the 42040 hold probe): one log-only hold-entry hook plus the dispatcher's
+        # distance check inside OnTailCheck. Announce and first-seen before the human detail
+        # filter, the original always runs (pinned by the call-site counts above), and the
+        # exactly-five-ctx.r3 check proves neither result is written back.
+        check('REX_HOOK_RAW(sub_8225B630) { wwe2k14::reversal_probe::OnHoldEntry(ctx, base); }' in hook,
+              'the hold hook is the flat entry sub_8225B630 (PE 0x82260430, not a PE name, S166)')
+        check(hook.index('s.HoldEntryAnnounce()') < hook.index('HoldEntryText(lr, a, com_a, a_move,'),
+              'the hold announce sits before the detail line (liveness, S166)')
+        check(hook.index('NoteHoldEntrySite(lr)') < hook.index('HoldEntryText(lr, a, com_a, a_move,'),
+              'the hold first-seen sits before the detail line (liveness, S166)')
+        check('HoldEntryText(lr, a, com_a, a_move, b, com_b, b_move, move, variant, flag, clock, result)' in hook,
+              'OnHoldEntry logs both chars, the move, variant, flag and the original result (S166)')
+        check(hook.index('if (IsDispatcherTailCheckSite(lr)) {') <
+              hook.index('if (!IsTailCheckDeciderSite(lr)) {'),
+              'the dispatcher distance branch sits before the decider filter (S166)')
+        check('DispatcherTailCheckText(lr, a, com_a, a_move, b, com_b, b_move, clock, result)' in hook,
+              'OnTailCheck logs the dispatcher distance check with both chars and the result (S166)')
         core = read('src/reversal_probe_core.h')
         manifest = read('wwe2k14_manifest.toml')
         check('sub_8268C2E8' not in hook and 'sub_8268C2E8' not in core and '0x8268C2E8' not in manifest,
@@ -470,6 +507,8 @@ def main():
               'one manifest entry for the 523A function (0x824F1DA0, the same precedent)')
         check(len(re.findall(r'^0x82686BE8 = \{\}', manifest, re.M)) == 1,
               'one manifest entry for the sub-evaluator chain (0x82686BE8, the same precedent)')
+        check(len(re.findall(r'^0x8225B630 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for the hold entry (0x8225B630, the same precedent, S166)')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

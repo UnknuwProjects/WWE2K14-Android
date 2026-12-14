@@ -490,6 +490,9 @@ public class TouchSizeTest {
         tapBox(cb, cb.comboPickerCreateBox());
         check("combo: L2 + Kotak made, selected, picker closed", !cb.pickerOpen() && cb.comboCount() == 1
                 && cb.selectedControl() == TouchPad.COMBO1);
+        check("editor evidence: making it queues one line, in saved Xbox names (S166)",
+                cb.drainEditorEvents().equals(java.util.List.of("combo created COMBO1 members=LT+X combos=1"))
+                && cb.drainEditorEvents().isEmpty());
         Record comboWords = new Record();
         cb.draw(comboWords);
         check("combo: its card says Combo 1, Isi: L2 + Kotak, Ubah, Hapus",
@@ -574,6 +577,8 @@ public class TouchSizeTest {
         tapBox(cc, cc.chipBox(2));  // RB
         tapBox(cc, cc.comboPickerCreateBox());
         check("combo: a second combo joins the first", cc.comboCount() == 2);
+        check("editor evidence: the second combo queues its line with the new count (S166)",
+                cc.drainEditorEvents().equals(java.util.List.of("combo created COMBO2 members=LB+RB combos=2")));
         cc.endEdit(false);
         check("combo: Cancel takes the added combo away again", cc.comboCount() == 1
                 && cc.layoutText().contains(" LT,X"));
@@ -584,6 +589,8 @@ public class TouchSizeTest {
         check("combo: Delete asks first", cc.confirmOpen() && cc.comboCount() == 1);
         tap(cc, 0, w / 2f + 0.22f * H, h / 2f + 0.1025f * H);  // the confirmation's confirming button
         check("combo: confirmed, the combo is gone", cc.comboCount() == 0 && cc.selectedControl() == -1);
+        check("editor evidence: deleting queues its line with the label it had (S166)",
+                cc.drainEditorEvents().equals(java.util.List.of("combo deleted COMBO1 members=LT+X combos=0")));
         cc.endEdit(false);
         check("combo: Cancel brings the deleted combo back", cc.comboCount() == 1
                 && cc.layoutText().contains(" LT,X"));
@@ -616,6 +623,8 @@ public class TouchSizeTest {
         float[] fourConfirm = four.editButtonCentre(TouchPad.EDIT_RESET_ALL);
         tap(four, 0, fourConfirm[0], fourConfirm[1]);
         check("combo: Reset all deletes the combos too", four.comboCount() == 0 && !four.moved());
+        check("editor evidence: Reset all queues one line for the combos it deleted (S166)",
+                four.drainEditorEvents().equals(java.util.List.of("combos deleted by reset all: 4, combos now 0")));
         four.endEdit(true);
         TouchPad broken = new TouchPad();
         broken.setLayoutText("COMBO COMBO1 1.0 0.4 1.0 -1 1 LT,ZZ\n"
@@ -628,6 +637,25 @@ public class TouchSizeTest {
         broken.layout(w, h, size, 70);
         check("combo: broken lines skipped, a VIEW+START line kept, the repeated name skipped",
                 broken.comboCount() == 1 && broken.centre(TouchPad.COMBO1 + 3) != null);
+        check("editor evidence: reading a saved layout queues nothing (S166)",
+                broken.drainEditorEvents().isEmpty());
+
+        // S166: changing a combo's members queues the before and after labels.
+        TouchPad chg = new TouchPad();
+        chg.setLayoutText("wwe2k14 touch layout 1\nCOMBO COMBO1 1.1000 0.4000 1.0000 -1 1 LT,X\n");
+        chg.layout(w, h, size, 70);
+        chg.startEdit();
+        float[] chgCentre = chg.centre(TouchPad.COMBO1);
+        tap(chg, 0, chgCentre[0], chgCentre[1]);
+        tapBox(chg, chg.selectedComboButtonBox(false));  // Change: the picker, LT and X already picked
+        tapBox(chg, chg.chipBox(5));  // X off
+        tapBox(chg, chg.chipBox(7));  // A on
+        tapBox(chg, chg.comboPickerCreateBox());
+        check("editor evidence: changing a combo queues its old and new members (S166)",
+                chg.comboCount() == 1 && chg.layoutText().contains(" LT,A")
+                && chg.drainEditorEvents().equals(
+                        java.util.List.of("combo changed COMBO1 members=LT+X -> LT+A combos=1")));
+        chg.endEdit(false);
 
         // 17. S159 card behaviour: steppers, the way back to the launcher's opacity, switch rows that flip on
         // the lift, the card fading out of the touch path while dragging, and Cancel asking about changes.

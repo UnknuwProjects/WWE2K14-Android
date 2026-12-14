@@ -47,6 +47,10 @@
 // triggers included. It is an ordinary control for size, opacity, shown, sticky, snap and dragging, saved as one
 // eight-field "COMBO" line an older build skips whole (it only reads three-field lines), so the rest of the layout
 // still loads there. The editor's words follow the launcher's language (TouchOverlay keeps the flag in step).
+//
+// S166 (editor evidence): a combo made, changed or deleted queues one plain line in
+// drainEditorEvents(); the view writes them to logs/touch_editor.txt, which the report zip
+// carries, so a phone report proves the editor ran. Log-only: no control changes for it.
 package com.unknuw.wwe2k14.unofficial;
 
 public final class TouchPad {
@@ -308,6 +312,27 @@ public final class TouchPad {
         int n = 0;
         for (Control c : controls) if (c.isCombo()) n++;
         return n;
+    }
+
+    // S166: one line per combo made, changed or deleted, for logs/touch_editor.txt (the view
+    // drains and writes them; this class stays free of Android and file code, as the checks
+    // run it on the PC). The members use their saved Xbox names (LT+X), whatever the button
+    // style or language on screen, so the line reads the same in every report.
+    private final java.util.ArrayList<String> editorEvents = new java.util.ArrayList<>();
+    /** The combo lines queued since the last drain, oldest first; empty when nothing happened. */
+    public java.util.List<String> drainEditorEvents() {
+        if (editorEvents.isEmpty()) return java.util.Collections.emptyList();
+        java.util.List<String> out = new java.util.ArrayList<>(editorEvents);
+        editorEvents.clear();
+        return out;
+    }
+    private static String comboLabel(int[] members) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < members.length; i++) {
+            if (i > 0) sb.append('+');
+            sb.append(memberSaveName(members[i]));
+        }
+        return sb.toString();
     }
 
     // ------------------------------------------------------------------ names (S159)
@@ -594,6 +619,8 @@ public final class TouchPad {
     }
     /** Every control back to its default place and settings, combos deleted. */
     public void resetLayout() {
+        int combos = comboCount();
+        if (combos > 0) editorEvents.add("combos deleted by reset all: " + combos + ", combos now 0");
         controls.removeIf(Control::isCombo);
         for (Control c : controls) resetControl(c);
         selected = -1;
@@ -945,12 +972,17 @@ public final class TouchPad {
         c.homeX = bestX / unit;
         c.homeY = bestY / unit;
         controls.add(c);
+        editorEvents.add("combo created " + c.name() + " members=" + comboLabel(members)
+                + " combos=" + comboCount());
         place();
         select(controls.size() - 1);
     }
     private void deleteSelectedCombo() {
         if (selected < 0 || !controls.get(selected).isCombo()) return;
+        Control gone = controls.get(selected);
+        String line = "combo deleted " + gone.name() + " members=" + comboLabel(gone.members);
         controls.remove(selected);
+        editorEvents.add(line + " combos=" + comboCount());
         selected = -1;
         place();
         decideCard();
@@ -1209,7 +1241,10 @@ public final class TouchPad {
                 if (forId >= 0) {
                     Control c = find(forId);
                     if (c != null) {
+                        String before = comboLabel(c.members);
                         c.setMembers(members);
+                        editorEvents.add("combo changed " + c.name() + " members=" + before + " -> "
+                                + comboLabel(members) + " combos=" + comboCount());
                         place();
                         select(indexOf(forId));
                     }

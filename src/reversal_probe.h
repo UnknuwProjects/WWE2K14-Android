@@ -1,4 +1,4 @@
-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): fourteen hooks that name the game's reversal decision from
+// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): fifteen hooks that name the game's reversal decision from
 // a phone match. Included once, from src/situation_director.h, next to the OMG hook. With the AUTO REVERSE toggle off
 // (the default) every hook calls the original and only reads and logs; nothing is written to the game, so a match with
 // the probe plays exactly like a match without it. Each log fires only when a reversal is actually happening (the
@@ -158,6 +158,9 @@
 // move/pair/skip, the cheat switches and both wrestlers' readable state once per episode, plus
 // a post-skip state line after each skip (throttled) and a recovered line when activity resumes.
 // No return is flipped, no guest state is written, and the pair skip itself is untouched.
+// Session 166 sharpened it after beta.2: nine ten-second episodes all recovered on their own
+// (longest 13.5 s), so ten seconds is now only counted and snapshotted, and the dump waits
+// for twenty seconds and reports whether the pose stood still since the snapshot.
 //
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
@@ -194,6 +197,7 @@ REX_EXTERN(__imp__sub_824F5000);  // Session 154: the 444/457 move switch's call
 REX_EXTERN(__imp__sub_82680A20);  // Session 157: the 523B evaluator entry (flat; PE 0x82685820; struct) — log-only, always calls the original.
 REX_EXTERN(__imp__sub_824F1DA0);  // Session 157: the 523A/207 function (flat; PE 0x824F6BA0; char, character-table index, flag) — log-only, always calls the original.
 REX_EXTERN(__imp__sub_82686BE8);  // Session 157: the sub-evaluator chain head (flat; PE 0x8268B9E8; struct) — log-only, always calls the original.
+REX_EXTERN(__imp__sub_8225B630);  // Session 166: the 772/772 hold entry (flat; PE 0x82260430; char, char, move, variant, flag) — log-only, always calls the original.
 
 namespace wwe2k14::reversal_probe {
 
@@ -525,6 +529,24 @@ inline void OnTailCheck(PPCContext& ctx, uint8_t* base) {
   if (const std::string announced = s.TailCheckAnnounce(); !announced.empty())
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
   if (NoteTailCheckSite(lr)) REXLOG_INFO("[wwe2k14][reversal-probe] {}", TailCheckFirstSeenText(lr));
+  if (IsDispatcherTailCheckSite(lr)) {
+    // Session 166: the same function is the dispatcher's distance check at its head (r3 = the
+    // attacker, r4 = the defender; a 0 diverts past the hold entry into the alternative
+    // branches). Log it in full when a human is involved, so a forced window that became a
+    // counter can be told apart from one the hold entry claimed. Original first, result read
+    // into a local, human/CPU after it through the Caller save/restore — log-only.
+    const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64);
+    const uint32_t a_move = ReadMoveId(a), b_move = ReadMoveId(b);
+    const uint32_t clock = ReadU32(kMatchClock);
+    __imp__sub_825305A0(ctx, base);  // the original always runs; this probe only reads and logs
+    const uint32_t result = uint32_t(ctx.r3.u64);
+    const uint32_t com_a = Plausible(a) ? ReadCom(ctx, base, a) : 0xFFFFFFFFu;
+    const uint32_t com_b = Plausible(b) ? ReadCom(ctx, base, b) : 0xFFFFFFFFu;
+    if (com_a == 0 || com_b == 0)
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                  DispatcherTailCheckText(lr, a, com_a, a_move, b, com_b, b_move, clock, result));
+    return;
+  }
   if (!IsTailCheckDeciderSite(lr)) {
     __imp__sub_825305A0(ctx, base);  // not the decider: pass straight through
     return;
@@ -686,6 +708,35 @@ inline void OnStrikeEvaluator523A(PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[wwe2k14][reversal-probe] {}",
                 StrikeEvaluator523AText(lr, ch, com_ch, ch_move, index, index_char, com_index, index_move, flag,
                                         clock, result));
+}
+
+// Session 166 (the 42040 hold probe): the 772/772 hold entry at the dispatcher's head (flat
+// sub_8225B630, PE 0x82260430; r3/r4 the two chars, r5 the attacker move, r6 its variant byte,
+// r7 a flag). A nonzero return installs the hold pair and ends the dispatcher before the 523B
+// gate and the decider, which is where session 081's move-42040 force stopped. Announce and
+// first-seen sit before the filter, inputs are captured before the original, the original
+// always runs and its result is only read — log-only, like the evaluator probes above. The
+// detail line fires when a human is involved; the dispatcher's own call (return address flat
+// 0x8268A44C) is the one that lines up with a forced strike window.
+inline void OnHoldEntry(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  ProbeSession& s = Session();
+  if (const std::string announced = s.HoldEntryAnnounce(); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  if (NoteHoldEntrySite(lr)) REXLOG_INFO("[wwe2k14][reversal-probe] {}", HoldEntryFirstSeenText(lr));
+  const uint32_t a = uint32_t(ctx.r3.u64), b = uint32_t(ctx.r4.u64), move = uint32_t(ctx.r5.u64),
+                 variant = uint32_t(ctx.r6.u64), flag = uint32_t(ctx.r7.u64);
+  const uint32_t a_move = ReadMoveId(a), b_move = ReadMoveId(b);
+  const uint32_t clock = ReadU32(kMatchClock);
+  if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+  __imp__sub_8225B630(ctx, base);  // the original always runs; this probe only reads and logs
+  const uint32_t result = uint32_t(ctx.r3.u64);
+  const uint32_t com_a = Plausible(a) ? ReadCom(ctx, base, a) : 0xFFFFFFFFu;
+  const uint32_t com_b = Plausible(b) ? ReadCom(ctx, base, b) : 0xFFFFFFFFu;
+  if (com_a == 0 || com_b == 0)
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                HoldEntryText(lr, a, com_a, a_move, b, com_b, b_move, move, variant, flag, clock, result));
 }
 
 inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
@@ -884,3 +935,4 @@ REX_HOOK_RAW(sub_82686BE8) {
   wwe2k14::reversal_probe::OnStrikeEvaluatorStruct(ctx, base, __imp__sub_82686BE8,
                                                    wwe2k14::reversal_probe::StrikeEvaluator::kChain);
 }
+REX_HOOK_RAW(sub_8225B630) { wwe2k14::reversal_probe::OnHoldEntry(ctx, base); }

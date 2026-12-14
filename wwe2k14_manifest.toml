@@ -145,6 +145,15 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 #   claims the hit, so its result names whether another claim took a failed human strike hit
 #   first. Log-only, same rules as above. CI link is the proof the symbol exists; the phone run
 #   is the proof it fires.
+0x8225B630 = {} # Strike 772/772 hold entry (S166, the 42040 hold probe); 5 direct bl callers,
+#   one of them the dispatcher's head (return address flat 0x8268A44C). A real function entry
+#   (own prologue, mflr r12) inside the .pdata fragment that starts at PE 0x82260310
+#   (INTERIOR) — the same gate/starter/check-B precedent as the entries above, not the
+#   0x825DB0C0 failure. r3/r4 are the two chars, r5 the attacker move, r6 its variant byte,
+#   r7 a flag; a nonzero return installs the 772/772 hold pair and ends the dispatcher before
+#   the 523B gate and the decider. Log-only: announce and first-seen before the filter, detail
+#   for human-involved calls, the original always runs and its result is never written back.
+#   CI link is the proof the symbol exists; the phone run is the proof it fires.
 #   NOT listed, on purpose: the 523C/523D function at flat 0x826BD750 (PE 0x826C2550) is GAP-after
 #   in .pdata, so its emitted symbol is unproven until codegen/link proves the emit whole;
 #   listing it risks the split-function failure above. It joins only with that proof in hand.

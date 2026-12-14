@@ -10,6 +10,13 @@
 // S146 (the button editor): the editor itself - the selected control's panel, pinch, per-control opacity / shown /
 // sticky / snap - all lives in TouchPad; this view only hands it the touches and the Canvas as before.
 //
+// S166 (editor evidence): the editor leaves plain lines in logs/touch_editor.txt - opened,
+// closed (saved or cancelled), a combo made / changed / deleted, the layout written - because
+// Log.i only reaches logcat, which a phone report never carries. The file sits in the logs
+// folder and the report zip lists it by name (mobile_main.cpp ShareZip), so the zip the
+// player sends proves the editor ran. A few lines per edit, never per frame; a write that
+// fails is a Log.w and nothing else, the editor itself is untouched.
+//
 // S159 (the centre card and combos): still all TouchPad. This view keeps the editor's language in step with the
 // launcher / in-game panel choice (it used to read it once, in the constructor, so a change in the panel left the
 // editor in the old language), hides the settings gear while editing (it sits over this view and could take the
@@ -35,6 +42,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 public class TouchOverlay extends View implements InputManager.InputDeviceListener {
     private static final String TAG = "wwe2k14";
@@ -189,12 +199,36 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             return null;
         }
     }
+    // S166: one dated line in logs/touch_editor.txt (see the header). The file is capped: past
+    // half a megabyte it starts over, since only the recent edits are evidence and the editor
+    // is opened rarely. Every failure is swallowed into a Log.w - the marker must never break
+    // the editor it only describes.
+    private void editorMark(String line) {
+        try {
+            File logs = UserFolder.logsDir(getContext());
+            if (!logs.isDirectory() && !logs.mkdirs()) return;
+            File f = new File(logs, "touch_editor.txt");
+            boolean fresh = !f.isFile() || f.length() > 512_000;
+            String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            try (FileOutputStream out = new FileOutputStream(f, !fresh)) {
+                out.write((stamp + " " + line + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "touch controls: cannot write the editor marker", e);
+        }
+    }
+    // The combo lines TouchPad queued (made / changed / deleted), written out as they stand.
+    private void drainEditorMarks() {
+        for (String line : pad.drainEditorEvents()) editorMark(line);
+    }
+
     // The file replaced whole (a .part then a rename); no file when every control is at its default place.
     private void writeLayout() {
         File f = layoutFile(getContext());
         if (!pad.moved()) {
             if (f.isFile() && !f.delete()) Log.w(TAG, "touch controls: cannot delete " + f);
             Log.i(TAG, "touch controls: default places");
+            editorMark("layout saved (default places, no file) combos=" + pad.comboCount());
             return;
         }
         File part = new File(f.getPath() + ".part");
@@ -202,10 +236,16 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             out.write(pad.layoutText().getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             Log.w(TAG, "touch controls: cannot write " + part, e);
+            editorMark("layout save failed (cannot write) combos=" + pad.comboCount());
             return;
         }
-        if (!part.renameTo(f)) Log.w(TAG, "touch controls: cannot rename " + part);
-        else Log.i(TAG, "touch controls: layout saved\n" + pad.layoutText());
+        if (!part.renameTo(f)) {
+            Log.w(TAG, "touch controls: cannot rename " + part);
+            editorMark("layout save failed (cannot rename) combos=" + pad.comboCount());
+        } else {
+            Log.i(TAG, "touch controls: layout saved\n" + pad.layoutText());
+            editorMark("layout saved combos=" + pad.comboCount());
+        }
     }
 
     /** True while the controls are on the screen (the game's Back menu offers moving them only then). */
@@ -233,6 +273,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         pad.startEdit();
         sendPad();
         Log.i(TAG, "touch controls: edit mode");
+        editorMark("editor opened (" + (standalone ? "launcher" : "in-game") + ") combos=" + pad.comboCount());
         invalidate();
         updateShown();  // the gear steps aside for the editor
     }
@@ -245,9 +286,12 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
 
     private void endEdit(boolean save) {
         if (!pad.editing()) return;
+        drainEditorMarks();  // a combo made or deleted in this edit, before the closing line judges it
         pad.endEdit(save);
         if (save) writeLayout();
         Log.i(TAG, "touch controls: edit mode " + (save ? "done" : "cancelled"));
+        editorMark("editor closed (" + (save ? "saved" : "cancelled, changes thrown away")
+                + ") combos=" + pad.comboCount());
         invalidate();
         updateShown();
         EditListener l = editListener;
@@ -517,6 +561,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
             default:
                 break;
         }
+        drainEditorMarks();
         if (done == TouchPad.EDIT_DONE) endEdit(true);
         else if (done == TouchPad.EDIT_CANCEL) endEdit(false);
         else if (redraw) {

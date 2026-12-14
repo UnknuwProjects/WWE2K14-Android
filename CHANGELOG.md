@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.2-beta.3] - 2026-12-14
+
+### Added
+
+- Strike leak probes (Session 166): beta.2 proved the strike force — seven windows forced, six became counters with no RT press at all. The one leak is now traced byte by byte: its move sits outside the game's own strike predicate ranges, where all six successes sit inside, and the flipped validity opened a dispatcher that routed into a hold entry instead of the counter evaluator. A further force is not proven safe offline, so this beta watches that hold entry and the dispatcher's distance check, log-only, announced before their filters. One normal match decides why the successes pass that path.
+- Editor evidence in the log bundle (Session 166): the report zip used an explicit file list that never included the touch layout, so the new editor and combos left no trace in phone logs. A small `logs/touch_editor.txt` now records the editor opening, combos created, changed and deleted, layouts saved and the editor closing, and both zip paths include it.
+- Freeze watchdog, two levels (Session 166): ten quiet seconds in a normal match turned out to be common — nine episodes in beta.2, all recovered. Quiet over ten seconds is now counted with a snapshot and no log; only over twenty seconds dumps the state. Smack, shove and lift sites stay unnamed and are not forced.
+
+This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days.
+
 ## [v0.7.2-beta.2] - 2026-12-14
 
 ### Added

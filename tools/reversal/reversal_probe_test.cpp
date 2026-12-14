@@ -680,16 +680,47 @@ int main() {
   Check(Has(s164summary, "strike-forced 2") && s164s.strike_validity_forced() == 0,
         "the boundary flushes the strike-forced counter and resets it (S164)");
 
+  // Session 166 (the 42040 hold probe): the hold entry and the dispatcher's distance check are
+  // log-only; these checks pin the addresses, the site filters and the line formats, and that
+  // the announce fires once per process. The strike force guard above is untouched: a move
+  // outside the strike ranges still flips exactly like one inside them, because which gate
+  // claimed the 42040 window is what this probe has to name first.
+  Check(kHoldEntry == 0x8225B630u, "the hold entry is flat sub_8225B630 (PE 0x82260430, S166)");
+  Check(IsHoldDispatcherSite(0x8268A44Cu) && !IsHoldDispatcherSite(0x8268C504u) &&
+            !IsHoldDispatcherSite(0x8225B80Cu),
+        "only the dispatcher's hold call is the dispatcher site (S166)");
+  Check(IsDispatcherTailCheckSite(0x8268A410u) && !IsDispatcherTailCheckSite(0x8268C504u) &&
+            !IsTailCheckDeciderSite(0x8268A410u),
+        "the dispatcher distance check is not the decider tail-check (S166)");
+  Check(HoldEntryText(0x8268A44Cu, 0x45577710u, 1, 42040, 0x456BAF10u, 0, 20600, 42040, 0, 1, 7318, 1) ==
+            "strike hold entry from 0x8268A44C: a=0x45577710 com_a=1 a_move=42040 b=0x456BAF10 com_b=0 "
+            "b_move=20600 move=42040 variant=0 flag=1 clk=7318 -> 1",
+        "the hold entry line (both chars, move, variant, flag, clock, result, S166)");
+  Check(DispatcherTailCheckText(0x8268A410u, 0x45577710u, 1, 42040, 0x456BAF10u, 0, 20600, 7318, 1) ==
+            "strike dispatcher distance from 0x8268A410: a=0x45577710 com_a=1 a_move=42040 b=0x456BAF10 "
+            "com_b=0 b_move=20600 clk=7318 -> 1",
+        "the dispatcher distance line (both chars, clock, result, S166)");
+  Check(Has(HoldEntryAnnounceText(), "S166") && Has(HoldEntryAnnounceText(), "log-only") &&
+            Has(HoldEntryAnnounceText(), "before the filter"),
+        "the hold announce names the round, the liveness rule and the log-only rule (S166)");
+  Check(HoldEntryFirstSeenText(0x8268A44Cu) == "strike hold entry first seen from 0x8268A44C",
+        "the hold first-seen line (S166)");
+  ProbeSession s166;
+  Check(Has(s166.HoldEntryAnnounce(), "strike hold probe on") && s166.HoldEntryAnnounce().empty(),
+        "the hold announce fires once (S166)");
 
-  // Session 164 (the grapple-freeze watchdog): arm on grapple/skip, dump once per silent
-  // episode over ten seconds while the clock advances, recover on the next activity, throttle
-  // identical post-skip lines, and never fire unarmed, in a pause (clock stopped), or across a
-  // match boundary. Times are wall milliseconds fed by hand; clocks are match-clock frames.
-  Check(kFreezeSilenceMs == 10000 && kFreezeClockAdvance == 300 && kFreezeSkipThrottleMs == 2000 &&
-            kGrappleMove == 100,
-        "the freeze-watch thresholds (10 s silence, 300 clock frames, 2 s skip throttle, grapple move 100)");
-  Check(Has(FreezeAnnounceText(), "S164") && Has(FreezeAnnounceText(), "log-only"),
-        "the freeze-watch announce names the round and the log-only rule");
+
+  // Session 164 (the grapple-freeze watchdog), sharpened in Session 166: arm on grapple/skip,
+  // count a quiet episode past ten seconds without a line, dump once past twenty while the
+  // clock advances (beta.2's nine episodes all recovered by 13.5 s), recover on the next
+  // activity, throttle identical post-skip lines, and never fire unarmed, in a pause (clock
+  // stopped), or across a match boundary. Times are wall milliseconds fed by hand; clocks
+  // are match-clock frames.
+  Check(kFreezeSilenceMs == 10000 && kFreezeDumpMs == 20000 && kFreezeClockAdvance == 300 &&
+            kFreezeSkipThrottleMs == 2000 && kGrappleMove == 100,
+        "the freeze-watch thresholds (10 s quiet, 20 s dump, 300 clock frames, 2 s skip throttle, grapple move 100)");
+  Check(Has(FreezeAnnounceText(), "S166") && Has(FreezeAnnounceText(), "log-only"),
+        "the freeze-watch announce names the sharpening round and the log-only rule");
   ProbeSession s164f;
   Check(Has(s164f.FreezeAnnounce(), "freeze-watch probe on") && s164f.FreezeAnnounce().empty(),
         "the freeze-watch announce fires once");
@@ -722,27 +753,42 @@ int main() {
   Check(Has(s164f.FreezePostSkip(33000, 3220, 1, 0x8268C000u, fa, fb), "moves 595/772") &&
             Has(s164f.FreezePostSkip(36000, 3400, 1, 0x8268C000u, fa, fb), "suppressed=0"),
         "a different skipped pair logs at once, and the same pair logs again after the throttle");
-  // Silence at exactly ten seconds is not over ten seconds; one millisecond more, with the
-  // clock advanced and still moving, dumps once — and only once per episode.
-  Check(s164f.FreezeTick(43000, 3820, fcheats, fa, fb).empty(), "exactly 10 s of silence does not dump yet");
-  const std::string dump = s164f.FreezeTick(43001, 3821, fcheats, fa, fb);
-  Check(Has(dump, "freeze-watch dump: episode 1 silence_ms=10001 clk=3821 clock_advance=601") &&
+  // Silence at exactly ten seconds is not over ten seconds; one millisecond more opens the
+  // quiet tier (counted, snapshotted, no line), and even 13.5 s - beta.2's longest
+  // self-recovery - stays quiet. The dump waits for over twenty seconds, then fires once.
+  Check(s164f.FreezeTick(43000, 3820, fcheats, fa, fb).empty() && s164f.freeze_quiet() == 0,
+        "exactly 10 s of silence is not a quiet episode yet");
+  Check(s164f.FreezeTick(43001, 3821, fcheats, fa, fb).empty() && s164f.freeze_quiet() == 1 &&
+            s164f.freeze_episodes() == 0,
+        "over 10 s counts one quiet episode and dumps nothing");
+  Check(s164f.FreezeTick(46500, 4030, fcheats, fa, fb).empty() && s164f.freeze_quiet() == 1,
+        "13.5 s of silence (beta.2's longest recovery) is still only quiet, counted once");
+  Check(s164f.FreezeTick(53000, 4420, fcheats, fa, fb).empty(), "exactly 20 s of silence does not dump yet");
+  const std::string dump = s164f.FreezeTick(53001, 4421, fcheats, fa, fb);
+  Check(Has(dump, "freeze-watch dump: episode 1 silence_ms=20001 clk=4421 clock_advance=1201") &&
+            Has(dump, "pose_still=1") && Has(dump, "pose_snapshot_age_ms=10000") &&
             Has(dump, "last_move=100 by 825370C8 char=0x45577710 target=0x456BAF10") &&
             Has(dump, "last_pair=595/772 a=0x45577710 b=0x456BAF10") && Has(dump, "skipped=1") &&
             Has(dump, "last_skip=595/772") && Has(dump, "com_a=1") &&
             Has(dump, "cheats finisher=1 signature=0 passive=0 omg=0 auto_reverse=1") &&
             Has(dump, "a_move=100") && Has(dump, "b_move=40700"),
         "the dump names the episode, the last move/pair/skip, the cheats and both chars' state");
-  Check(s164f.FreezeTick(50000, 4200, fcheats, fa, fb).empty() && s164f.freeze_episodes() == 1,
+  Check(s164f.FreezeTick(60000, 4800, fcheats, fa, fb).empty() && s164f.freeze_episodes() == 1,
         "one dump per silent episode, however long it runs");
   // Activity resumes: one recovered line with the full silence, then a fresh episode can dump.
+  // This time the pose moved since the quiet snapshot, so the dump says pose_still=0.
   const std::string recovered =
-      s164f.FreezeNoteMove(52000, 4300, "825370C8", 101, 0x456BAF10u, 0x45577710u, 0x82500008u);
-  Check(recovered == "freeze-watch recovered: episode 1 silence_ms=19000 clk=4300 by move 101" &&
-            s164f.freeze_recovered() == 1,
-        "the next move closes the episode with one recovered line");
-  Check(Has(s164f.FreezeTick(62001, 4901, fcheats, fa, fb), "episode 2"),
-        "a second silent episode dumps again, numbered");
+      s164f.FreezeNoteMove(62000, 4900, "825370C8", 101, 0x456BAF10u, 0x45577710u, 0x82500008u);
+  Check(recovered == "freeze-watch recovered: episode 1 silence_ms=29000 clk=4900 by move 101" &&
+            s164f.freeze_recovered() == 1 && s164f.freeze_longest_silence_ms() == 29000,
+        "the next move closes the episode with one recovered line and keeps the longest silence");
+  Check(s164f.FreezeTick(72001, 5501, fcheats, fa, fb).empty() && s164f.freeze_quiet() == 2,
+        "a second quiet episode counts without a line");
+  FreezeCharState fa_moved = fa;
+  fa_moved.state = 0x99u;
+  const std::string dump2 = s164f.FreezeTick(82001, 6101, fcheats, fa_moved, fb);
+  Check(Has(dump2, "episode 2") && Has(dump2, "pose_still=0"),
+        "a second dumped episode is numbered and reports a pose that moved");
   // A pause cannot fire it: the clock stops advancing, so however long the wall silence, the
   // clock-freshness gate holds. (The tick keeps being fed the stopped clock, as on the phone.)
   ProbeSession s164p;
@@ -756,19 +802,33 @@ int main() {
   s164c.FreezeNoteMove(1000, 1000, "825370C8", 100, 0x45577710u, 0x456BAF10u, 0x82500004u);
   Check(s164c.freeze_armed() && s164c.FreezeTick(12000, 1100, fcheats, fa, fb).empty(),
         "move 100 arms the watchdog, but under 300 clock frames of advance does not dump");
+  // A quiet spell that recovers before twenty seconds: no dump, no recovered line, but the
+  // summary still counts it and keeps its length (the beta.2 shape, nine times over).
+  ProbeSession s166q;
+  s166q.FreezeNoteMove(1000, 1000, "825370C8", 100, 0x45577710u, 0x456BAF10u, 0x82500004u);
+  Check(s166q.FreezeTick(14500, 1810, fcheats, fa, fb).empty() && s166q.freeze_quiet() == 1 &&
+            s166q.freeze_episodes() == 0,
+        "13.5 s of silence is a quiet episode only, however it ends");
+  Check(s166q.FreezeNoteMove(15000, 1840, "825370C8", 101, 0x456BAF10u, 0x45577710u, 0x82500008u).empty() &&
+            s166q.freeze_recovered() == 0 && s166q.freeze_longest_silence_ms() == 14000 &&
+            Has(s166q.Summary(), "freeze-watch episodes 0 recovered 0 quiet 1 longest_silence_ms 14000"),
+        "a quiet recovery logs no line and lands in the summary with its length");
   // The boundary: the summary carries the episode count, the counters reset, the announce does
   // not repeat, and a rewound clock closes an open episode without a recovered line.
-  Check(Has(s164f.Summary(), "freeze-watch episodes 2 recovered 1 skip-state-suppressed 1"),
-        "the match summary counts the freeze-watch episodes, recoveries and suppressed lines");
-  s164f.CheckBoundary(4901);  // a handler call in the same match records the clock for the boundary
+  Check(Has(s164f.Summary(),
+            "freeze-watch episodes 2 recovered 1 quiet 2 longest_silence_ms 29000 skip-state-suppressed 1"),
+        "the match summary counts episodes, recoveries, quiet spells, the longest silence and suppressed lines");
+  s164f.CheckBoundary(6101);  // a handler call in the same match records the clock for the boundary
   const std::string s164fsummary = s164f.CheckBoundary(50);
   Check(Has(s164fsummary, "freeze-watch episodes 2") && s164f.freeze_episodes() == 0 && !s164f.freeze_armed() &&
             s164f.FreezeAnnounce().empty(),
         "the boundary flushes the freeze-watch counters, disarms, and keeps the announce per-process");
   ProbeSession s164b;
   s164b.FreezeNotePair(1000, 5000, 0x45577710u, 0x456BAF10u, 595, 772, 0x8268C000u, true, true, 1);
-  Check(Has(s164b.FreezeTick(11001, 5601, fcheats, fa, fb), "episode 1"), "the pre-restart episode dumps");
-  Check(s164b.FreezeNoteMove(12000, 60, "825370C8", 101, 0x456BAF10u, 0x45577710u, 0x82500008u).empty() &&
+  Check(s164b.FreezeTick(11001, 5601, fcheats, fa, fb).empty() && s164b.freeze_quiet() == 1,
+        "the pre-restart silence is quiet at eleven seconds");
+  Check(Has(s164b.FreezeTick(21001, 6201, fcheats, fa, fb), "episode 1"), "the pre-restart episode dumps at twenty");
+  Check(s164b.FreezeNoteMove(22000, 60, "825370C8", 101, 0x456BAF10u, 0x45577710u, 0x82500008u).empty() &&
             s164b.freeze_recovered() == 0 && !s164b.freeze_armed(),
         "a rewound clock (match restart) closes the episode silently and disarms");
 
