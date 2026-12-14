@@ -66,6 +66,7 @@
 #include "phone_check.h"  // Session 73: CHECK THIS PHONE and how the last game run ended
 #include "ladder.h"  // Session 95 (LADDER): run history, SAFE MODE steps, the cards
 #include "logs_sweep.h"  // game logs left in the old logs home, swept into logs/ at start
+#include "log_rotation.h"  // Session 168: the logs folder keeps current + _prev + crash_* sessions only
 #include "share_report.h"  // Session 73: report.txt in the shared zip
 #include "../launcher/report_findings.h"  // S105 C0b: findings.txt in the shared zip (the C++ port of tools\report\triage.py, shared with the PC launcher)
 #include "../renderer/present_probe.h"  // S114 MALIDIAG: kFlagFile (the game's present band-aid; std only)
@@ -271,6 +272,28 @@ class App {
       ShowToast(trons_toast_, 8000);
     }
     LadderStart();  // Session 95 (LADDER)
+    // Session 168 (log rotation): fold a logs folder from before rotation into current + _prev +
+    // crash_* (the test phone held 223 files / 164 MB of sessions 001-083). After the sweep, the
+    // diagnostic resume and the ladder, which read the sessions under their old names; never while
+    // the game is running (it writes its log as it goes). Play() rotates the current session down
+    // to _prev / crash_* when the next session starts.
+    if (!platform::GameAlive()) {
+      const auto folded = log_rotation::PruneBacklog(logs_);
+      if (folded.demoted || folded.sessions_deleted)
+        Log("logs: rotation folded the folder: %d demoted to _prev, %d old session(s) deleted, %.1f MB freed",
+            folded.demoted, folded.sessions_deleted, double(folded.bytes_freed) / 1048576.0);
+    }
+    {  // S168: the editor marker's presence, in the launcher log the report zip always carries - a
+       // missing touch_editor.txt was silent before, so a zip could not say whether the editor ran.
+      std::error_code tec;
+      const fs::path marker = logs_ / "touch_editor.txt";
+      if (fs::is_regular_file(marker, tec))
+        Log("touch editor marker: %s (%llu bytes)", U8(marker).c_str(),
+            static_cast<unsigned long long>(fs::file_size(marker, tec)));
+      else
+        Log("touch editor marker: none in %s yet (the editor has not left a line, or its write failed)",
+            U8(logs_).c_str());
+    }
     if (s_.check_updates && (test_.shot.empty() || std::getenv("WWE2K14_UPDATE_FILE")) && !test_.share) CheckUpdate();
     if (test_.check) RunCheck();
     if (test_.diag_run) StartDiag();
@@ -1055,7 +1078,7 @@ class App {
   // A restart-required setting changed since this launch started (work/ui-inventory.md §9: everything the launcher
   // passes as a start flag and nothing re-reads). The live ones are not in the list: the texture filter and the
   // performance overlay apply at once, dynamic resolution and permanent blood are re-read every frame, menu touch
-  // applies when the panel closes, and "Lacak teks game" is read per text lookup. Check for updates is not in the
+  // applies when the panel closes. Check for updates is not in the
   // list either: it is the launcher's own, and turning it on checks at once (the toggle calls CheckUpdate itself).
   bool RestartSettingsChanged() const {
     const Settings& a = launch_settings_;
@@ -3389,13 +3412,6 @@ class App {
                T("Pinned: the bar stays put and never takes a touch. Unpinned: drag it anywhere.",
                  "Dikunci: bar diam dan tidak menerima sentuhan. Tidak dikunci: seret ke mana saja.")))
       Save();
-    GroupTitle(T("DIAGNOSTICS", "DIAGNOSTIK"));
-    if (Toggle(T("Log game text lookups", "Lacak teks game"), s_.text_probe,
-               T("Writes every text id the game fetches to the game log. Turn it on, play one match, then send the "
-                 "logs: a screen that stays in English names the reader.",
-                 "Menulis setiap id teks yang diambil game ke log game. Nyalakan, mainkan satu pertandingan, lalu kirim "
-                 "log: layar yang tetap berbahasa Inggris akan menunjukkan pembacanya.")))
-      Save();
     GroupTitle(T("UPDATES", "UPDATE"));
     if (Toggle(T("Check for updates", "Periksa update"), s_.check_updates, T("Asks GitHub when the app opens", "Bertanya ke GitHub saat aplikasi dibuka"))) {
       Save();
@@ -3529,6 +3545,8 @@ class App {
     for (const char* extra : {"startup.txt", "stderr.txt", "last_game_exit.txt", "last_game_exit_trace.bin", "last_launcher_exit.txt", "run_history.txt", "touch_editor.txt"}) {
       if (fs::is_regular_file(logs_ / extra, ec)) out.push_back(logs_ / extra);
     }
+    // Session 168 (log rotation): the _prev and crash_* sessions go too, zip or no zip.
+    for (const fs::path& f : log_rotation::PrevAndCrashFiles(logs_)) out.push_back(f);
     if (!zip.empty()) out = {zip};
     if (!hand_over) return;
     size_t dropped = 0;
@@ -3616,10 +3634,22 @@ class App {
     add(oldest_part);
     add(frames);
     add(memory);
+    // Session 168 (log rotation): the previous session (_prev) and the abnormal ones (crash_*) ride
+    // along with the current session - those three are all the folder keeps now.
+    for (const fs::path& f : log_rotation::PrevAndCrashFiles(logs)) add(f);
     add(num.empty() ? fs::path() : logs / fs::u8path("flight_" + num + ".txt"));  // S105 A6W: the run's stack dump (loader watch / stall / hang), when the game wrote one
     // S166: touch_editor.txt, the button editor's own lines (TouchOverlay.java): opened, closed,
     // a combo made / changed / deleted, the layout written - the only editor evidence a report carries.
     for (const char* extra : {"startup.txt", "stderr.txt", "hang.txt", "last_game_exit.txt", "last_game_exit_trace.bin", "last_launcher_exit.txt", "run_history.txt", "touch_editor.txt"}) add(logs / extra);
+    // S168: a missing editor marker says so in the zip, with the folder that was searched - before,
+    // its absence was silent and a report could not tell "editor never ran" from "write failed".
+    if (ok && !fs::is_regular_file(logs / "touch_editor.txt", ec))
+      ok = z.AddText("touch_editor.txt",
+                     report_redact::Redact("no touch_editor.txt in " + U8(logs) +
+                                               " when this report was made: the button editor has not left a line "
+                                               "there, or its write failed (the launcher log says which folder was "
+                                               "searched at start).\n",
+                                           rules));
     add(files_ / rdr::present_probe::kFlagFile);  // S114 MALIDIAG: the present band-aid's flag, when the game wrote one
     // Session 98: the last tron export's timings and progress (our own numbers, no game data) for the speed work
     add(TronsDir() / "timings.json");
@@ -3933,7 +3963,20 @@ class App {
       for (const auto& e : fs::directory_iterator(logs_, ec)) {
         const std::string n = U8(e.path().filename());
         const long num = lc::NumberOf(n);
-        if (n.rfind("wwe2k14_", 0) == 0 && e.is_regular_file() && num > have && age_of(e) <= age_limit) mine = std::max(mine, num);
+        if (n.rfind("wwe2k14_", 0) == 0 && n.find("_prev") == std::string::npos && e.is_regular_file() && num > have && age_of(e) <= age_limit) mine = std::max(mine, num);
+      }
+      if (mine < 0) {  // Session 168 (log rotation): the numbering restarted under the arm (a PLAY
+                       // rotated the folder between arms), so no number is above `have` any more.
+                       // Rotation keeps one numbered session in logs/, so the newest log inside
+                       // the arm's time window is the arm's own.
+        long best_age = age_limit + 1;
+        for (const auto& e : fs::directory_iterator(logs_, ec)) {
+          const std::string n = U8(e.path().filename());
+          const long num = lc::NumberOf(n);
+          if (n.rfind("wwe2k14_", 0) != 0 || !e.is_regular_file() || num < 0) continue;
+          if (n.find("_prev") != std::string::npos) continue;  // the previous session, never the arm's
+          if (const long age = age_of(e); age <= age_limit && age < best_age) best_age = age, mine = num;
+        }
       }
       for (const auto& e : fs::directory_iterator(logs_, ec)) {
         const std::string n = U8(e.path().filename());
@@ -4349,7 +4392,30 @@ class App {
     platform::TouchChoice t;
     t.mode = s_.touch_mode, t.size = s_.touch_size, t.opacity = s_.touch_opacity, t.vibrate = s_.touch_vibrate,
     t.button_style = s_.touch_button_style;
+    RotateLogsForPlay();  // Session 168: the last session steps down before this one starts
     platform::StartGame(args, address_, t);
+  }
+
+  // Session 168 (log rotation): the session that just ended steps down to _prev, or aside to
+  // crash_* when it did not end cleanly (ladder::Classify reads the quit marker and Android's exit
+  // record), so the folder only ever holds the new session, the previous one and the newest three
+  // abnormal ones. A precompile, diagnostic or tron run is not a player session: its log goes and
+  // _prev stays the last real session. Never while the game is still running.
+  void RotateLogsForPlay() {
+    if (platform::GameAlive()) return;
+    const ladder::RunEnd run = ladder::Classify(logs_, check::AndroidSdkLevel());
+    log_rotation::End end = log_rotation::End::kUnknown;
+    if (run.kind == ladder::RunEnd::kGood) end = log_rotation::End::kClean;
+    else if (run.kind == ladder::RunEnd::kBad || run.kind == ladder::RunEnd::kMemory ||
+             run.kind == ladder::RunEnd::kUnknown)
+      end = log_rotation::End::kAbnormal;  // no clean ending: crash, force stop, swipe-away
+    else if (run.kind == ladder::RunEnd::kPrecompile) end = log_rotation::End::kNotAPlayer;
+    if (diag_arm_ended_ || trons_ended_) end = log_rotation::End::kNotAPlayer;
+    const auto rotated = log_rotation::RotateForNewSession(logs_, end);
+    if (rotated.demoted || rotated.crash_kept || rotated.sessions_deleted)
+      Log("logs: rotation before PLAY: %d demoted to _prev, %d kept as crash_*, %d session(s) deleted, %.1f MB freed",
+          rotated.demoted, rotated.crash_kept, rotated.sessions_deleted,
+          double(rotated.bytes_freed) / 1048576.0);
   }
 
   void OnEvent(const platform::Event& e) {

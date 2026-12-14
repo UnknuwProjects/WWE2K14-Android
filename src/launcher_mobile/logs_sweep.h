@@ -90,6 +90,27 @@ inline SweepResult SweepGameLogs(const fs::path& old_logs, const fs::path& new_l
       ++r.kept;
       continue;
     }
+    // Session 168 (log rotation): a session the rotation already stepped down to _prev, or set aside
+    // as crash_*, in the new folder must not be swept back in under its old name - the anchor copy
+    // left in the old folder would resurrect a deleted session at every launcher start.
+    {
+      const std::string stem = name.substr(0, name.size() - 4);
+      std::error_code xec;
+      bool rotated = fs::is_regular_file(new_logs / (stem + "_prev.log"), xec);
+      if (!rotated)  // crash_NNN_<name> or crash_NNNb_<name>: any crash file ending in this name
+        for (const auto& d : fs::directory_iterator(new_logs, xec)) {
+          const std::string dn = d.path().filename().string();
+          if (dn.rfind("crash_", 0) == 0 && dn.size() > name.size() + 1 &&
+              dn.substr(dn.size() - name.size() - 1) == "_" + name) {
+            rotated = true;
+            break;
+          }
+        }
+      if (rotated) {
+        ++r.kept;
+        continue;
+      }
+    }
     if (IsAnchor(name, newest)) {  // the anchor: copied, left in place
       if (CopyVerified(e.path(), dst)) ++r.copied;
       continue;

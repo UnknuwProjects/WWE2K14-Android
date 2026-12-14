@@ -182,11 +182,6 @@ REXCVAR_DEFINE_INT32(wwe2k14_gpu_keep_warm_mb, 768, "wwe2k14",
     .range(16, 1024);
 
 //@ src/gfx_menu.h | - | -
-REXCVAR_DEFINE_BOOL(wwe2k14_gfxmenu_probe, false, "wwe2k14",
-                    "Debug (Session 28): log the Options / VISUAL PRESENTATION screen's calls (text ids, frame "
-                    "methods, SmartMenu fields). Log only. See src/gfx_menu.h");
-REXCVAR_DEFINE_BOOL(wwe2k14_gfxmenu_probe_text_all, false, "wwe2k14",
-                    "Debug (Session 28): with probe_text on, log every call (not only new ids) with its caller");
 REXCVAR_DEFINE_INT32(wwe2k14_texture_filter, 0, "wwe2k14",
                      "Session 33: anisotropic texture filtering: 0 = standard (the game's own filtering since Session "
                      "80; the SDK's forced 4x before), 8 = 8x, 16 = 16x (sharper floors, ramps and mats at an angle). "

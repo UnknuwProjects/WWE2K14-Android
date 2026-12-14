@@ -9,7 +9,7 @@
 //
 // The numbers are the situation director's (src/situation_director_core.h): the same table, slots, offsets and verbs, reused here rather than
 // copied. A team match refuses the meter and the stock (the director's team-shared rule, sub_825E7168): both are per team there, not per wrestler.
-// AUTO REVERSE is not ticked here: its switch lives in src/cheats.h, and the interaction-test hook (src/reversal_probe.h) reads it
+// AUTO REVERSE is not ticked here: its switch lives in src/cheats.h, and the interaction-test hook (src/auto_reverse.h) reads it
 // itself — the test's own call IS the trigger (the handler only calls it while the game's reversal window is open), so the hook flips a
 // 0 to a 1 for a human reverser and leaves the rest of the decision to the game. Default off: nothing runs unless a toggle is on.
 // Free when idle: the glue's atomic loads, then this tick returns.

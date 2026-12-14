@@ -194,11 +194,6 @@ REXCVAR_DEFINE_INT32(wwe2k14_gfxmenu_msg_arg, 0, "wwe2k14",
                      "Debug (Session 28): the restart message event's word at +28 (the button layout for types 3 / 4)");
 REXCVAR_DEFINE_BOOL(wwe2k14_gfxmenu_no_rtx, false, "wwe2k14",
                     "Debug (Session 28): pretend there is no RTX card (the GRAPHICS menu offers upscaling OFF only)");
-REXCVAR_DEFINE_BOOL(wwe2k14_gfxmenu_probe_mgr, false, "wwe2k14",
-                    "Debug (Session 28): log every change of the message manager object's words (per frame)");
-REXCVAR_DEFINE_BOOL(wwe2k14_gfxmenu_probe_text, false, "wwe2k14",
-                    "Debug (Session 28): with the probe on, log every new text id the text manager is asked for "
-                    "(set from a script with `cvar` right before the screen of interest)");
 
 //@ src/gpu_pick.h | - | -
 REXCVAR_DEFINE_STRING(wwe2k14_gpu, "", "wwe2k14",

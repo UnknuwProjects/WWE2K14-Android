@@ -27,7 +27,6 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -72,16 +71,12 @@ REXCVAR_DECLARE(int32_t, wwe2k14_gfxmenu_msg_type);
 REXCVAR_DECLARE(int32_t, wwe2k14_gfxmenu_msg_arg);
 REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_no_rtx);
 REXCVAR_DECLARE(int32_t, wwe2k14_gfxmenu_test_refuse);
-REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_probe_mgr);
-REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_probe);
-REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_probe_text_all);
 // Session 33 (item 2): TEXTURE FILTERING. The SDK forces 4x anisotropic filtering on every eligible texture by default
 // (anisotropic_override 3); 8 / 16 raise it (anisotropic_override 4 / 5; it can change while the game runs).
 // Session 80 (Jarrod, 2026-11-01, the review sheets: "I can barely tell the difference", for everyone): STANDARD is the
 // game's own filtering (anisotropic_override -1), not the forced 4x - on Intel's Gen9 anisotropic filtering runs at a
 // fraction of the bilinear rate.
 REXCVAR_DECLARE(int32_t, wwe2k14_texture_filter);
-REXCVAR_DECLARE(bool, wwe2k14_gfxmenu_probe_text);
 REXCVAR_DECLARE(bool, wwe2k14_tip_indonesian);
 
 REX_EXTERN(__imp__sub_822563F8);
@@ -95,7 +90,6 @@ REX_EXTERN(__imp__sub_82B1B138);
 REX_EXTERN(__imp__sub_82B1ADF8);
 REX_EXTERN(__imp__sub_82B1B460);
 REX_EXTERN(__imp__sub_82B1B2B8);
-REX_EXTERN(__imp__sub_82B1B378);
 REX_EXTERN(__imp__sub_82B1B1A8);
 REX_EXTERN(__imp__sub_82B1AF78);
 REX_EXTERN(__imp__sub_82B14FC0);
@@ -156,33 +150,6 @@ inline uint32_t CallGuest(PPCContext& ctx, uint8_t* base, void (*fn)(PPCContext&
 }
 
 constexpr uint32_t kSmartMenuPtr = 0x8392945C;
-
-inline std::string SmartMenuSummary(uint8_t* base) {
-  const uint32_t sm = W(base, kSmartMenuPtr);
-  if (!sm) return "sm=null";
-  char buf[320];
-  std::snprintf(buf, sizeof(buf),
-                "sm=%08X menu=%d cursor=%d target=%d ctx=%d depth=[%d,%d] prev=[%d,%d] hist=[%d,%d,%d,%d] mode=%d",
-                sm, int32_t(W(base, sm + 364)), int32_t(W(base, sm + 352)), int32_t(W(base, sm + 368)),
-                int32_t(W(base, sm + 268)), int32_t(W(base, sm + 272)), int32_t(W(base, sm + 276)),
-                int32_t(W(base, sm + 356)), int32_t(W(base, sm + 360)), int32_t(W(base, sm + 280)),
-                int32_t(W(base, sm + 284)), int32_t(W(base, sm + 288)), int32_t(W(base, sm + 292)),
-                int32_t(W(base, W(base, sm + 11412) + 24)));
-  return buf;
-}
-
-inline std::mutex g_text_mutex;
-inline std::set<uint32_t> g_text_seen;
-
-inline void DumpObject(uint8_t* base, const char* what, uint32_t obj, uint32_t bytes) {
-  for (uint32_t off = 0; off < bytes; off += 32) {
-    char line[300];
-    int n = std::snprintf(line, sizeof(line), "[wwe2k14][gfxmenu] %s +%03u:", what, off);
-    for (uint32_t k = 0; k < 8 && off + k * 4 < bytes; ++k)
-      n += std::snprintf(line + n, sizeof(line) - n, " %08X", W(base, obj + off + k * 4));
-    REXLOG_INFO("{}", line);
-  }
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // The graphics settings: what this run is doing, what the file says, startup apply.
@@ -1081,29 +1048,19 @@ REX_HOOK_RAW(sub_822563F8) {
   if (wwe2k14::g_text_fetch_observer) wwe2k14::g_text_fetch_observer(id, lr);  // Session 67: the button legend
   // Session 30: the screen text for scripts / live / bookmarks (src/screen_text.h; harness runs only).
   if (wwe2k14::screen_text::Enabled()) wwe2k14::screen_text::Note(id, GuestStr(base, ctx.r3.u32, 120));
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe_text_all)) {
-    std::lock_guard<std::mutex> lock(g_text_mutex);
-    if (!g_text_seen.insert(id).second) return;
-  }
-  REXLOG_INFO("[wwe2k14][gfxmenu] text id {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
-              GuestStr(base, ctx.r3.u32), lr, Frame());
 }
 // The text manager's direct getter (r3 = the manager [0x836F3A50], r4 = the
 // text id): the loading screen's tip table (pac\menu\LoadHD.pac /
 // LoadSD.pac, leaf 10 English, 12-15 the other languages) holds 125 ids
 // string.pac never had - 4031 the Limb Targeting body, 4051 its title, the
 // rest of the tips, labels and prompts in that table - so the GetString hook
-// above never sees them unless the loading screen reads through a getter at
-// all. Answering them here from the same payload covers the direct-getter
-// path; a loading screen that reads its table straight from the PACH still
-// needs its own reader hooked, and the probe tail below names which getter
-// the loading screen used on the next phone run (its own tag: "direct").
+// above never sees them. Answering them here from the same payload covers the
+// direct-getter path.
 // SKIP-ORIGINAL: our Indonesian text for the id, answered here; every other id
 // runs the original
 REX_HOOK_RAW(sub_82256510) {
   using namespace wwe2k14::gfx_menu;
-  const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  const uint32_t id = ctx.r4.u32;
   if (wwe2k14::indonesian_strings::Enabled()) {  // Indonesian (user_language 16) from the translation file
     if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
       if (const uint32_t guest = IndonesianTextFor(id, *s)) {
@@ -1114,24 +1071,14 @@ REX_HOOK_RAW(sub_82256510) {
     }
   }
   __imp__sub_82256510(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe_text_all)) {
-    std::lock_guard<std::mutex> lock(g_text_mutex);
-    if (!g_text_seen.insert(id).second) return;
-  }
-  REXLOG_INFO("[wwe2k14][gfxmenu] direct text id {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
-              GuestStr(base, ctx.r3.u32), lr, Frame());
 }
 
 // The other two members of the same getter family (src\importer\attire_card.h: the three direct getters that
-// look a text up with the 50000 bank's key). v0.6.5 hooked only sub_82256510, and the loading tip still shows
-// English while its ids (4081, 4090) sit in the translation file and the payload loads - so the tip comes
-// through neither 822563F8 nor 82256510, and one of these two is the remaining reader. They answer the same
-// way: the Indonesian text for an id in the file, the original for anything else. The probe tag names the
-// getter, so a traced run shows which one read the tip.
+// look a text up with the 50000 bank's key). They answer the same way as sub_82256510 above: the Indonesian
+// text for an id in the file, the original for anything else.
 REX_HOOK_RAW(sub_82256700) {
   using namespace wwe2k14::gfx_menu;
-  const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  const uint32_t id = ctx.r4.u32;
   if (wwe2k14::indonesian_strings::Enabled()) {  // Indonesian (user_language 16) from the translation file
     if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
       if (const uint32_t guest = IndonesianTextFor(id, *s)) {
@@ -1142,19 +1089,12 @@ REX_HOOK_RAW(sub_82256700) {
     }
   }
   __imp__sub_82256700(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe_text_all)) {
-    std::lock_guard<std::mutex> lock(g_text_mutex);
-    if (!g_text_seen.insert(id).second) return;
-  }
-  REXLOG_INFO("[wwe2k14][gfxmenu] direct text id 82256700 {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
-              GuestStr(base, ctx.r3.u32), lr, Frame());
 }
 
 // Same as above, for the third member of the family.
 REX_HOOK_RAW(sub_822567F8) {
   using namespace wwe2k14::gfx_menu;
-  const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  const uint32_t id = ctx.r4.u32;
   if (wwe2k14::indonesian_strings::Enabled()) {  // Indonesian (user_language 16) from the translation file
     if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
       if (const uint32_t guest = IndonesianTextFor(id, *s)) {
@@ -1165,218 +1105,28 @@ REX_HOOK_RAW(sub_822567F8) {
     }
   }
   __imp__sub_822567F8(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe_text_all)) {
-    std::lock_guard<std::mutex> lock(g_text_mutex);
-    if (!g_text_seen.insert(id).second) return;
-  }
-  REXLOG_INFO("[wwe2k14][gfxmenu] direct text id 822567F8 {} (0x{:X}) = '{}' lr={:08X} frame={}", id, id,
-              GuestStr(base, ctx.r3.u32), lr, Frame());
 }
 
-// Round 6 (S151): the loading tip's own getter. CLoadingScreenResourceManager::ReadEndProcess
-// (sub_8281CC48) loads leaf 10 + language from the loading PACH and registers it as a text bank
-// (sub_8281C7A8); the page then asks this function for each label and tip id (r3 = the manager,
-// r4 = the text id, the answer is the string). Callers reach it through the one-instruction thunk
-// at 8281C8C8, which is why the getter-family hooks above never saw a tip id. Answering here from
+// The loading tip's own getter. CLoadingScreenResourceManager::ReadEndProcess (sub_8281CC48)
+// loads leaf 10 + language from the loading PACH and registers it as a text bank (sub_8281C7A8);
+// the page then asks this function for each label and tip id (r3 = the manager, r4 = the text
+// id, the answer is the string). Callers reach it through the one-instruction thunk at
+// 8281C8C8, which is why the getter-family hooks above never saw a tip id. Answering here from
 // the same payload puts the tip, its title, and the loading labels into Indonesian; a miss runs
-// the original. The announce sits before every filter, so one traced match proves the hook fires
-// even if no id matches. --wwe2k14_tip_indonesian=false turns the substitution off.
+// the original. --wwe2k14_tip_indonesian=false turns the substitution off.
 // SKIP-ORIGINAL: our Indonesian text for the id, answered here; every other id runs the original
 REX_HOOK_RAW(sub_8281C4D0) {
   using namespace wwe2k14::gfx_menu;
-  const uint32_t id = ctx.r4.u32, lr = uint32_t(ctx.lr);
-  const bool probe = REXCVAR_GET(wwe2k14_gfxmenu_probe) && REXCVAR_GET(wwe2k14_gfxmenu_probe_text);
-  if (probe) {
-    static std::atomic<bool> announced = false;
-    if (!announced.exchange(true, std::memory_order_relaxed))
-      REXLOG_INFO("[wwe2k14][tiprobe] loading text getter 8281C4D0 alive id={} lr={:08X} frame={}", id, lr, Frame());
-  }
+  const uint32_t id = ctx.r4.u32;
   if (REXCVAR_GET(wwe2k14_tip_indonesian) && wwe2k14::indonesian_strings::Enabled()) {
     if (const std::string* s = wwe2k14::indonesian_strings::Lookup(id)) {
       if (const uint32_t guest = IndonesianTextFor(id, *s)) {
         ctx.r3.u64 = guest;
-        if (probe) {
-          std::lock_guard<std::mutex> lock(g_text_mutex);
-          if (g_text_seen.insert(id).second)
-            REXLOG_INFO("[wwe2k14][tiprobe] loading text id {} answered in Indonesian lr={:08X} frame={}", id, lr,
-                        Frame());
-        }
         return;
       }
     }
   }
   __imp__sub_8281C4D0(ctx, base);
-  if (!probe) return;
-  {
-    std::lock_guard<std::mutex> lock(g_text_mutex);
-    if (!g_text_seen.insert(id).second) return;
-  }
-  REXLOG_INFO("[wwe2k14][tiprobe] loading text id {} = '{}' lr={:08X} frame={}", id, GuestStr(base, ctx.r3.u32), lr,
-              Frame());
-}
-
-// Round 3: the loading tip does not go through any of the four string getters (the probe was silent through the
-// whole loading window, frames 2700-2858, while the tip showed English), so the tip is read straight from the
-// PACH leaf (pac\menu\LoadHD.pac, leaf 10, 747 records {str_off, str_len, str_id}). The display site is not
-// pinned yet: the loading screen itself is the GN class (vtable 0x82034578; the builder sub_827E5938 picks it
-// for the /LOAD/GN%02d page), and these three read-only probes log when that class runs, so the next phone run
-// shows whether it runs in the tip window and what calls it. All three call the original and change nothing;
-// they only log, and only while the "Lacak teks game" toggle is on (the same two cvars as the getter probe).
-// The tag is [tiprobe], distinct from the getter probe's [gfxmenu], so the two are easy to separate in a log.
-REX_EXTERN(__imp__sub_82807D68);
-REX_EXTERN(__imp__sub_828079A0);
-REX_EXTERN(__imp__sub_82803080);
-
-REX_HOOK_RAW(sub_82807D68) {
-  using namespace wwe2k14::gfx_menu;
-  const uint32_t lr = uint32_t(ctx.lr);
-  __imp__sub_82807D68(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  REXLOG_INFO("[wwe2k14][tiprobe] load screen ctor 82807D68 lr={:08X} frame={}", lr, Frame());
-}
-
-REX_HOOK_RAW(sub_828079A0) {
-  using namespace wwe2k14::gfx_menu;
-  const uint32_t lr = uint32_t(ctx.lr);
-  __imp__sub_828079A0(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  REXLOG_INFO("[wwe2k14][tiprobe] load screen GN 828079A0 (/LOAD/GN%02d) lr={:08X} frame={}", lr, Frame());
-}
-
-REX_HOOK_RAW(sub_82803080) {
-  using namespace wwe2k14::gfx_menu;
-  const uint32_t lr = uint32_t(ctx.lr);
-  __imp__sub_82803080(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  REXLOG_INFO("[wwe2k14][tiprobe] load screen load 82803080 (vtable slot 14) lr={:08X} frame={}", lr, Frame());
-}
-
-// Round 4: the round-3 probe named the page that actually runs during the match loading screen, and it is not
-// the GN class. Run 023 (v0.6.8) showed the GN setup function sub_82807D68 and the GN function sub_828079A0
-// never run at all, while the versus setup sub_8284D098 runs during sequence 75 and sets the wrestler names
-// and "VS." through GetString. The GN page (/LOAD/GN%02d) is simply never built in a Quick Match flow: pages
-// are built by calling vtable slot 4 on the page object, the GN page's slot 4 is sub_82807D68 (vtable
-// 0x82034A20), and the versus page's slot 4 is sub_8284D098 (vtable 0x82037F68, duplicated at 0x82061808).
-// The tip itself is still not pinned: the tip leaf lives only in LoadHD.pac/LoadSD.pac (leaf 10), LoadHD.pac
-// is first opened ~15 frames before the match starts (frame 3492 in run 023), and the tip text is set without
-// GetString, so the reader sits downstream of that PAC load. These five read-only probes cover the versus
-// page's whole vtable range that can run during the loading window (slot 4 setup plus slots 5-8) and log each
-// one's first run with its caller and frame, so the next phone run shows which method fires in the tip window
-// (frames 3492-3507 in run 023) and that method becomes the round-5 target. All five are .pdata STARTs in the
-// codegen graph (DEFINE_REX_FUNC exists for each), so no CONFIG entry is needed and none is added. All five
-// call the original and change nothing; they only log, and only while the "Lacak teks game" toggle is on
-// (the same two cvars as the round-3 probe). The tag stays [tiprobe].
-inline std::mutex g_tiprobe_mutex;
-inline std::set<uint32_t> g_tiprobe_seen;
-
-// Round 5 (beta.9): the round-4 first-seen probe showed all four running versus slots first run
-// BEFORE LoadHD.pac opens (slot4 frame 3951, slot5 4021, slot6 4039, slot7 4044; open at 4143 in
-// run 040) and slot8 never runs at all — so no slot is pinned as the tip setter, and the full
-// read of all five slot bodies plus a depth-2 census of their 57 callees finds no leaf-10 read
-// and no tip-text write anywhere in the versus call tree (the only text path is sub_8284CD18,
-// names + "VS." through GetString). The tip is therefore NOT substituted in this beta. What
-// this probe adds is every-hit logging for the five slots, so one phone run shows which slot
-// runs at/after the LoadHD open and in which state: slot4's switch word [self+3120] (cases
-// 0-11; states 10/11 call the element-text helper), slot7/slot8's state word [self+3124]
-// (state 0 waits on the load flag, states 1/2 are the first code that can run after the load),
-// slot6's flag [self+3164]. Each slot logs at most kTipHitCap hits per process, so a slot
-// that runs every frame cannot flood the log, while the whole loading window (~200 frames of
-// slot activity in run 040) is still covered. Same toggle gating as before; first-seen lines
-// are unchanged. No str_id is recorded: no versus slot takes a string id, so there is no id
-// to log at any of these sites.
-inline constexpr uint32_t kTipHitCap = 500;
-inline std::map<uint32_t, uint32_t> g_tiprobe_hits;
-inline bool TipHit(uint32_t id) {
-  std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-  uint32_t& n = g_tiprobe_hits[id];
-  if (n >= kTipHitCap) return false;
-  ++n;
-  return true;
-}
-
-REX_EXTERN(__imp__sub_8284D098);
-REX_EXTERN(__imp__sub_82847E70);
-REX_EXTERN(__imp__sub_8284CB30);
-REX_EXTERN(__imp__sub_8284B1B0);
-REX_EXTERN(__imp__sub_8284B490);
-
-REX_HOOK_RAW(sub_8284D098) {
-  using namespace wwe2k14::gfx_menu;
-  const uint32_t lr = uint32_t(ctx.lr);
-  const uint32_t self = ctx.r3.u32;
-  __imp__sub_8284D098(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  {
-    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (g_tiprobe_seen.insert(0x8284D098).second)
-      REXLOG_INFO("[wwe2k14][tiprobe] versus slot4 8284D098 first seen lr={:08X} frame={}", lr, Frame());
-  }
-  if (TipHit(0x8284D098))
-    REXLOG_INFO("[wwe2k14][tiprobe] versus slot4 8284D098 hit state={} lr={:08X} frame={}", W(base, self + 3120),
-                lr, Frame());
-}
-
-REX_HOOK_RAW(sub_82847E70) {
-  using namespace wwe2k14::gfx_menu;
-  const uint32_t lr = uint32_t(ctx.lr);
-  __imp__sub_82847E70(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  {
-    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (g_tiprobe_seen.insert(0x82847E70).second)
-      REXLOG_INFO("[wwe2k14][tiprobe] versus slot5 82847E70 first seen lr={:08X} frame={}", lr, Frame());
-  }
-  if (TipHit(0x82847E70))
-    REXLOG_INFO("[wwe2k14][tiprobe] versus slot5 82847E70 hit lr={:08X} frame={}", lr, Frame());
-}
-
-REX_HOOK_RAW(sub_8284CB30) {
-  using namespace wwe2k14::gfx_menu;
-  const uint32_t lr = uint32_t(ctx.lr);
-  const uint32_t self = ctx.r3.u32;
-  __imp__sub_8284CB30(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  {
-    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (g_tiprobe_seen.insert(0x8284CB30).second)
-      REXLOG_INFO("[wwe2k14][tiprobe] versus slot6 8284CB30 first seen lr={:08X} frame={}", lr, Frame());
-  }
-  if (TipHit(0x8284CB30))
-    REXLOG_INFO("[wwe2k14][tiprobe] versus slot6 8284CB30 hit state={} lr={:08X} frame={}", W(base, self + 3164),
-                lr, Frame());
-}
-
-REX_HOOK_RAW(sub_8284B1B0) {
-  using namespace wwe2k14::gfx_menu;
-  const uint32_t lr = uint32_t(ctx.lr);
-  const uint32_t self = ctx.r3.u32;
-  __imp__sub_8284B1B0(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  {
-    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (g_tiprobe_seen.insert(0x8284B1B0).second)
-      REXLOG_INFO("[wwe2k14][tiprobe] versus slot7 8284B1B0 first seen lr={:08X} frame={}", lr, Frame());
-  }
-  if (TipHit(0x8284B1B0))
-    REXLOG_INFO("[wwe2k14][tiprobe] versus slot7 8284B1B0 hit state={} lr={:08X} frame={}", W(base, self + 3124),
-                lr, Frame());
-}
-
-REX_HOOK_RAW(sub_8284B490) {
-  using namespace wwe2k14::gfx_menu;
-  const uint32_t lr = uint32_t(ctx.lr);
-  const uint32_t self = ctx.r3.u32;
-  __imp__sub_8284B490(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe) || !REXCVAR_GET(wwe2k14_gfxmenu_probe_text)) return;
-  {
-    std::lock_guard<std::mutex> lock(g_tiprobe_mutex);
-    if (g_tiprobe_seen.insert(0x8284B490).second)
-      REXLOG_INFO("[wwe2k14][tiprobe] versus slot8 8284B490 first seen lr={:08X} frame={}", lr, Frame());
-  }
-  if (TipHit(0x8284B490))
-    REXLOG_INFO("[wwe2k14][tiprobe] versus slot8 8284B490 hit state={} lr={:08X} frame={}", W(base, self + 3124),
-                lr, Frame());
 }
 
 // The frame's constructor: a frame made for a GRAPHICS visit gets its rows set to ours at once.
@@ -1390,10 +1140,6 @@ REX_HOOK_RAW(sub_82B1B0C0) {
     g_gfx_frames.push_back(self);
     ApplyRows(base, self);
   }
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe)) return;
-  REXLOG_INFO("[wwe2k14][gfxmenu] VP ctor this={:08X} node={:08X} {} graphics={} frame={}", self, ctx.r4.u32,
-              SmartMenuSummary(base), IsGfx(self), Frame());
-  DumpObject(base, "VP", self, 168);
 }
 
 // The destructor (slot 0).
@@ -1414,10 +1160,6 @@ REX_HOOK_RAW(sub_82B1AF78) {
       for (uint32_t r = 0; r < uint32_t(kRows); ++r) CallGuest(ctx, base, sub_82B1ADF8, self, r, 2);
     HideUnusedRows(ctx, base, self);
   }
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe)) return;
-  REXLOG_INFO("[wwe2k14][gfxmenu] VP load rows this={:08X} build={} graphics={} frame={}", self, int32_t(build),
-              IsGfx(self), Frame());
-  DumpObject(base, "VP", self, 168);
 }
 
 // Enter (slot 5).
@@ -1426,15 +1168,12 @@ REX_HOOK_RAW(sub_82B1B1A8) {
   const uint32_t self = ctx.r3.u32;
   __imp__sub_82B1B1A8(ctx, base);
   if (IsGfx(self)) HideUnusedRows(ctx, base, self);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe)) return;
-  REXLOG_INFO("[wwe2k14][gfxmenu] VP enter this={:08X} {} graphics={} frame={}", self, SmartMenuSummary(base),
-              IsGfx(self), Frame());
 }
 
 // Refresh one row (value text, arrows): the value tables hold our text ids for the length of the call.
 REX_HOOK_RAW(sub_82B1ADF8) {
   using namespace wwe2k14::gfx_menu;
-  const uint32_t self = ctx.r3.u32, row = ctx.r4.u32, mode = ctx.r5.u32;
+  const uint32_t self = ctx.r3.u32, row = ctx.r4.u32;
   if (IsGfx(self)) {
     {
       if (row == 1) {
@@ -1460,19 +1199,12 @@ REX_HOOK_RAW(sub_82B1ADF8) {
   } else {
     __imp__sub_82B1ADF8(ctx, base);
   }
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe)) return;
-  REXLOG_INFO("[wwe2k14][gfxmenu] VP update row this={:08X} row={} mode={} graphics={} frame={}", self, int32_t(row),
-              int32_t(mode), IsGfx(self), Frame());
 }
 
 // LEFT / RIGHT on a row (r4 = 0: right): the game's own handler, with our value counts in its table.
 REX_HOOK_RAW(sub_82B1B460) {
   using namespace wwe2k14::gfx_menu;
-  const uint32_t self = ctx.r3.u32, dir = ctx.r4.u32;
-  const bool probe = REXCVAR_GET(wwe2k14_gfxmenu_probe);
-  uint32_t before[7] = {};
-  if (probe)
-    for (uint32_t i = 0; i < 7; ++i) before[i] = W(base, self + 48 + 16 * i);
+  const uint32_t self = ctx.r3.u32;
   if (IsGfx(self)) {
     TableGuard guard(base, kCountsTable, 7);
     for (int r = 0; r < kRows; ++r) Put32(kCountsTable + 4 * r, uint32_t(g_counts[r]));
@@ -1481,12 +1213,6 @@ REX_HOOK_RAW(sub_82B1B460) {
   } else {
     __imp__sub_82B1B460(ctx, base);
   }
-  if (!probe) return;
-  REXLOG_INFO("[wwe2k14][gfxmenu] VP change this={:08X} dir={} values {},{},{},{},{},{},{} -> {},{},{},{},{},{},{} "
-              "graphics={} frame={}",
-              self, int32_t(dir), before[0], before[1], before[2], before[3], before[4], before[5], before[6],
-              W(base, self + 48), W(base, self + 64), W(base, self + 80), W(base, self + 96), W(base, self + 112),
-              W(base, self + 128), W(base, self + 144), IsGfx(self), Frame());
 }
 
 // ACCEPT (slot 12): for our screen the settings file, not the game's save.
@@ -1500,23 +1226,9 @@ REX_HOOK_RAW(sub_82B1B2B8) {
     for (int r = 0; r < kRows; ++r) Put32(self + 52 + 16 * r, uint32_t(g_vals[r]));  // saved: nothing left to confirm
     if (restart) g_restart_message_pending = true;  // shown when the screen has closed (manager hook)
     ctx.r3.u64 = 1;
-    if (REXCVAR_GET(wwe2k14_gfxmenu_probe))
-      REXLOG_INFO("[wwe2k14][gfxmenu] VP commit (graphics) this={:08X} restart={} frame={}", self, restart, Frame());
     return;
   }
   __imp__sub_82B1B2B8(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe)) return;
-  REXLOG_INFO("[wwe2k14][gfxmenu] VP commit this={:08X} -> {} frame={}", self, int32_t(ctx.r3.u32), Frame());
-}
-
-// Leave (slot 13): the game's own check and "keep these settings?" question.
-REX_HOOK_RAW(sub_82B1B378) {
-  const uint32_t self = ctx.r3.u32;
-  __imp__sub_82B1B378(ctx, base);
-  if (!REXCVAR_GET(wwe2k14_gfxmenu_probe)) return;
-  using namespace wwe2k14::gfx_menu;
-  REXLOG_INFO("[wwe2k14][gfxmenu] VP can-exit this={:08X} -> {} flag44={} frame={}", self, int32_t(ctx.r3.u32),
-              int32_t(W(base, self + 44)), Frame());
 }
 
 // Flow table lookup (menu id, item index -> record): the first call with a table that matches the OPTIONS list
@@ -1539,78 +1251,44 @@ REX_HOOK_RAW(sub_83425C68) {
 REX_HOOK_RAW(sub_82B14FC0) {
   const uint32_t self = ctx.r3.u32;
   using namespace wwe2k14::gfx_menu;
-  const bool probe = REXCVAR_GET(wwe2k14_gfxmenu_probe);
   const bool on = REXCVAR_GET(wwe2k14_gfx_menu);
   if (REXCVAR_GET(wwe2k14_quit_item)) QuitPoll(base);
-  static uint64_t last_key = ~0ull;
-  uint32_t st = 0, lay = 0, p88 = 0, p136 = 0, menu = 0, ctl = 0;
-  if (probe || on) {
+  if (on) {
     const uint32_t m = self - 8;
-    st = W(base, self + 16);
-    lay = W(base, m + 4);
-    p88 = lay ? W(base, lay + 88) : 0xFFFFFFFFu;
-    p136 = lay ? W(base, lay + 136) : 0xFFFFFFFFu;
+    const uint32_t st = W(base, self + 16);
+    const uint32_t lay = W(base, m + 4);
+    const uint32_t p136 = lay ? W(base, lay + 136) : 0xFFFFFFFFu;
     const uint32_t sm = W(base, kSmartMenuPtr);
-    menu = sm ? W(base, sm + 364) : 0xFFFFFFFFu;
-    ctl = sm ? W(base, W(base, sm + 11412) + 32) : 0xFFFFFFFFu;
-    if (on) {
-      if (g_restart_message_pending && menu == kOptionsMenu && st == 1) {
-        // back on the OPTIONS list: say it once (when another box is up it is tried again on the next frame)
-        const bool ok = PostMessageBox(ctx, base, uint32_t(REXCVAR_GET(wwe2k14_gfxmenu_msg_type)), kTextRestart,
-                                     uint32_t(REXCVAR_GET(wwe2k14_gfxmenu_msg_arg)));
-        if (ok) {
-          g_restart_message_pending = false;
-          REXLOG_INFO("[wwe2k14][gfxmenu] restart message posted (type {}) frame={}",
-                      REXCVAR_GET(wwe2k14_gfxmenu_msg_type), Frame());
-        }
-      }
-      if (menu != kScreenCodeVP) {
-        g_advanced = false;
-      } else if (!g_advanced && st == 2 && lay && p136 != kPageOptionsList && p136 != kPageVisualPresentation &&
-                 int32_t(p136) >= 0 && W(base, lay + 132) == 0 && InGraphicsFlow(base)) {
-        // the layout's own link from the OPTIONS list page has landed on a page of its choosing (41 on the first
-        // visit, 63 = SAVE MANAGER's on the next: it follows its remembered selection); take the screen's page
-        const uint32_t pages = W(base, lay + 120), count = W(base, lay + 40);
-        if (pages && count > kPageVisualPresentation) {
-          g_advanced = true;
-          // request page 72 (the screen) as the click on a GAMEPLAY list item would: (layout, page, element, 1,
-          // return page, return item), sub_82B43BD0; the return page is the OPTIONS list (24), item GRAPHICS (3)
-          CallGuest(ctx, base, __imp__sub_82B43BD0, lay, kPageVisualPresentation, 0, 1, kPageOptionsList, 3);
-          if (probe)
-            REXLOG_INFO("[wwe2k14][gfxmenu] GRAPHICS: requested page {} (the layout had gone to page {}; layout {:08X}) "
-                        "frame={}",
-                        kPageVisualPresentation, int32_t(p136), lay, Frame());
-        }
+    const uint32_t menu = sm ? W(base, sm + 364) : 0xFFFFFFFFu;
+    if (g_restart_message_pending && menu == kOptionsMenu && st == 1) {
+      // back on the OPTIONS list: say it once (when another box is up it is tried again on the next frame)
+      const bool ok = PostMessageBox(ctx, base, uint32_t(REXCVAR_GET(wwe2k14_gfxmenu_msg_type)), kTextRestart,
+                                   uint32_t(REXCVAR_GET(wwe2k14_gfxmenu_msg_arg)));
+      if (ok) {
+        g_restart_message_pending = false;
+        REXLOG_INFO("[wwe2k14][gfxmenu] restart message posted (type {}) frame={}",
+                    REXCVAR_GET(wwe2k14_gfxmenu_msg_type), Frame());
       }
     }
-  }
-  if (REXCVAR_GET(wwe2k14_gfxmenu_probe_mgr)) {
-    static std::vector<uint32_t> prev;
-    const uint32_t mgr = W(base, kMessageManagerPtr);
-    if (mgr) {
-      const uint32_t n = 520;  // words (2080 bytes)
-      if (prev.size() != n) prev.assign(n, 0xDEADBEEFu);
-      std::string changes;
-      for (uint32_t i = 0; i < n; ++i) {
-        const uint32_t v = W(base, mgr + 4 * i);
-        if (v != prev[i]) {
-          if (prev[i] != 0xDEADBEEFu && changes.size() < 600)
-            changes += fmt::format(" +{}:{:X}->{:X}", 4 * i, prev[i], v);
-          prev[i] = v;
-        }
+    if (menu != kScreenCodeVP) {
+      g_advanced = false;
+    } else if (!g_advanced && st == 2 && lay && p136 != kPageOptionsList && p136 != kPageVisualPresentation &&
+               int32_t(p136) >= 0 && W(base, lay + 132) == 0 && InGraphicsFlow(base)) {
+      // the layout's own link from the OPTIONS list page has landed on a page of its choosing (41 on the first
+      // visit, 63 = SAVE MANAGER's on the next: it follows its remembered selection); take the screen's page
+      const uint32_t pages = W(base, lay + 120), count = W(base, lay + 40);
+      if (pages && count > kPageVisualPresentation) {
+        g_advanced = true;
+        // request page 72 (the screen) as the click on a GAMEPLAY list item would: (layout, page, element, 1,
+        // return page, return item), sub_82B43BD0; the return page is the OPTIONS list (24), item GRAPHICS (3)
+        CallGuest(ctx, base, __imp__sub_82B43BD0, lay, kPageVisualPresentation, 0, 1, kPageOptionsList, 3);
+        REXLOG_INFO("[wwe2k14][gfxmenu] GRAPHICS: requested page {} (the layout had gone to page {}; layout {:08X}) "
+                    "frame={}",
+                    kPageVisualPresentation, int32_t(p136), lay, Frame());
       }
-      if (!changes.empty()) REXLOG_INFO("[wwe2k14][gfxmenu] message manager {:08X} changed:{} frame={}", mgr, changes, Frame());
     }
   }
   __imp__sub_82B14FC0(ctx, base);
-  if (!probe) return;
-  const uint32_t st2 = W(base, self + 16);
-  const uint64_t key = (uint64_t(st2) << 48) ^ (uint64_t(p88 & 0xFFFF) << 32) ^ (uint64_t(p136 & 0xFFFF) << 16) ^
-                       uint64_t(menu & 0xFFFF) ^ (uint64_t(ctl & 0xFF) << 40);
-  if (key == last_key) return;
-  last_key = key;
-  REXLOG_INFO("[wwe2k14][gfxmenu] manager state {}->{} layout={:08X} page={} target_page={} menu={} ctrl_state={} frame={}",
-              st, st2, lay, int32_t(p88), int32_t(p136), int32_t(menu), int32_t(ctl), Frame());
 }
 
 // The SmartMenu's "enter the highlighted item" (A on a list item): QUIT TO DESKTOP is ours (item 3).

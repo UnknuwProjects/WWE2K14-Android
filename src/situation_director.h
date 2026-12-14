@@ -39,8 +39,7 @@
 #include "dev_build.h"  // S105 T1: IsDevBuild
 #include "finisher_pick.h"  // S110 FINPICK: the finisher wish (its hook of sub_825FDE00 and the finisher_fit_S states; this is its ONE includer)
 #include "omg_wish.h"       // S110 OMGVERB: the ring-break wish (its hook of sub_825FCEB8 and the omg_fit_S states; this is its ONE includer)
-#include "reversal_probe.h"  // the Auto Reverse hunt's probe (its hooks of sub_82655818 / sub_825370C8 / sub_82537040; this is its ONE includer)
-#include "breakpoint_probe.h"  // the Breaking Point probe (session 158, log-only): recorder / tap-out / escape hooks; this is its ONE includer
+#include "auto_reverse.h"  // Auto Reverse (its hooks of sub_82655818 / sub_824EEAB8 / sub_8254E608; this is its ONE includer)
 #include "table_fire.h"     // S110 FIRETABLE: the fire / skip wishes (hooks of sub_825FB230 / sub_82607778, the table_fire_S states; its ONE includer)
 
 REX_EXTERN(sub_82E22F58);  // stw r4,100(r3): the COM component's "CPU drives this wrestler" word

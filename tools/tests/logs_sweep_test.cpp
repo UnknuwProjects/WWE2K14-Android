@@ -82,6 +82,19 @@ int main() {
   r = SweepGameLogs(tmp / "gone" / "logs", new_logs);
   Check("a missing old folder is a no-op", r.moved == 0 && r.copied == 0 && r.kept == 0);
 
+  // 6. Session 168 (log rotation): a session already stepped down to _prev, or set aside as
+  //    crash_*, in the new folder is not swept back in under its old name.
+  const fs::path old3 = tmp / "old3" / "logs", new3 = tmp / "new3" / "logs";
+  Put(old3 / "wwe2k14_083.log", "run 083 anchor copy");
+  Put(old3 / "wwe2k14_080.log", "run 080 anchor copy");
+  Put(new3 / "wwe2k14_083_prev.log", "run 083 as _prev");
+  Put(new3 / "crash_080b_wwe2k14_080.log", "run 080 as crash");
+  r = SweepGameLogs(old3, new3);
+  Check("a rotated session is not swept back", r.moved == 0 && r.copied == 0 && r.kept == 2);
+  Check("the _prev session stays the only 083", !fs::exists(new3 / "wwe2k14_083.log") &&
+                                                    Read(new3 / "wwe2k14_083_prev.log") == "run 083 as _prev");
+  Check("the crash session stays the only 080", !fs::exists(new3 / "wwe2k14_080.log"));
+
   std::printf(g_fail ? "FAILED %d\n" : "all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

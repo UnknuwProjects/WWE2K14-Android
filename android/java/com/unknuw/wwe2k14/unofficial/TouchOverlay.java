@@ -201,20 +201,53 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     }
     // S166: one dated line in logs/touch_editor.txt (see the header). The file is capped: past
     // half a megabyte it starts over, since only the recent edits are evidence and the editor
-    // is opened rarely. Every failure is swallowed into a Log.w - the marker must never break
-    // the editor it only describes.
+    // is opened rarely. The marker must never break the editor it only describes, so a failure
+    // is caught - but S168: never silently. On the test phone the editor ran (screenshot) yet
+    // no touch_editor.txt reached the report, and the old code left no trace of why: a failed
+    // mkdirs returned without a word and an exception went only to logcat, which a phone
+    // report never carries. A failure now also lands in logs/startup.txt (the black box the
+    // report zip always carries; GameActivity appends its own Java notes there the same way),
+    // with the folder that was tried, so the next report names the cause instead of hiding it.
     private void editorMark(String line) {
+        File logs = null;
         try {
-            File logs = UserFolder.logsDir(getContext());
-            if (!logs.isDirectory() && !logs.mkdirs()) return;
+            logs = UserFolder.logsDir(getContext());
+            if (!logs.isDirectory() && !logs.mkdirs() && !logs.isDirectory())
+                throw new java.io.IOException("cannot make the logs folder " + logs);
             File f = new File(logs, "touch_editor.txt");
             boolean fresh = !f.isFile() || f.length() > 512_000;
             String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
             try (FileOutputStream out = new FileOutputStream(f, !fresh)) {
                 out.write((stamp + " " + line + "\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
             }
+            if (!f.isFile() || f.length() == 0)
+                throw new java.io.IOException("the marker file did not appear: " + f);
         } catch (Exception e) {
-            Log.w(TAG, "touch controls: cannot write the editor marker", e);
+            Log.w(TAG, "touch controls: cannot write the editor marker in " + logs, e);
+            editorMarkFailed(logs, line, e);
+        }
+    }
+    // The failure's own evidence, in the black box (logs/startup.txt) the report zip carries.
+    // Best effort like the marker itself: if even this cannot be written, logcat keeps the word.
+    private void editorMarkFailed(File logs, String line, Exception cause) {
+        try {
+            File dir = logs != null ? logs : UserFolder.logsDir(getContext());
+            if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) return;
+            File box = new File(dir, "startup.txt");
+            long before = box.lastModified();  // the ladder keys a run on this time (GameActivity.blackBoxNote)
+            try (FileOutputStream out = new FileOutputStream(box, true)) {
+                // The black box's own shape ("%8.3f  java: ...", GameActivity.blackBoxNote), so the
+                // ladder's line reader sees a note, never a step, a quit or a crash word of its own.
+                double secs = (android.os.SystemClock.elapsedRealtime()
+                        - android.os.Process.getStartElapsedRealtime()) / 1000.0;
+                out.write((String.format(Locale.US, "%8.3f  java: ", secs)
+                        + "touch editor marker failed (\"" + line + "\") in " + dir + ": " + cause + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            if (before > 0) box.setLastModified(before);
+        } catch (Exception e) {
+            Log.w(TAG, "touch controls: cannot write the editor marker failure either", e);
         }
     }
     // The combo lines TouchPad queued (made / changed / deleted), written out as they stand.

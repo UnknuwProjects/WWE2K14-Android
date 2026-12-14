@@ -54,15 +54,15 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 # mapping, so the switch's 8 conditional branches came out as
 # "Unresolved branch" FATALs and the game aborted on every match entrance
 # ("[FATAL] Unresolved branch from 0x825DB0C8 to 0x825DB0D0"). Whatever
-# referenced the removed address (here, the reversal probe's state-match
-# hook) must go with it, or the link fails on the missing symbol.
+# referenced the removed address must go with it, or the link fails on
+# the missing symbol.
 # NOTE: addresses here are codegen VAs (flat mapping: VA = image base +
 # file offset). An address read off the disc image through its PE section
 # table is 0x4E00 too high for .text and must be shifted by -0x4E00 first.
-# The eight entries below were re-addressed in v0.6.7 (work/v067-readdress-report.md):
+# The entries below were re-addressed in v0.6.7 (work/v067-readdress-report.md):
 # they were listed at their PE-table addresses, so their thunks were
-# mid-function fragments, not the real functions — the cheats and the probe
-# did not hook the real code. Each entry below is now the real function at
+# mid-function fragments, not the real functions — the cheats did not hook
+# the real code. Each entry below is now the real function at
 # its flat VA (the old PE-table address minus 0x4E00), verified against the
 # emitted code; the thunks are the real functions, not fragments.
 #
@@ -73,111 +73,14 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 0x825E7168 = {} # TeamShared: 19 direct bl callers.
 0x82E22F58 = {} # SetComActive: two-instruction stub (stw r4,0x64(r3); blr); 1 direct bl caller.
 #
-# Reversal probe (Auto Reverse phone trace):
+# Auto Reverse (src/auto_reverse.h):
 0x82655818 = {} # Interaction test; 46 direct bl callers.
-0x825370C8 = {} # Reversal-move starter; 68 direct bl callers.
-0x82537040 = {} # Reversal-move starter; 295 direct bl callers.
-0x8254E608 = {} # Grapple reversal gate (S120); 5 direct bl callers, incl. the dispatcher's at 0x826BE76C.
+0x8254E608 = {} # Grapple reversal gate; 5 direct bl callers, incl. the dispatcher's at 0x826BE76C.
 #   A real function entry (own prologue + epilogue) that sits inside the .pdata entry 0x82552E90-0x82553EC0,
 #   so the bl-target discovery path never registers it — the run #30 precedent, not the 0x825DB0C0 failure
 #   (that address was mid-switch, not an entry, and listing it split the switch function).
-0x82537280 = {} # Third move starter (S124); 56 direct bl callers, incl. the two test-gated slot-63 branches.
-#   A real function entry (own prologue + epilogue) that sits inside the .pdata entry 0x8253BF58-0x8253C0E8,
-#   so the bl-target discovery path never registers it — the run #30 precedent, not the 0x825DB0C0 failure.
-#   RISK (S124): its epilogue (addi r1, r1, 0x90; b 0x82c7dc44) sits at 0x8253C0E8, the very start of the
-#   NEXT .pdata entry, so the emitted thunk's body may end without its return path. Verify the emitted code
-#   (thunk + full body, incl. the epilogue path) before this ships; if the emit is not whole, drop this
-#   line and the hook in src/reversal_probe.h together, and the post-edge window probe still stands alone.
-0x8254ABD8 = {} # Decider check B (S147 beta.5, the decider-input probe v2); 5 direct bl callers, two of them
-#   the decider's (return addresses flat 0x8268C454 / 0x8268C484, alternatives inside a conditional
-#   table selection — S150: two bypass branches skip it and still install 595/772, which is why
-#   session 066 was silent; the announce now sits before the LR filter). A real function entry (own
-#   prologue + epilogue) inside the .pdata fragment that starts at PE 0x8254F788, so the bl-target
-#   discovery path never registers it — the gate (0x8254E608) and third-starter (0x82537280)
-#   precedent, not the 0x825DB0C0 failure (that address was mid-switch, not an entry, and listing it
-#   split the switch function). Log-only: the hook filters on the decider's two return addresses,
-#   logs the inputs, and always calls the original. The beta.4 decider-entry entry that sat here is
-#   removed: session 064 proved that hook never fires (the entry has no caller; execution arrives by
-#   fall-through), and whatever referenced the removed address went with it. CI link is the proof the
-#   symbol exists.
-0x825305A0 = {} # Decider tail-check (S150, the hold-vs-counter probe); 5 direct bl callers, one of them
-#   the decider's (return address flat 0x8268C504). A real function entry (own prologue + epilogue,
-#   body whole inside the fragment) inside the .pdata fragment that starts at PE 0x82535078, so the
-#   bl-target discovery path never registers it — the same gate/starter/check-B precedent, not the
-#   0x825DB0C0 failure. It sits after the join of the decider's table selection and both bypass
-#   branches, so every decider pass to the pair goes through it. Log-only: announce and first-seen
-#   before the LR filter, detail only for the decider's call, the original always runs. CI link is
-#   the proof the symbol exists; the phone run is the proof it fires.
-0x8256E478 = {} # Strike counter eligibility predicate (S154, the strike-gate probe); 10 direct bl callers,
-#   four of them the 523/772 sites (return addresses flat 0x824F24F0 / 0x82680BAC / 0x826BE07C /
-#   0x826BE26C). A real function entry (own prologue + epilogue) inside the .pdata fragment that
-#   starts at PE 0x825731D0, so the bl-target discovery path never registers it — the same
-#   gate/starter/check-B precedent, not the 0x825DB0C0 failure. Log-only: announce and first-seen
-#   before any filter, detail for human-involved and 523-site calls, the original always runs and
-#   no return is flipped. CI link is the proof the symbol exists; the phone run is the proof it fires.
-0x82550920 = {} # Strike paired value function (S154); 9 direct bl callers, paired with the predicate
-#   above at the 523/772 sites, which refuse when it returns -1. A real function entry (own
-#   prologue + epilogue) inside the .pdata fragment that starts at PE 0x825551A8 — the same
-#   precedent as above. Log-only: announce and first-seen before the filter, detail for human
-#   calls, the original always runs. CI link is the proof the symbol exists.
-0x824F5000 = {} # Strike 444/457 switch caller (S154); 15 direct bl callers. A real function entry
-#   (own prologue + epilogue) inside the .pdata fragment that starts at PE 0x824F9DD8 — the same
-#   precedent as above. Log-only: announce and first-seen before the filter, detail for
-#   human-involved calls, the original always runs. CI link is the proof the symbol exists.
-0x82680A20 = {} # Strike 523B evaluator entry (S157, the upstream strike probe); 1 direct bl caller
-#   (return address flat 0x8268B120, in the decider phase, after two state predicates on the
-#   reverser must both return 0). A real function entry (own prologue, mflr r12) inside the .pdata
-#   fragment that starts at PE 0x82685640 (INTERIOR) — the same gate/starter/check-B
-#   precedent as the S154 entries above, not the 0x825DB0C0 failure. r3 is the hit struct
-#   ([struct+256] attacker, [struct+272] defender, [struct+292] move). Log-only: announce and
-#   first-seen before the filter, detail for human-involved calls, the original always runs and
-#   its result is never written back. CI link is the proof the symbol exists; the phone run is
-#   the proof it fires.
-0x824F1DA0 = {} # Strike 523A/207 function (S157); 1 direct bl caller (return address flat
-#   0x82684590). A real function entry (own prologue) inside the .pdata fragment that
-#   starts at PE 0x824F6B70 (INTERIOR) — the same precedent as above. It does not take the struct: r3 is a char, r4 an index into the
-#   9-slot character table at 0x836F38D0 (the body loads table[r4] as the other char), r5 the
-#   caller's [struct+288] flag. Log-only, same rules as above. CI link is the proof the symbol
-#   exists; the phone run is the proof it fires.
-0x82686BE8 = {} # Strike sub-evaluator chain head (S157); 3 direct bl callers. A real function
-#   entry (own prologue) inside the .pdata fragment that
-#   starts at PE 0x8268A3A8 (INTERIOR) — the same precedent as above. r3 is the hit struct; the body tries each sub-evaluator in turn and returns nonzero when one
-#   claims the hit, so its result names whether another claim took a failed human strike hit
-#   first. Log-only, same rules as above. CI link is the proof the symbol exists; the phone run
-#   is the proof it fires.
-0x8225B630 = {} # Strike 772/772 hold entry (S166, the 42040 hold probe); 5 direct bl callers,
-#   one of them the dispatcher's head (return address flat 0x8268A44C). A real function entry
-#   (own prologue, mflr r12) inside the .pdata fragment that starts at PE 0x82260310
-#   (INTERIOR) — the same gate/starter/check-B precedent as the entries above, not the
-#   0x825DB0C0 failure. r3/r4 are the two chars, r5 the attacker move, r6 its variant byte,
-#   r7 a flag; a nonzero return installs the 772/772 hold pair and ends the dispatcher before
-#   the 523B gate and the decider. Log-only: announce and first-seen before the filter, detail
-#   for human-involved calls, the original always runs and its result is never written back.
-#   CI link is the proof the symbol exists; the phone run is the proof it fires.
-#   NOT listed, on purpose: the 523C/523D function at flat 0x826BD750 (PE 0x826C2550) is GAP-after
-#   in .pdata, so its emitted symbol is unproven until codegen/link proves the emit whole;
-#   listing it risks the split-function failure above. It joins only with that proof in hand.
-0x825B3A00 = {} # Decision recorder (S158, the Breaking Point probe); 27 direct bl callers,
-#   r3 = loser, r4 = kind, r5 = winner slot; kind 2 is submission (finish 6). A real function
-#   entry (own prologue and epilogue) inside the .pdata entry PE 0x825B8650-0x825B8A98, so the
-#   bl-target discovery path never registers it — the gate/starter/check-B precedent above, not
-#   the 0x825DB0C0 failure. Log-only: announce and first-seen per (caller, kind) before any
-#   filter, every call logged before/after, the original always runs. CI link is the proof the
-#   symbol exists; the phone run is the proof it fires.
-0x82796C70 = {} # Tap-out script entry (S158); 0 direct bl callers — script dispatch reaches it,
-#   like the OMG hook's test. A real entry (mflr, savegpr, stwu) in the gap right after the
-#   previous function's blr at flat 0x82796C68, so nothing falls through into it; it reads the
-#   SREF winner/loser and records kind 2 only when int([r29+0x414]) >= 100, with r29's identity
-#   (winner, loser or a third char) unproven — the probe's main question. Log-only, original
-#   always runs; if this hook stays silent on the phone while the recorder logs kind 2, the
-#   script entry is not emitted and must not be used for a guard. CI link proves the symbol.
-0x82796540 = {} # Escape script entry (S158); 0 direct bl callers, script dispatch like the
-#   tap-out entry above. A real entry (own prologue, f30/f31 saved) inside the .pdata entry
-#   PE 0x8279B288-0x8279B7A4, right after the previous function's epilogue branch at flat
-#   0x8279653C, so nothing falls through into it. It gates on a char+0x414 reading of 60 and
-#   starts escape moves 2021..2028. Log-only, original always runs; same silence rule and CI
-#   proof as the tap-out entry.
-0x8281C4D0 = {} # Loading-screen text getter (S151 tip round 6); a .pdata START with no direct bl
+#   The paired-move assignment needs no entry: codegen already emits its thunk.
+0x8281C4D0 = {} # Loading-screen text getter; a .pdata START with no direct bl
 #   caller - every caller reaches it through the thunk at 0x8281C8C8 (27 bl sites in the loading
 #   page, incl. the dynamic tip id), so listing it makes codegen emit its thunk for the hook in
 #   src/gfx_menu.h. CI link is the proof the symbol exists.

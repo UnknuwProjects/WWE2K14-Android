@@ -3,7 +3,7 @@
 // The launcher seeds them from its flags at the first frame, so a toggle picked last run is already on before the panel is ever opened;
 // the panel writes them again at every open from launcher_settings.json, so a direct start without the launcher still picks them up.
 // All off by default: a fresh process runs an honest match until something says otherwise.
-// AUTO REVERSE is the exception to the tick: the interaction-test hook (src/reversal_probe.h) reads its switch itself,
+// AUTO REVERSE is the exception to the tick: the interaction-test hook (src/auto_reverse.h) reads its switch itself,
 // so a toggle flipped mid-match takes effect at the next reversal window, with no frame of tick latency.
 #pragma once
 
