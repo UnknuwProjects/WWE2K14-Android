@@ -60,13 +60,15 @@ struct TouchChoice {
 };
 
 void Init(int argc, char** argv);
-// The WWE 2K14 folder on the phone's storage (0/WWE2K14, or a folder the player picked): the working folder and the
-// player-data folder, one path.
+// The one canonical root (the game folder, a folder the player picked, or 0/WWE 2K14 with a space while no
+// game folder is known): the working folder and the player-data folder, one path. Asked fresh on the phone,
+// so a folder change is followed in the same session (ReloadUserFolder).
 fs::path FilesDir();
 // The logs folder: logs/ under the data root, wherever the root is (the phone: from Java, jLogsDir;
 // the PC: logs/ under the files folder, as before).
 fs::path LogsDir();
-// The old logs home, 0/WWE2K14/logs, from before the storage revert: the sweep's source, so game logs left
+// The old logs home, 0/WWE2K14/logs (no space, legacy), from before the storage revert: the sweep's source
+// only, never written to, so game logs left
 // there still find their way into LogsDir(). On the PC it is the same folder as LogsDir(), so the sweep is
 // a no-op there.
 fs::path LegacyLogsDir();

@@ -189,6 +189,15 @@ inline std::filesystem::path DumpDir() {
 inline std::filesystem::path UserDir() {
   const std::string d = REXCVAR_GET(wwe2k14_cinecam_dir);
   if (!d.empty()) return std::filesystem::path(d);
+#ifdef __ANDROID__
+  // The player's folder holds one cinecam/ (paths/, shots/): Documents maps to that folder itself on
+  // the phone (compat.h), so the release fallback below would nest WWE 2K14/CineCam inside it, and the
+  // +dev DumpDir would climb out of it (../../harness) altogether.
+  if (const char* f = std::getenv("WWE2K14_FILES_DIR"); f && *f)
+    return std::filesystem::u8path(f) / "cinecam";
+  std::error_code ec;
+  return std::filesystem::current_path(ec) / "cinecam";
+#endif
 #ifdef WWE2K14_VERSION
   if (std::string_view(WWE2K14_VERSION).find("+dev") == std::string_view::npos) {
     PWSTR docs = nullptr;

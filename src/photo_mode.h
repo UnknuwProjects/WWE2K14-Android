@@ -176,6 +176,15 @@ inline std::string Utf8(const std::filesystem::path& p) {
 inline std::filesystem::path PhotoDir() {
   const std::string d = REXCVAR_GET(wwe2k14_photo_dir);
   if (!d.empty()) return std::filesystem::u8path(d);
+#ifdef __ANDROID__
+  // The phone launcher passes --wwe2k14_photo_dir=<root>/screenshots; a run without it (args.txt, a
+  // diagnostic run naming its own save folder) still lands there. The Pictures fallback below maps to
+  // the player's folder itself on the phone (compat.h), so it would nest a second WWE 2K14 folder in it.
+  if (const char* f = std::getenv("WWE2K14_FILES_DIR"); f && *f)
+    return std::filesystem::u8path(f) / "screenshots";
+  std::error_code ec;
+  return std::filesystem::current_path(ec) / "screenshots";
+#endif
   PWSTR pics = nullptr;
   std::filesystem::path dir;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pics))) dir = pics;

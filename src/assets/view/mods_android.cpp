@@ -21,6 +21,7 @@
 #include <jni.h>
 
 #include "../mods_lookup.h"
+#include "picked_staging.h"  // S170: importer/picked staging is pruned, not kept forever
 #include "ui_mods.h"
 
 namespace view {
@@ -50,8 +51,9 @@ bool g_done = false;
 std::string g_path, g_err;
 
 // kind 0 = one character file (into viewer/import, cleared at each pick); Session 98 (Superstar Importer): 1 = several character files,
-// 2 = a PNG / JPG picture, both into their own new folder <files>/importer/picked/<n> (kept: a pack's source pac must outlive the next
-// pick). The answer for kind 1 is the paths joined by '\n'.
+// 2 = a PNG / JPG picture, both into their own new folder <files>/importer/picked/<n> (kept while it is being edited: a pack's source pac
+// must outlive the next pick; cleared once the source lands in the pack, and pruned at the next start if it never does - picked_staging.h).
+// The answer for kind 1 is the paths joined by '\n'.
 std::string PickFiles(int kind) {
   static int next_id = 0;
   assets::mods_lookup::Plat().pick_error.clear();
@@ -85,6 +87,7 @@ std::string PickFiles(int kind) {
   if (!called) {
     SDL_Log("wwe2k14 viewer: ViewerActivity.jPickFiles missing");
     assets::mods_lookup::Plat().pick_error = "the file picker could not be opened";
+    if (kind != 0) picked_staging::RemovePick(dest);  // S170: no picker, no staging folder left behind
     return {};
   }
   // The picker is Android's own activity over this one; this (SDL's main) thread waits for its answer. The UI thread is never blocked.
@@ -92,11 +95,14 @@ std::string PickFiles(int kind) {
   const bool answered = g_cv.wait_for(lk, std::chrono::minutes(15), [] { return g_done; });
   g_want = 0;
   if (!answered) {
+    // The picker may still answer late and copy into dest; that staging is pruned at the next
+    // start instead of being deleted under a copy that may be running (picked_staging.h).
     assets::mods_lookup::Plat().pick_error = "the file picker timed out";
     return {};
   }
   if (!g_err.empty()) SDL_Log("wwe2k14 viewer: character pick: %s", g_err.c_str());
   assets::mods_lookup::Plat().pick_error = g_err;
+  if (kind != 0 && g_path.empty()) picked_staging::RemovePick(dest);  // S170: cancelled or refused: its staging goes now
   return g_path;
 }
 
@@ -172,6 +178,7 @@ void RegisterModsPlatform() {
   if (FilesDir().empty()) return;
   p.cache_dir = FilesDir() / "viewer" / "mod_frames";
   ClearImportDir();  // (a copy left by the last run)
+  picked_staging::PruneLeftovers(FilesDir());  // S170: importer staging an earlier run abandoned (nothing of this run is picked yet)
   p.pick_character = PickCharacter;
   p.pick_characters = PickCharacters;  // Session 98 (Superstar Importer)
   p.pick_image = PickImage;

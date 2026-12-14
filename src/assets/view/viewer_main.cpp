@@ -1792,7 +1792,14 @@ struct Viewer : InputSink {
     status = "path: " + Safe("{\"cmd\":\"path_add\",\"t\":" + Fix(t, 4) + "}").substr(0, 60);
   }
   static std::string PathsDir() {
+    // On the phone the viewer's other folders (import, removed, mod_frames) sit in viewer/ in the player's
+    // folder, so the camera paths join them; on a PC LocalDataDir is shared with every app and the
+    // namespaced wwe2k14/viewer stays.
+#ifdef __ANDROID__
+    auto s = (std::filesystem::u8path(LocalDataDir()) / "viewer" / "paths").u8string();
+#else
     auto s = (std::filesystem::u8path(LocalDataDir()) / "wwe2k14" / "viewer" / "paths").u8string();
+#endif
     return std::string(s.begin(), s.end());
   }
   // A bare name goes in the default folder (".json" added); anything with a folder part is used as given.
@@ -4326,7 +4333,14 @@ int main(int argc_in, char** argv_in) {
       v.imp.picked_dir.assign(u.begin(), u.end());  // (mods_android.cpp PickFiles kinds 1 / 2 copy there)
     }
 #endif
+    // On the phone LocalDataDir is the player's own folder, where the picked copies already live in importer/:
+    // the preview joins them there, so the folder holds one importer folder, not two. On a PC LocalDataDir is
+    // %LOCALAPPDATA% (or ~/.local/share), a folder shared with every app, so the namespaced name stays.
+#ifdef __ANDROID__
+    const std::filesystem::path pv = std::filesystem::u8path(LocalDataDir()) / "importer" / "preview";
+#else
     const std::filesystem::path pv = std::filesystem::u8path(LocalDataDir()) / "wwe2k14-importer" / "preview";
+#endif
     std::error_code ec;
     std::filesystem::create_directories(pv, ec);
     const std::string why = assets::mods_lookup::SetDir(pv);

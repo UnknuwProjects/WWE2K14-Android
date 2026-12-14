@@ -121,9 +121,9 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into 0/WWE2K14 once, before anything reads it
+        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into the one root once, before anything reads it
         indonesian = UserFolder.isIndonesian(this);  // the launcher's language: every message this activity shows follows it
-        // The WWE 2K14 folder (0/WWE2K14, or the folder the player picked): the native side makes it the working folder and HOME
+        // The one root (the game folder, 0/WWE 2K14, or the folder the player picked): the native side makes it the working folder and HOME
         // (logs, user data, files the PC build keeps next to its exe). Set before SDL starts the native thread.
         File files = filesDir();
         try {
@@ -376,6 +376,9 @@ public class GameActivity extends SDLActivity {
     // S110 ANDROIDREADY (docs/research/s110/ANDROIDREADY.md): the shipped list (db/shaders/shader_list.txt: shader hashes and masks and our
     // renderer's pipeline seed, no shader code), which build_apk.ps1 packs into the APK's assets, goes where the native side reads it:
     // shader_list.txt next to the "exe", which is the files folder (src/platform/compat.h GetModuleFileNameW, src/shader_list_path.h ListPath).
+    // S170: this is the list's one canonical place and this its only writer. The launcher used to copy it into the game folder too, where
+    // nothing read it whenever the files folder was not the game folder; that second copy is gone (a stale one from an older version in a
+    // game folder is left alone - it may be the PC build's - and simply never read here).
     // Before this nothing copied it, so a player's phone read no list. It is written only when the APK's copy differs (an update brings a new
     // list). A failure leaves the old file or none, and the native side then logs "seed: ... not readable (no seed)" as before.
     private void installShaderList(File files) {

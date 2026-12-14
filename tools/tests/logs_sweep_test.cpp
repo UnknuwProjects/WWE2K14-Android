@@ -1,5 +1,5 @@
-// The SDK's game log, swept out of the old logs home into the root's logs/ (src\launcher_mobile\logs_sweep.h): the numbering anchor stays,
-// everything older moves, a second sweep is a no-op. Host g++/clang++, no game run.
+// The SDK's game log, swept out of the old logs home into the root's logs/ (src\launcher_mobile\logs_sweep.h): the numbering anchor is
+// copied verified and its legacy copy then goes, everything older moves, a second sweep is a no-op. Host g++/clang++, no game run.
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -40,8 +40,9 @@ int main() {
   Check("the newest run's part is the anchor", IsAnchor("wwe2k14_039.1.log", 39));
   Check("an older run's log is not the anchor", !IsAnchor("wwe2k14_038.log", 39));
 
-  // 2. The sweep: the older log moves, the newest log and its part are copied and left in place, other files are
-  //    untouched (they are written straight to the new folder, or moved once by the migration).
+  // 2. The sweep: the older log moves, the newest log and its part are copied verified and their legacy
+  //    copies removed (the verified copy is the numbering anchor now), other files are untouched (they are
+  //    written straight to the new folder, or moved once by the migration).
   const fs::path old_logs = tmp / "old" / "logs", new_logs = tmp / "new" / "logs";
   Put(old_logs / "wwe2k14_038.log", "run 038");
   Put(old_logs / "wwe2k14_039.log", "run 039");
@@ -53,17 +54,17 @@ int main() {
   Check("the newest log and its part were copied", r.copied == 2);
   Check("the older log left", !fs::exists(old_logs / "wwe2k14_038.log"));
   Check("the older log arrived", Read(new_logs / "wwe2k14_038.log") == "run 038");
-  Check("the newest log stays as the anchor", Read(old_logs / "wwe2k14_039.log") == "run 039");
+  Check("the newest log's legacy copy goes", !fs::exists(old_logs / "wwe2k14_039.log"));
   Check("the newest log was copied", Read(new_logs / "wwe2k14_039.log") == "run 039");
-  Check("the rotated part stays", Read(old_logs / "wwe2k14_039.1.log") == "run 039 part");
+  Check("the rotated part's legacy copy goes", !fs::exists(old_logs / "wwe2k14_039.1.log"));
   Check("the rotated part was copied", Read(new_logs / "wwe2k14_039.1.log") == "run 039 part");
   Check("the frame table is not swept", Read(old_logs / "frames_038.csv") == "frames 038");
   Check("the frame table did not arrive", !fs::exists(new_logs / "frames_038.csv"));
   Check("the launcher log is not swept", Read(old_logs / "launcher.log") == "launcher");
 
-  // 3. A second sweep is a no-op: the anchor is already over there, and nothing older is left.
+  // 3. A second sweep is a no-op: the game logs are all over there, and nothing older is left.
   r = SweepGameLogs(old_logs, new_logs);
-  Check("a second sweep moves nothing", r.moved == 0 && r.copied == 0 && r.kept == 2);
+  Check("a second sweep moves nothing", r.moved == 0 && r.copied == 0 && r.kept == 0);
 
   // 4. Newer wins: a destination log newer than the source is kept, and the source stays.
   const fs::path old2 = tmp / "old2" / "logs", new2 = tmp / "new2" / "logs";
@@ -94,6 +95,16 @@ int main() {
   Check("the _prev session stays the only 083", !fs::exists(new3 / "wwe2k14_083.log") &&
                                                     Read(new3 / "wwe2k14_083_prev.log") == "run 083 as _prev");
   Check("the crash session stays the only 080", !fs::exists(new3 / "wwe2k14_080.log"));
+
+  // 7. A legacy folder holding only game logs disappears with its logs folder once swept.
+  const fs::path old4 = tmp / "WWE2K14" / "logs", new4 = tmp / "root" / "logs";
+  Put(old4 / "wwe2k14_001.log", "run 001");
+  Put(old4 / "wwe2k14_002.log", "run 002");
+  r = SweepGameLogs(old4, new4);
+  Check("the anchor-only legacy folder is swept", r.moved == 1 && r.copied == 1);
+  Check("both logs arrived", Read(new4 / "wwe2k14_001.log") == "run 001" &&
+                                 Read(new4 / "wwe2k14_002.log") == "run 002");
+  Check("the legacy folder is gone", !fs::exists(tmp / "WWE2K14"));
 
   std::printf(g_fail ? "FAILED %d\n" : "all passed\n", g_fail);
   return g_fail ? 1 : 0;

@@ -21,7 +21,7 @@
 //   - At start (ApplyAtStart, OnPreSetup after the replay's settings): ramp_menu_core.h StartDecision. Replay playback: the recording
 //     decides. A value already given (the command line: the PC launcher passes true / false on every start but playback) wins. Else the
 //     settings file the row writes (the --wwe2k14_settings_file path, else %APPDATA%\wwe2k14-launcher\settings.json on a PC,
-//     <WWE2K14_FILES_DIR>/wwe2k14-launcher/settings.json on Android, src\platform\compat.h), in a release build, or with a settings file
+//     <WWE2K14_FILES_DIR>/launcher_settings.json on Android: gfx_menu::SettingsFile), in a release build, or with a settings file
 //     given or use_launcher_settings on: a +dev build never applies the player's file by itself.
 // Nothing is written into the game's files or save; CAMERA CUTS' byte is never written by the answer, and holds the game's own value
 // again when the question hook's call returns (the question reads it to open on a row).

@@ -67,6 +67,7 @@
 #include "ladder.h"  // Session 95 (LADDER): run history, SAFE MODE steps, the cards
 #include "logs_sweep.h"  // game logs left in the old logs home, swept into logs/ at start
 #include "log_rotation.h"  // Session 168: the logs folder keeps current + _prev + crash_* sessions only
+#include "save_backups.h"  // S170: the one save-backup rule (two of each kind, journaled)
 #include "share_report.h"  // Session 73: report.txt in the shared zip
 #include "../launcher/report_findings.h"  // S105 C0b: findings.txt in the shared zip (the C++ port of tools\report\triage.py, shared with the PC launcher)
 #include "../renderer/present_probe.h"  // S114 MALIDIAG: kFlagFile (the game's present band-aid; std only)
@@ -255,7 +256,7 @@ class App {
     ResumeAfterTrons();       // Session 98 (BUILD TRON PREVIEWS)
     // The SDK's game log is created beside the working folder, which is the data root, so it lands in logs/
     // directly. What still needs sweeping over, before the ladder reads the logs, is the game logs left behind
-    // in the old logs home (0/WWE2K14/logs, platform::LegacyLogsDir). Not while the game is still running (the
+    // in the old logs home (0/WWE2K14/logs, no space, platform::LegacyLogsDir). Not while the game is still running (the
     // tron export case): the game writes its log as it goes.
     if (!platform::GameAlive()) {
       const auto swept = logs_sweep::SweepGameLogs(platform::LegacyLogsDir(), logs_);
@@ -480,8 +481,10 @@ class App {
   float D(float v) const { return v * ui_; }  // density-independent pixels -> ImGui's
 
   fs::path SettingsPath() const { return files_ / "launcher_settings.json"; }
-  // S113 ANDSTORE: the player's own files live in uf_ (UserFolder.java decides: the WWE 2K14 folder on the phone's storage, or a
-  // folder the player picked); the app's working files (settings, logs, caches, markers) stay in files_.
+  // One canonical root: files_ and uf_.root are the same folder (UserFolder.java decides it: the game
+  // folder, a folder the player picked, or 0/WWE 2K14 while no game folder is known), and logs_ is its
+  // logs/ subfolder. Every working path below is derived from files_/logs_/uf_ at call time, so
+  // ReloadUserFolder refreshing those three moves them all; there is no second home to write into.
   fs::path DlcDir() const { return uf_.root / "dlc"; }
   fs::path UsbGameDir() const { return uf_.root / "game"; }
   // The game's save folder (GameActivity passes the same one as --user_data_root): <root>/saves.
@@ -3182,17 +3185,49 @@ class App {
               8000);
     return true;
   }
-  // After a change (kUserFolder): every path follows uf_; what holds a folder of its own is made again (the song library) and the
-  // cached reads of the old folder are redone.
+  // After a change (kUserFolder): every path follows the new root in this same session. files_ and logs_
+  // are asked fresh (platform::FilesDir/LogsDir read Java's answer again, never a start-up cache), the
+  // launcher log is reopened in the new logs/ (the move carried logs/ with it; the old stream would keep
+  // writing to the moved or deleted inode), and every cached read of the old root is redone: the settings
+  // (the canonical file at the new root, which the move's newer-wins merge settled), the ladder's rung,
+  // history and advice, the last run, the touch layout, the log view, the song library, the mods, the
+  // game files, the DLC and the saves with their snapshots. All derived paths (SettingsPath, TronsDir,
+  // SnapRoot, the precompile/diag/driver markers, HistoryPath, RungPath and the rest) are functions of
+  // files_/logs_/uf_, so refreshing those three is what moves them.
   void ReloadUserFolder() {
     uf_ = platform::GetUserFolder();
-    Log("user folder: %s %s (saves %s)", uf_.state.c_str(), U8(uf_.root).c_str(), U8(uf_.saves).c_str());
+    files_ = platform::FilesDir();
+    if (files_.empty()) files_ = uf_.root;
+    logs_ = platform::LogsDir();
+    if (logs_.empty()) logs_ = files_ / "logs";
+    std::error_code ec;
+    fs::create_directories(logs_, ec);
+    {
+      std::lock_guard<std::mutex> lk(log_mu_);
+      log_.close();
+      log_.clear();
+      log_.open(logs_ / "launcher.log", std::ios::app);
+    }
+    Log("user folder: %s %s (saves %s, files %s, logs %s)", uf_.state.c_str(), U8(uf_.root).c_str(),
+        U8(uf_.saves).c_str(), U8(files_).c_str(), U8(logs_).c_str());
+    s_ = LoadSettings(SettingsPath());
+    stars_key_time_ = {};
+    SyncSuperstarsKey(true);
     StopPreview();
     mlib_.reset();  // (its worker keeps its own share of the state and ends by itself: musiclib::Library's destructor)
     lib_started_ = false, check_queued_.clear(), songs_checked_ = {}, lib_checked_ = {};
     stars_sig_.clear(), stars_fit_key_.clear();
+    mods_summary_checked_ = {};
+    dlc_scanned_ = false;
     ModsReadAgain();  // S112 LAUNCHOPT: the logo save, the themes and the tron count follow the new folder too
     RefreshGame();
+    rung_ = ladder::ReadRung(RungPath(), kVersion, s_.driver);
+    settings_hash_ = SettingsHash();
+    advice_ = ladder::Decide(ladder::ReadHistory(HistoryPath()), kVersion, s_.driver, settings_hash_, rung_.rung);
+    last_run_ = check::LastRun(logs_, -1, Ind());
+    ReadTouchLayout();
+    log_view_.clear();
+    if (log_view_on_) ReadLauncherLog();
     ScanDlc();
     ScanSaves();
   }
@@ -3205,8 +3240,8 @@ class App {
     ImGui::Dummy(ImVec2(0, D(6)));
     if (Button(T("EXPORT SAVE (.ZIP)", "EKSPOR SAVE (.ZIP)"), save_exists_)) platform::ExportSaves(SaveDir());
     if (Button(T("IMPORT SAVE (.ZIP)", "IMPOR SAVE (.ZIP)"), !FolderChanging())) platform::ImportSaves(SaveDir());  // (S113 ANDSTORE review: as ADD DLC FILES)
-    Note(T("Import replaces the current save; the old one is kept next to it as a backup.",
-           "Impor mengganti save saat ini; yang lama disimpan di sebelahnya sebagai cadangan."));
+    Note(T("Import replaces the current save; the old one is kept next to it as a backup (the newest two imports).",
+           "Impor mengganti save saat ini; yang lama disimpan di sebelahnya sebagai cadangan (dua impor terbaru)."));
     // Session 95 (LADDER): the launcher keeps the last two states of the save it saw before a PLAY.
     GroupTitle(T("SNAPSHOTS BEFORE PLAY", "SNAPSHOT SEBELUM MAIN"));
     bool any = false;
@@ -3223,18 +3258,31 @@ class App {
     }
     if (!any) Note(T("None yet: a copy of the save is kept each time you press PLAY and it has changed (two copies, at most 64 MB).",
                     "Belum ada: salinan save disimpan setiap kali kamu menekan MAIN dan save berubah (dua salinan, maksimal 64 MB)."));
-    else Note((std::string(T("A restore keeps the current save next to it as ", "Pemulihan menyimpan save saat ini di sebelahnya sebagai ")) + U8(SaveDir().filename()) + ".before_restore.").c_str());
+    else Note((std::string(T("A restore keeps the current save next to it as ", "Pemulihan menyimpan save saat ini di sebelahnya sebagai ")) + U8(SaveDir().filename()) +
+               T(".before_restore (the newest two restores; save_backups.txt lists every backup).",
+                 ".before_restore (dua pemulihan terbaru; save_backups.txt mencatat semua cadangan)."))
+                  .c_str());
   }
 
   // ---------------------------------------------------------------- Session 95 (LADDER): save snapshots
   fs::path SnapRoot() const { return files_ / "save_snapshots"; }
   fs::path SnapDir(int slot) const { return SnapRoot() / ("snap" + std::to_string(slot)); }
-  // Count, bytes and newest modification time of the save (the cache folder left out), as one line.
+  // A path inside the save that is one of the game's caches (save_backups.h: cache/ and
+  // cache_partition/ at the top of the save, never a player's folder that merely contains
+  // "cache" in its name): left out of snapshots, carried over by a restore.
+  bool InSaveCache(const fs::path& path) const {
+    std::error_code ec;
+    const fs::path rel = fs::relative(path, SaveDir(), ec);
+    if (ec || rel.empty()) return false;
+    const std::string first = rel.begin()->string();
+    return first == "cache" || first == "cache_partition";
+  }
+  // Count, bytes and newest modification time of the save (the caches left out), as one line.
   std::string SaveSignature(unsigned long long* bytes = nullptr) const {
     std::error_code ec;
     unsigned long long total = 0, newest = 0, count = 0;
     for (const auto& e : fs::recursive_directory_iterator(SaveDir(), ec)) {
-      if (!e.is_regular_file(ec) || U8(e.path()).find("/cache") != std::string::npos) continue;
+      if (!e.is_regular_file(ec) || InSaveCache(e.path())) continue;
       total += e.file_size(ec), ++count;
       newest = std::max<unsigned long long>(newest, (unsigned long long)e.last_write_time(ec).time_since_epoch().count());
     }
@@ -3271,7 +3319,7 @@ class App {
     bool copy_ok = !ec;
     for (const auto& e : fs::recursive_directory_iterator(SaveDir(), ec)) {
       if (!copy_ok) break;
-      if (U8(e.path()).find("/cache") != std::string::npos) continue;
+      if (InSaveCache(e.path())) continue;
       std::error_code cec;
       const fs::path rel = fs::relative(e.path(), SaveDir(), cec);
       if (e.is_directory(cec)) fs::create_directories(tmp / rel, cec);
@@ -3295,22 +3343,18 @@ class App {
     std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M", std::localtime(&now));
     (slot == 0 ? t0 : t1) = stamp;
     std::ofstream(SnapRoot() / "state.txt", std::ios::trunc) << sig << "\n" << (slot == 0 ? 1 : 0) << "\n" << t0 << "\n" << t1 << "\n";
+    save_backups::Journal(SaveDir().parent_path(), "kept", "save_snapshots/snap" + std::to_string(slot));  // S170
     Log("saves: snapshot %d kept (%.1f MB)", slot + 1, double(bytes) / (1024.0 * 1024.0));
     ScanSnapshots();  // (S112 LAUNCHOPT)
   }
   void RestoreSnapshot(int slot) {
     std::error_code ec;
     if (!fs::is_directory(SnapDir(slot), ec)) return;
-    // The current save is set aside, never deleted: two sets are kept (the older one goes when a third restore needs the name).
-    const fs::path parent = SaveDir().parent_path();
-    const std::string base = SaveDir().filename().string() + ".before_restore";
-    fs::path before = parent / base;
-    if (fs::exists(before, ec)) {
-      fs::remove_all(parent / (base + "_old"), ec);
-      fs::rename(before, parent / (base + "_old"), ec);
-    }
-    if (fs::is_directory(SaveDir(), ec)) fs::rename(SaveDir(), before, ec);
-    if (ec) {
+    // The current save is set aside under the one backup rule (save_backups.h): the newest two
+    // restores are kept, the oldest of that kind goes only now, and every step is journaled.
+    const bool had_save = fs::is_directory(SaveDir(), ec);
+    const fs::path before = save_backups::SetAside(SaveDir(), ".before_restore");
+    if (had_save && before.empty()) {
       ShowToast(T("Could not set the current save aside: nothing restored", "Tidak bisa menyisihkan save saat ini: tidak ada yang dipulihkan"), 8000);
       return;
     }
@@ -3319,8 +3363,9 @@ class App {
     // The shader caches stay with the game, not the save (snapshots leave them out): bring them back, as SaveZip does for an import.
     // Without them the launcher would think the precompile is done while the store is gone.
     std::error_code rec;
-    for (const char* keep : {"cache", "cache_partition"})
-      if (fs::is_directory(before / keep, rec) && !fs::exists(SaveDir() / keep, rec)) fs::rename(before / keep, SaveDir() / keep, rec);
+    if (!before.empty())
+      for (const char* keep : {"cache", "cache_partition"})
+        if (fs::is_directory(before / keep, rec) && !fs::exists(SaveDir() / keep, rec)) fs::rename(before / keep, SaveDir() / keep, rec);
     Log("saves: snapshot %d restored (%s)", slot + 1, ec ? ec.message().c_str() : "ok");
     ShowToast(ec ? std::string(T("Restore failed: the old save is in ", "Pemulihan gagal: save lama ada di ")) + U8(before)
                   : std::string(T("Snapshot restored", "Snapshot dipulihkan")), 6000);
@@ -4172,7 +4217,7 @@ class App {
   }
 
   // Before a play: the translation file the game reads its Indonesian from. The APK's payload is copied to the
-  // files folder when it is missing or differs, the way SeedBeforePlay copies the shader seed - the game reads
+  // files folder when it is missing or differs - the game reads
   // it from the host path the launcher passes (--wwe2k14_indonesian_strings), so the game files stay untouched
   // and a disc image works too. "" when this build has no payload, or the copy could not be made.
   std::string IndonesianPayloadPath() {
@@ -4196,8 +4241,7 @@ class App {
 
   // The extracted game folder the game is about to read (read_path_ when it is one; the folder of a picked
   // default.xex, through its file descriptor; empty for a disc image or when there is none). The install target is
-  // <that>/pac/string.pac: in the standard layout that folder is the files root's game/ subfolder (0/WWE2K14/game
-  // after the storage move), so nothing here names it - read_path_ already follows the move, through the user folder.
+  // <that>/pac/string.pac: in the standard layout that folder is the files root's game/ subfolder (<root>/game), so nothing here names it - read_path_ already follows the move, through the user folder.
   fs::path IndonesianGameRoot() const {
     if (!game_ok_ || game_is_image_ || read_path_.empty()) return {};
     std::error_code ec;
@@ -4283,36 +4327,6 @@ class App {
     RefreshIndonesianNote();
   }
 
-  // Before a play: the shipped pipeline seed (assets\shader_list.txt, copied by tools\android\build_apk.ps1)
-  // belongs in the game folder, where the game reads <game folder>\shader_list.txt. Copy the APK's copy there
-  // only when the destination is missing or differs; skip silently when this build has no seed.
-  void SeedBeforePlay() {
-    size_t seed_n = 0;
-    void* seed_bytes = SDL_LoadFile("shader_list.txt", &seed_n);
-    if (!seed_bytes)
-      if (const char* base = SDL_GetBasePath())
-        seed_bytes = SDL_LoadFile((std::string(base) + "shader_list.txt").c_str(), &seed_n);
-    if (!seed_bytes) return;  // this build ships no seed
-    const std::vector<uint8_t> seed(static_cast<const uint8_t*>(seed_bytes),
-                                    static_cast<const uint8_t*>(seed_bytes) + seed_n);
-    SDL_free(seed_bytes);
-    const fs::path root = IndonesianGameRoot();
-    if (root.empty()) return;  // a disc image (or no game folder): nothing to install into
-    const fs::path dst = root / "shader_list.txt";
-    std::error_code ec;
-    if (fs::is_regular_file(dst, ec)) {
-      std::ifstream in(dst, std::ios::binary);
-      const std::vector<uint8_t> cur((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      if (cur == seed) return;  // already installed
-    }
-    std::string err;
-    if (!indonesian::WriteFileAtomic(dst, seed, err).empty()) {
-      Log("seed: could not install shader_list.txt (%s)", err.c_str());
-      return;
-    }
-    Log("[wwe2k14][seed] installed %zu bytes", seed.size());
-  }
-
   void Play(int wm30 = -1) {
     if (mlib_ && mlib_->Busy()) {  // lane 297: the game never converts; PLAY waits for the bar
       ShowToast(T("Your songs are still being converted: PLAY when the bar is done",
@@ -4381,7 +4395,6 @@ class App {
     }
     Settings run = s_;
     IndonesianBeforePlay(run, c);  // (the language this launch takes; Indonesian comes from the translation file, the repack is only its fallback)
-    SeedBeforePlay();  // (the shipped shader_list.txt into the game folder; silent when this build has no seed)
     std::vector<std::string> args = GameArgs(run, c);
     LogoSlotsBeforeRun(args);  // S113 LOGOSLOTS-F
     Save();

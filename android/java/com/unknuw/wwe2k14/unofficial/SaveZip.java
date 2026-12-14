@@ -1,7 +1,11 @@
 // wwe2k14 Android port (Session 71, ANDROID_PLAN F7; Jarrod 2026-10-28: "App folder + export/import"): the save folder
 // to and from a .zip. Plain Java (java.util.zip), so tools/android/touch_preview/SaveZipTest.java checks it on the PC.
-// The folder's cache\ (pipeline caches, rebuilt by the game) is left out of exports. An import goes into a fresh folder
-// first and replaces the save only when the whole .zip unpacked; the old save stays next to it as <save>.before_import.
+// The folder's cache\ (pipeline caches, rebuilt by the game) is left out of exports; cache_partition\ (match replays)
+// stays in. An import goes into a fresh folder first and replaces the save only when the whole .zip unpacked; the old
+// save is set aside as <save>.before_import under the one backup rule (src/launcher_mobile/save_backups.h): each kind
+// keeps the newest two (<name> and <name>_old), the oldest of the same kind is removed only while a new backup of that
+// kind is made, and every step is journaled in save_backups.txt beside the save. Nothing is pruned at start-up, so a
+// backup from an older version stays until its own kind rotates.
 package com.unknuw.wwe2k14.unofficial;
 
 import java.io.File;
@@ -84,16 +88,39 @@ public final class SaveZip {
             throw new IOException(pick(indonesian, "the .zip holds no files", ".zip ini tidak berisi file"));
         }
         File backup = new File(parent, dir.getName() + ".before_import");
-        deleteTree(backup);
+        File older = new File(parent, dir.getName() + ".before_import_old");
+        if (backup.exists()) {
+            if (older.exists()) {
+                deleteTree(older);
+                if (!older.exists()) journal(parent, "removed oldest", older.getName());
+            }
+            if (!backup.renameTo(older)) { deleteTree(tmp); throw new IOException(pick(indonesian, "cannot move the old save aside", "tidak bisa memindahkan data simpanan lama ke samping")); }
+            journal(parent, "kept as older", older.getName());
+        }
         if (dir.exists() && !dir.renameTo(backup)) { deleteTree(tmp); throw new IOException(pick(indonesian, "cannot move the old save aside", "tidak bisa memindahkan data simpanan lama ke samping")); }
         if (!tmp.renameTo(dir)) {
             backup.renameTo(dir);
             throw new IOException(pick(indonesian, "cannot put the imported save in place", "tidak bisa menaruh data simpanan hasil impor pada tempatnya"));
         }
-        // The game's caches stay with the game, not the save: bring the old one back if the import had none.
-        File oldCache = new File(backup, "cache"), newCache = new File(dir, "cache");
-        if (oldCache.isDirectory() && !newCache.exists()) oldCache.renameTo(newCache);
+        if (backup.exists()) journal(parent, "kept", backup.getName());
+        // The game's caches stay with the game, not the save: bring the current ones back when the import had none
+        // (the same carry-over a snapshot restore does).
+        for (String keep : new String[] {"cache", "cache_partition"}) {
+            File oldCache = new File(backup, keep), newCache = new File(dir, keep);
+            if (oldCache.isDirectory() && !newCache.exists()) oldCache.renameTo(newCache);
+        }
         return count;
+    }
+
+    /** One save_backups.txt line beside the save, the journal save_backups.h describes. Best effort. */
+    private static void journal(File parent, String action, String name) {
+        try (OutputStream o = new FileOutputStream(new File(parent, "save_backups.txt"), true)) {
+            String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
+                    .format(new java.util.Date());
+            o.write((stamp + " " + action + " " + name + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+            // A journal that cannot be written never blocks the backup it describes.
+        }
     }
 
     static void copy(InputStream in, OutputStream out) throws IOException {

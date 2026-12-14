@@ -3,7 +3,13 @@
 // test phone, sessions 001-083) and the report zip grew with it. The folder now keeps a fixed shape:
 //
 //   the current session   wwe2k14_NNN.log (+ its rotated parts wwe2k14_NNN.P.log), frames_NNN.csv,
-//                         mem_NNN.csv, flight_NNN.txt - the SDK names the log, the tables follow it
+//                         mem_NNN.csv, flight_NNN.txt - the SDK names the log, the tables follow it.
+//                         The probe files a session can also leave (timeline_NNN.csv,
+//                         anatomy_NNN_<n>.csv, barrier_NNN.csv, perf_report_NNN.txt,
+//                         stacks_NNN.txt, events_NNN.jsonl, scenario_NNN_*.bin, snap_NNN_*.bin)
+//                         are session files too (S170): they rotate with their session instead
+//                         of piling up once a probe flag has been on. They stay out of the
+//                         report zip (PrevAndCrashFiles), which carries the log and tables only.
 //   the previous session  the same names with _prev before the extension (wwe2k14_NNN_prev.log, ...)
 //   abnormal sessions     crash_NNN_<name> for a session that did not end cleanly (a crash, a force
 //                         stop, a low-memory kill: ladder::Classify reads the exit markers), the
@@ -74,23 +80,39 @@ inline bool AllDigits(const std::string& s) {
 }
 
 // The session number in a current-session name, or -1 when the name is not a session file:
-// wwe2k14_NNN.log, wwe2k14_NNN.P.log (a rotated part), frames_NNN.csv, mem_NNN.csv, flight_NNN.txt.
+// wwe2k14_NNN.log, wwe2k14_NNN.P.log (a rotated part), frames_NNN.csv, mem_NNN.csv, flight_NNN.txt,
+// and the probe files of the header comment (S170). A shape's tail says what may follow the
+// number: nothing, a rotated part (.P), or an underscore suffix (anatomy_NNN_3.csv,
+// scenario_NNN_01_MENU_M.bin, snap_NNN_name_D.bin).
 inline int CurrentNumber(const std::string& name) {
-  struct Shape { const char* prefix; const char* ext; bool part; };
+  enum class Tail { kNone, kPart, kSuffix };
+  struct Shape { const char* prefix; const char* ext; Tail tail; };
   static const Shape kShapes[] = {
-      {"wwe2k14_", ".log", true}, {"frames_", ".csv", false}, {"mem_", ".csv", false}, {"flight_", ".txt", false},
+      {"wwe2k14_", ".log", Tail::kPart},     {"frames_", ".csv", Tail::kNone},
+      {"mem_", ".csv", Tail::kNone},         {"flight_", ".txt", Tail::kNone},
+      {"timeline_", ".csv", Tail::kNone},    {"anatomy_", ".csv", Tail::kSuffix},
+      {"barrier_", ".csv", Tail::kNone},     {"perf_report_", ".txt", Tail::kNone},
+      {"stacks_", ".txt", Tail::kNone},      {"events_", ".jsonl", Tail::kNone},
+      {"scenario_", ".bin", Tail::kSuffix},  {"snap_", ".bin", Tail::kSuffix},
   };
   for (const Shape& s : kShapes) {
     const std::string prefix = s.prefix, ext = s.ext;
     if (name.rfind(prefix, 0) != 0 || name.size() <= prefix.size() + ext.size()) continue;
     if (name.substr(name.size() - ext.size()) != ext) continue;
     std::string mid = name.substr(prefix.size(), name.size() - prefix.size() - ext.size());
-    if (s.part) {  // NNN or NNN.P
+    if (s.tail == Tail::kPart) {  // NNN or NNN.P
       const size_t dot = mid.find('.');
       if (dot != std::string::npos) {
         if (!AllDigits(mid.substr(dot + 1))) continue;
         mid = mid.substr(0, dot);
       }
+    } else if (s.tail == Tail::kSuffix) {  // NNN_<suffix>: letters, digits and underscores
+      const size_t us = mid.find('_');
+      if (us == std::string::npos || us + 1 >= mid.size()) continue;
+      if (mid.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", us + 1) !=
+          std::string::npos)
+        continue;
+      mid = mid.substr(0, us);
     }
     if (AllDigits(mid) && mid.size() <= 6) return std::stoi(mid);
   }

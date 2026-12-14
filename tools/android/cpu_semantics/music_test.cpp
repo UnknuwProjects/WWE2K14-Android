@@ -1,4 +1,4 @@
-// Lane 286 (custom music on the phone): src\music_core.h (music id, stop rules, WAV reader, PlayableFor), src\launcher_mobile\music_mods.h
+// Lane 286 (custom music on the phone): src\music_core.h (music id, stop rules, WAV reader), src\launcher_mobile\music_mods.h
 // (the song / theme file rules) and the music arguments in mobile_settings.h GameArgs, on planted folders under out\android\music_test.
 // Host clang, no game, no phone.   pwsh -File tools\android\cpu_semantics\run_music_test.ps1
 #include <cstdint>
@@ -146,24 +146,6 @@ int main() {
     Check("an empty WAV refused", !r.Open((root / "j.wav").string(), err), err);
   }
 
-  // ---- PlayableFor (the seam to the conversion lane)
-  {
-    const fs::path mods = root / "mods";
-    Put(mods / "music" / "new" / "Kingdom.wav", Wav(1, 2, 44100, 16, S16({1, 2, 3, 4})));
-    Put(mods / "music" / "new" / "Remix.mp3", "ID3fake");
-    Put(mods / "music" / "new" / "Bad.wav", "not a wav");
-    Check("a good .wav plays as it is", mc::PlayableForUncached(mods / "music" / "new" / "Kingdom.wav", mods) == mods / "music" / "new" / "Kingdom.wav");
-    Check("an mp3 with no cached copy: not playable", mc::PlayableForUncached(mods / "music" / "new" / "Remix.mp3", mods).empty());
-    Put(mods / "music" / "cache" / "Remix.mp3.wav", Wav(1, 2, 44100, 16, S16({1, 2, 3, 4})));
-    Check("  ... with music/cache/Remix.mp3.wav: plays that", mc::PlayableForUncached(mods / "music" / "new" / "Remix.mp3", mods) == mods / "music" / "cache" / "Remix.mp3.wav");
-    Check("a broken .wav with no cache: not playable", mc::PlayableForUncached(mods / "music" / "new" / "Bad.wav", mods).empty());
-    bool miss = false;
-    mc::PlayableFor(mods / "music" / "new" / "Bad.wav", mods, &miss);
-    Check("first miss reported once", miss);
-    mc::PlayableFor(mods / "music" / "new" / "Bad.wav", mods, &miss);
-    Check("  second ask (memo) not reported again", !miss);
-  }
-
   // ---- the launcher's file rules
   {
     const fs::path mods = root / "lmods";
@@ -182,7 +164,6 @@ int main() {
     Check("  the id stays with a gone file (present = false)", v.size() == 3 && !v[1].present && v[1].id == 6002 && mm::CountPresent(v) == 2);
     Check("remove refuses a path", !mm::RemoveNewSong(mods, "../x").empty());
     Check("no theme yet", !mm::HasAnyTheme(mods) && mm::ThemeFor(mods, 343).empty());
-    Put(mods / "music" / "cache" / "alpha_song.ogg.wav", "wavdata");
     Check("give a song to wrestler 343", mm::AssignTheme(mods, 343, mods / "music" / "new" / "alpha_song.ogg").empty());
     Check("  343.ogg exists, a theme is found", fs::exists(mods / "music" / "343.ogg") && mm::HasAnyTheme(mods) && !mm::ThemeFor(mods, 343).empty());
     // (lane 297: the converted copies live in <mods>/music/.cache, keyed by content by the importer: the launcher no longer copies them)

@@ -118,7 +118,7 @@ public class LauncherActivity extends SDLActivity {
         }
         writeLastGameExit();  // Session 73: before the native launcher starts (it reads the file at its start)
         writeLastLauncherExit();  // Session 95 (LADDER): the launcher's own process
-        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into 0/WWE2K14 once, before the move resume below
+        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into the one root once, before the move resume below
         if (savedInstanceState != null) {  // Session 95 (LADDER)
             pendingDir = savedInstanceState.getString("pendingDir");
             String st = savedInstanceState.getString("pendingStem");
@@ -744,7 +744,7 @@ public class LauncherActivity extends SDLActivity {
         runOnUiThread(() -> {
             if ("default".equals(how)) {
                 // "USE GAME FOLDER": the game folder is the home now, so the move goes there when it is
-                // known; 0/WWE2K14 only while no game files are picked yet.
+                // known; 0/WWE 2K14 only while no game files are picked yet.
                 File game = UserFolder.gameDir(this);
                 withAccess(game != null ? game : UserFolder.defaultDir());
                 return;
@@ -996,7 +996,7 @@ public class LauncherActivity extends SDLActivity {
     }
 
     // Session 81 (Jarrod): the launcher installs its own updates. The player presses UPDATE NOW; the APK is downloaded
-    // to 0/WWE2K14/update/, checked against GitHub's SHA-256 and then handed to Android's own
+    // to <root>/update/, checked against GitHub's SHA-256 and then handed to Android's own
     // installer (one tap on its "Update this app?" screen; the first time the player also allows installs from this
     // app). Updates only install over the same signing key. Any failure is an EV_UPDATE_DOWNLOADED with the reason.
     private static final String UPDATE_PREFIX = "https://github.com/UnknuwProjects/WWE2K14-Android/releases/download/";

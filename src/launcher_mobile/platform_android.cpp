@@ -81,26 +81,34 @@ int g_game_fd = -1;  // the launcher's own read of the picked game file
 }  // namespace
 
 void Init(int, char**) {
-  Java j;
-  if (j) {
-    if (jmethodID m = j.Method("jFilesDir", "()Ljava/lang/String;")) {
-      jstring s = static_cast<jstring>(j.env->CallObjectMethod(j.activity, m));
-      g_files = fs::u8path(j.Utf8(s));
-      if (s) j.env->DeleteLocalRef(s);
-    }
-  }
-  // No answer from Java (the source of truth for the files folder): the environment's override when set, else the
-  // WWE 2K14 folder on shared storage as a last resort.
-  if (g_files.empty()) {
-    if (const char* d = std::getenv("WWE2K14_FILES_DIR"); d && *d) g_files = fs::u8path(d);
-    else g_files = fs::u8path("/storage/emulated/0/WWE2K14");
-  }
+  FilesDir();  // asked once here, and again after a folder change (ReloadUserFolder)
 #ifdef WWE2K14_VERSION
   g_version = WWE2K14_VERSION;
 #endif
 }
 
-fs::path FilesDir() { return g_files; }
+// The one canonical root, as Java decides it (LauncherActivity.jFilesDir -> UserFolder.homeDir: the game
+// folder, a picked folder, or 0/WWE 2K14 with a space while no game folder is known). Asked fresh on every
+// call, so a folder change in this session is followed instead of writing on in the old root. No answer
+// from Java: the last root Java named, else the environment's override, else the spaced default folder.
+// The no-space 0/WWE2K14 folder is legacy only and is never a fallback: an old fallback there revived it
+// as a second home holding settings and logs the normal path never read.
+fs::path FilesDir() {
+  Java j;
+  if (j) {
+    if (jmethodID m = j.Method("jFilesDir", "()Ljava/lang/String;")) {
+      jstring s = static_cast<jstring>(j.env->CallObjectMethod(j.activity, m));
+      std::string d = j.Utf8(s);
+      if (s) j.env->DeleteLocalRef(s);
+      if (!d.empty()) g_files = fs::u8path(d);
+    }
+  }
+  if (g_files.empty()) {
+    if (const char* d = std::getenv("WWE2K14_FILES_DIR"); d && *d) g_files = fs::u8path(d);
+    else g_files = fs::u8path("/storage/emulated/0/WWE 2K14");
+  }
+  return g_files;
+}
 
 // The logs folder, logs/ under the data root: LauncherActivity.jLogsDir (UserFolder.java decides it, from the
 // same place as the data root), else the env the game is told, else logs/ under the files folder.
@@ -118,7 +126,9 @@ fs::path LogsDir() {
   return FilesDir() / "logs";
 }
 
-// The old logs home, 0/WWE2K14/logs, from before the storage revert: the sweep's source (logs_sweep.h).
+// The old logs home, 0/WWE2K14/logs (no space, legacy), from before the storage revert: the sweep's
+// source only (logs_sweep.h), never written to. UserFolder.java's fold empties the folder itself; this
+// sweep is the second net for game logs the fold could not move.
 fs::path LegacyLogsDir() { return fs::u8path("/storage/emulated/0/WWE2K14/logs"); }
 
 // S113 ANDSTORE: LauncherActivity.jUserFolder (state, root, saves, offered: UserFolder.java decides) and jChangeUserFolder.
@@ -139,8 +149,10 @@ UserFolder GetUserFolder() {
       if (s) j.env->DeleteLocalRef(s);
     }
   j.env->DeleteLocalRef(a);
-  if (!v[0].empty() && !v[1].empty() && !v[2].empty())
+  if (!v[0].empty() && !v[1].empty() && !v[2].empty()) {
     u.state = v[0], u.root = fs::u8path(v[1]), u.saves = fs::u8path(v[2]), u.offered = v[3];
+    g_files = u.root;  // one root: FilesDir and the user folder are the same folder, never two homes
+  }
   return u;
 }
 void ChangeUserFolder(const std::string& how) { Java().CallStr("jChangeUserFolder", how); }

@@ -155,8 +155,12 @@ constexpr uint32_t kSmartMenuPtr = 0x8392945C;
 // The graphics settings: what this run is doing, what the file says, startup apply.
 // ---------------------------------------------------------------------------------------------------------------
 inline std::filesystem::path SettingsFile() {
-  const std::string f = REXCVAR_GET(wwe2k14_settings_file);
-  return f.empty() ? gfxs::DefaultSettingsPath() : std::filesystem::path(f);
+  // The one settings file each platform has: the flag when given, else launcher_settings.json in the
+  // player's folder on the phone (WWE2K14_FILES_DIR, the file the phone launcher and the in-game panel
+  // own), else %APPDATA%\wwe2k14-launcher\settings.json on a PC. DefaultSettingsPath alone would land
+  // the GRAPHICS menu's and the RAMP CAMERA row's writes in a second, PC-named settings file inside
+  // the player's folder on the phone, split from every other setting.
+  return gfxs::LauncherSettingsPath(REXCVAR_GET(wwe2k14_settings_file));
 }
 
 inline bool FlagIsTrue(const char* name) {

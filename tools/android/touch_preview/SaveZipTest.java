@@ -1,5 +1,6 @@
 // Session 71: checks android/java/.../SaveZip.java on the PC with a made-up save folder (no game data): export leaves
-// cache/ out, import replaces the save and keeps the old one as <save>.before_import, a bad .zip leaves the save alone.
+// cache/ out, import replaces the save and keeps the old one as <save>.before_import (the newest two of that kind,
+// journaled in save_backups.txt), a bad .zip leaves the save alone.
 //   java SaveZipTest WORK_DIR   (tools/android/touch_preview.ps1 -SaveZip runs it)
 import com.unknuw.wwe2k14.unofficial.SaveZip;
 
@@ -46,6 +47,22 @@ public class SaveZipTest {
         check("import: the exported save is back", read(new File(save, "profile/save.dat")).equals("old save"));
         check("import: the replaced save is kept", read(new File(work, "wwe2k14.before_import/profile/save.dat")).equals("newer save"));
         check("import: the cache moves back with the game", new File(save, "cache/pipelines.bin").isFile());
+        check("import: the backup is journaled", read(new File(work, "save_backups.txt")).contains("kept wwe2k14.before_import"));
+
+        // S170 backup rule: the next import keeps two (the previous backup becomes _old), and a third
+        // removes only the oldest of the same kind, journaled - never silently, never at start-up.
+        write(new File(save, "profile/save.dat"), "third save");
+        SaveZip.importTo(new ByteArrayInputStream(zip.toByteArray()), save);
+        check("second import: the replaced save is kept", read(new File(work, "wwe2k14.before_import/profile/save.dat")).equals("third save"));
+        check("second import: the first backup is the older one", read(new File(work, "wwe2k14.before_import_old/profile/save.dat")).equals("newer save"));
+        write(new File(save, "profile/save.dat"), "fourth save");
+        SaveZip.importTo(new ByteArrayInputStream(zip.toByteArray()), save);
+        check("third import: two backups, the oldest rotated out",
+                read(new File(work, "wwe2k14.before_import/profile/save.dat")).equals("fourth save")
+                        && read(new File(work, "wwe2k14.before_import_old/profile/save.dat")).equals("third save"));
+        String journal = read(new File(work, "save_backups.txt"));
+        check("third import: the removal is journaled", journal.contains("removed oldest wwe2k14.before_import_old")
+                && journal.contains("kept as older wwe2k14.before_import_old"));
 
         ByteArrayOutputStream bad = new ByteArrayOutputStream();
         try (ZipOutputStream z = new ZipOutputStream(bad)) {

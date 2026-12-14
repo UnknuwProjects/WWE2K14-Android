@@ -267,7 +267,7 @@ public class ViewerActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into 0/WWE2K14 once, before anything reads it
+        UserFolder.migrateIfNeeded(this);  // the storage move: old installs are folded into the one root once, before anything reads it
         // The WWE 2K14 folder for the native side (platform.h LocalDataDir: logs/viewer.log, the tron stills, saved camera paths).
         try {
             Os.setenv("WWE2K14_FILES_DIR", filesDir().getAbsolutePath(), true);

@@ -11,14 +11,10 @@
 #pragma once
 
 #include <algorithm>
-#include <cctype>
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <map>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -161,55 +157,14 @@ class WavReader {
   std::vector<uint8_t> raw_;
 };
 
-// ---------------------------------------------------------------- what the Android player can play
-// THE SEAM to the conversion lane (283): given the song the game / launcher knows (a file under <mods>\music\), the file the
-// player actually plays, or empty when there is none yet. Today: a .wav that parses as PCM / float WAV plays as it is; any other
-// song plays from <mods>\music\cache\<file name>.wav (so "Kingdom.mp3" -> cache\Kingdom.mp3.wav) once something has written it.
-// When 283's cache format is decided, this function (and WavReader) are the only things to change.
+// ---------------------------------------------------------------- path text
+// A path as UTF-8 text for the players and the WAV reader. The converted copies the Android
+// player plays live in <mods>/music/.cache, found through audio_import's lookup (music_slots.h);
+// the old <mods>/music/cache seam that used to sit here had no caller left and was removed in
+// S170 so the dead folder name cannot come back.
 inline std::string PathUtf8(const std::filesystem::path& p) {
   const auto u = p.u8string();
   return std::string(u.begin(), u.end());
-}
-inline std::filesystem::path CachedWavFor(const std::filesystem::path& src, const std::filesystem::path& mods_dir) {
-  return mods_dir / "music" / "cache" / std::filesystem::u8path(PathUtf8(src.filename()) + ".wav");
-}
-inline bool IsPlayableWav(const std::filesystem::path& p) {
-  std::error_code ec;
-  if (!std::filesystem::is_regular_file(p, ec)) return false;
-  WavReader r;
-  std::string why;
-  return r.Open(PathUtf8(p), why);
-}
-inline std::filesystem::path PlayableForUncached(const std::filesystem::path& src, const std::filesystem::path& mods_dir) {
-  std::string ext = PathUtf8(src.extension());
-  for (auto& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
-  if (ext == ".wav" && IsPlayableWav(src)) return src;
-  const auto cached = CachedWavFor(src, mods_dir);
-  if (IsPlayableWav(cached)) return cached;
-  return {};
-}
-// The hook asks every poll (each frame): the answer for a file is kept for 2 s. `fresh_miss` is set when this call found the file
-// not playable for the first time since it last was (so the caller logs "not converted yet" once, not 60 times a second).
-inline std::filesystem::path PlayableFor(const std::filesystem::path& src, const std::filesystem::path& mods_dir,
-                                         bool* fresh_miss = nullptr) {
-  struct Entry {
-    std::filesystem::path result;
-    std::chrono::steady_clock::time_point at;
-    bool known = false;
-  };
-  static std::mutex m;
-  static std::map<std::string, Entry> memo;
-  const std::string key = PathUtf8(src);
-  std::lock_guard lock(m);
-  const auto now = std::chrono::steady_clock::now();
-  Entry& e = memo[key];
-  if (fresh_miss) *fresh_miss = false;
-  if (!e.known || now - e.at > std::chrono::seconds(2)) {
-    const bool had_or_new = !e.known || !e.result.empty();
-    e.result = PlayableForUncached(src, mods_dir), e.at = now, e.known = true;
-    if (fresh_miss) *fresh_miss = e.result.empty() && had_or_new;
-  }
-  return e.result;
 }
 
 }  // namespace wwe2k14::music_core

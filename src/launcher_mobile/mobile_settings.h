@@ -115,6 +115,8 @@ struct Settings {
   bool superstars = false;  // Session 98: USE MY SUPERSTARS (the Superstar Importer's pack in <files>/mods/superstars; the PC launcher's key)
   bool music = false;       // Lane 286: USE MY MUSIC (songs and themes in <files>/mods/music; the PC launcher's USE MY VIDEOS switch also carries music)
   bool permanent_blood = false;  // S111: PERMANENT BLOOD, a mod (the PC launcher's key and flag, launcher_core.h): the floor splats stay all scene
+  bool ramp_camera = false;      // S111: RAMP CAMERA (the PC launcher's key, launcher_core.h): no row here; the pause menu's
+                                 // VISUAL PRESENTATION row writes it into this file, so it is kept and passed on, never dropped
   int logo_slots = launcher::kLogoSlotsMax;  // S113 LOGOSLOTS-F: the Create-a-Logo slot count every start takes (100, no choice shown; the PC's key and rule, launcher_core.h Settings)
   std::string dlc_off;     // switched-off pack ids, "3,5"
   // Session 85 (Jarrod: "same work let's get it into android"): as the PC launcher's SHADOWS, CROWD DENSITY and DEPTH OF
@@ -251,6 +253,7 @@ inline Settings LoadSettings(const fs::path& p) {
     Get(j, "superstars", s.superstars);  // Session 98
     Get(j, "music", s.music);  // Lane 286
     Get(j, "permanent_blood", s.permanent_blood);  // S111 (the PC launcher's key)
+    Get(j, "ramp_camera", s.ramp_camera);          // S111 (written by the pause menu's row; kept across saves)
     Get(j, "logo_slots", s.logo_slots);  // S113 LOGOSLOTS-F (a missing key = 100)
     Get(j, "touch_mode", s.touch_mode), Get(j, "touch_size", s.touch_size);
     Get(j, "touch_opacity", s.touch_opacity), Get(j, "touch_vibrate", s.touch_vibrate);
@@ -366,6 +369,7 @@ inline bool SaveSettings(const fs::path& p, const Settings& s) {
                             {"superstars", s.superstars},
                             {"music", s.music},
                             {"permanent_blood", s.permanent_blood},
+                            {"ramp_camera", s.ramp_camera},
                             {"logo_slots", s.logo_slots},
                             {"touch_mode", s.touch_mode},       {"touch_size", s.touch_size},
                             {"touch_opacity", s.touch_opacity}, {"touch_vibrate", s.touch_vibrate},
@@ -594,6 +598,7 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
     if (c.music_themes) f.push_back("--wwe2k14_entrance_music=true");
   }
   if (s.permanent_blood) f.push_back("--wwe2k14_mods_permanent_blood=true");  // S111: a mod (off: not sent, the game's default is off), as launcher_core.h
+  f.push_back(std::string("--wwe2k14_ramp_camera=") + (s.ramp_camera ? "true" : "false"));  // S111: explicit both ways, as launcher_core.h
   if (!s.menu_touch) f.push_back("--wwe2k14_menu_touch=false");  // S114 PADVIS: MENU TOUCH off (on: not sent, the game's default is on)
   f.push_back(launcher::LogoSlotsFlag(s.logo_slots));  // S113 LOGOSLOTS-F: always the explicit count (launcher_core.h DlcFlags)
   if (c.wm30 >= 0) {

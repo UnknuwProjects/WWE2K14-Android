@@ -42,7 +42,8 @@ static void CheckNames(const char* name, const fs::path& dir, const std::set<std
   }
   Check(name, got == want);
 }
-// One planted session: the log, a rotated part, both tables and the flight dump.
+// One planted session: the log, a rotated part, both tables, the flight dump and the probe
+// files a session can leave (S170: they rotate with the session).
 static void Session(const fs::path& logs, int n) {
   char num[8];
   std::snprintf(num, sizeof num, "%03d", n);
@@ -51,6 +52,14 @@ static void Session(const fs::path& logs, int n) {
   Put(logs / ("frames_" + std::string(num) + ".csv"), "frames");
   Put(logs / ("mem_" + std::string(num) + ".csv"), "mem");
   Put(logs / ("flight_" + std::string(num) + ".txt"), "flight");
+  Put(logs / ("timeline_" + std::string(num) + ".csv"), "timeline");
+  Put(logs / ("anatomy_" + std::string(num) + "_3.csv"), "anatomy");
+  Put(logs / ("barrier_" + std::string(num) + ".csv"), "barrier");
+  Put(logs / ("perf_report_" + std::string(num) + ".txt"), "perf");
+  Put(logs / ("stacks_" + std::string(num) + ".txt"), "stacks");
+  Put(logs / ("events_" + std::string(num) + ".jsonl"), "events");
+  Put(logs / ("scenario_" + std::string(num) + "_01_MENU_M.bin"), "scenario");
+  Put(logs / ("snap_" + std::string(num) + "_menu_D.bin"), "snap");
 }
 
 int main() {
@@ -68,7 +77,9 @@ int main() {
     Put(logs / ("crash_" + std::string(num) + "_frames_" + num + ".csv"), "crash frames");
   }
   for (const char* other : {"startup.txt", "launcher.log", "run_history.txt", "touch_editor.txt",
-                            "last_game_exit.txt", "touch_layout.txt", "launcher_settings.json"})
+                            "last_game_exit.txt", "touch_layout.txt", "launcher_settings.json",
+                            // Probe-shaped names that are not session files stay put.
+                            "timeline_diag_arm1.csv", "snap_notes.bin", "events_notes.jsonl"})
     Put(logs / other, "keep");
   fs::create_directories(logs / "share");
   Put(logs / "share" / "wwe2k14_report_083.zip", "zip");
@@ -77,11 +88,17 @@ int main() {
   Check("the fold deletes eight old sessions and the oldest crash", pruned.sessions_deleted == 9);
   CheckNames("the fold leaves current + _prev + three crash + the rest", logs,
              {"wwe2k14_083.log", "wwe2k14_083.1.log", "frames_083.csv", "mem_083.csv", "flight_083.txt",
+              "timeline_083.csv", "anatomy_083_3.csv", "barrier_083.csv", "perf_report_083.txt",
+              "stacks_083.txt", "events_083.jsonl", "scenario_083_01_MENU_M.bin", "snap_083_menu_D.bin",
               "wwe2k14_082_prev.log", "wwe2k14_082.1_prev.log", "frames_082_prev.csv", "mem_082_prev.csv",
-              "flight_082_prev.txt", "crash_061_wwe2k14_061.log", "crash_061_frames_061.csv",
+              "flight_082_prev.txt", "timeline_082_prev.csv", "anatomy_082_3_prev.csv",
+              "barrier_082_prev.csv", "perf_report_082_prev.txt", "stacks_082_prev.txt",
+              "events_082_prev.jsonl", "scenario_082_01_MENU_M_prev.bin", "snap_082_menu_D_prev.bin",
+              "crash_061_wwe2k14_061.log", "crash_061_frames_061.csv",
               "crash_062_wwe2k14_062.log", "crash_062_frames_062.csv", "crash_063_wwe2k14_063.log",
               "crash_063_frames_063.csv", "startup.txt", "launcher.log", "run_history.txt", "touch_editor.txt",
-              "last_game_exit.txt", "touch_layout.txt", "launcher_settings.json", "share"});
+              "last_game_exit.txt", "touch_layout.txt", "launcher_settings.json",
+              "timeline_diag_arm1.csv", "snap_notes.bin", "events_notes.jsonl", "share"});
   Check("the share zip inside share/ is untouched", fs::exists(logs / "share" / "wwe2k14_report_083.zip"));
 
   // 2. A clean new session: the current steps down to _prev and the old _prev goes.
@@ -101,6 +118,8 @@ int main() {
   Check("the crash session carries its tables", fs::exists(logs / "crash_001_wwe2k14_001.log") &&
                                                     fs::exists(logs / "crash_001_frames_001.csv") &&
                                                     fs::exists(logs / "crash_001_mem_001.csv"));
+  Check("the crash session carries its probe files", fs::exists(logs / "crash_001_timeline_001.csv") &&
+                                                         fs::exists(logs / "crash_001_scenario_001_01_MENU_M.bin"));
   Check("_prev survives a crash rotation", fs::exists(logs / "wwe2k14_083_prev.log"));
   Check("the crash cap drops the oldest crash session", !fs::exists(logs / "crash_061_wwe2k14_061.log") &&
                                                             fs::exists(logs / "crash_062_wwe2k14_062.log"));
@@ -115,6 +134,7 @@ int main() {
   Session(logs, 2);
   const Result pre = RotateForNewSession(logs, End::kNotAPlayer);
   Check("a precompile session is deleted, not demoted", pre.demoted == 0 && !fs::exists(logs / "wwe2k14_002.log") &&
+                                                            !fs::exists(logs / "timeline_002.csv") &&
                                                             fs::exists(logs / "wwe2k14_083_prev.log"));
   Session(logs, 3);
   const Result unknown = RotateForNewSession(logs, End::kUnknown);
