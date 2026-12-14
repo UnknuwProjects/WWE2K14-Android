@@ -604,6 +604,174 @@ int main() {
   Check(s157.StrikeEvaluatorAnnounce(StrikeEvaluator::k523B).empty(),
         "the evaluator announces do not repeat after the boundary (per process)");
 
+  // Session 164 (the narrow strike force): only the exact strike-routing shape flips — the
+  // validity caller, b=0 c=0, result 0, a human, d CPU, no referee role on either side, AUTO
+  // REVERSE on, kill switch on, CPU PASSIVE off. Each check below breaks one condition.
+  StrikeValidityForceInputs s164;
+  s164.lr = kValiditySite;
+  s164.b = 0;
+  s164.c = 0;
+  s164.result = 0;
+  s164.com_a = 0;
+  s164.com_d = 1;
+  s164.role_a = 0;
+  s164.role_d = 0;
+  s164.auto_reverse = true;
+  s164.kill_switch = true;
+  s164.cpu_passive = false;
+  Check(StrikeValidityForce(s164), "the full strike-routing shape flips (S164)");
+  StrikeValidityForceInputs bad = s164;
+  bad.b = 1;
+  Check(!StrikeValidityForce(bad), "b=1 does not flip (grapple shape, S164)");
+  bad = s164;
+  bad.c = 1;
+  Check(!StrikeValidityForce(bad), "c=1 does not flip (S164)");
+  bad = s164;
+  bad.com_a = 1;
+  Check(!StrikeValidityForce(bad), "a CPU does not flip (S164)");
+  bad = s164;
+  bad.com_a = 0xFFFFFFFFu;
+  Check(!StrikeValidityForce(bad), "an unreadable a does not flip (S164)");
+  bad = s164;
+  bad.com_d = 0;
+  Check(!StrikeValidityForce(bad), "d human does not flip (S164)");
+  bad = s164;
+  bad.com_d = 0xFFFFFFFFu;
+  Check(!StrikeValidityForce(bad), "an unreadable d does not flip (S164)");
+  bad = s164;
+  bad.auto_reverse = false;
+  Check(!StrikeValidityForce(bad), "AUTO REVERSE off does not flip (S164)");
+  bad = s164;
+  bad.kill_switch = false;
+  Check(!StrikeValidityForce(bad), "kill switch off does not flip (S164)");
+  bad = s164;
+  bad.cpu_passive = true;
+  Check(!StrikeValidityForce(bad), "CPU PASSIVE on does not flip (its slots read as human, S164)");
+  bad = s164;
+  bad.lr = kHandlerSite;
+  Check(!StrikeValidityForce(bad), "another caller does not flip (S164)");
+  bad = s164;
+  bad.result = 1;
+  Check(!StrikeValidityForce(bad), "a natural 1 is not flipped (S164)");
+  for (uint32_t role : {4u, 5u, 6u, 10u}) {
+    bad = s164;
+    bad.role_a = role;
+    Check(!StrikeValidityForce(bad), "a referee role on a does not flip (S164)");
+    bad = s164;
+    bad.role_d = role;
+    Check(!StrikeValidityForce(bad), "a referee role on d does not flip (S164)");
+  }
+  Check(IsRefereeRole(4) && IsRefereeRole(5) && IsRefereeRole(6) && IsRefereeRole(10) && !IsRefereeRole(0) &&
+            !IsRefereeRole(1) && kCharRoleOff == 3720,
+        "the referee roles are 4/5/6/10 at char+3720 (S164)");
+  Check(StrikeValidityForcedText(0x456BAF10u, 560, 0x45577810u, 40111, 2695) ==
+            "auto reverse strike forced: a=0x456BAF10 (human) reverses d=0x45577810 a_move=560 d_move=40111 "
+            "clock 2695",
+        "the strike forced line (both chars, both moves, clock, S164)");
+  ProbeSession s164s;
+  s164s.CheckBoundary(9000);
+  s164s.ValidityCall(0, 0, 0, 0x456BAF10u, 0x45577810u, 1, 9010);
+  Check(!Has(s164s.Summary(), "strike-forced"), "no strike-forced segment before any force (S164)");
+  s164s.StrikeValidityForcedNote();
+  s164s.StrikeValidityForcedNote();
+  Check(s164s.strike_validity_forced() == 2 && Has(s164s.Summary(), "strike-forced 2"),
+        "the summary counts the strike forces (S164)");
+  const std::string s164summary = s164s.CheckBoundary(50);  // a smaller clock is a new match
+  Check(Has(s164summary, "strike-forced 2") && s164s.strike_validity_forced() == 0,
+        "the boundary flushes the strike-forced counter and resets it (S164)");
+
+
+  // Session 164 (the grapple-freeze watchdog): arm on grapple/skip, dump once per silent
+  // episode over ten seconds while the clock advances, recover on the next activity, throttle
+  // identical post-skip lines, and never fire unarmed, in a pause (clock stopped), or across a
+  // match boundary. Times are wall milliseconds fed by hand; clocks are match-clock frames.
+  Check(kFreezeSilenceMs == 10000 && kFreezeClockAdvance == 300 && kFreezeSkipThrottleMs == 2000 &&
+            kGrappleMove == 100,
+        "the freeze-watch thresholds (10 s silence, 300 clock frames, 2 s skip throttle, grapple move 100)");
+  Check(Has(FreezeAnnounceText(), "S164") && Has(FreezeAnnounceText(), "log-only"),
+        "the freeze-watch announce names the round and the log-only rule");
+  ProbeSession s164f;
+  Check(Has(s164f.FreezeAnnounce(), "freeze-watch probe on") && s164f.FreezeAnnounce().empty(),
+        "the freeze-watch announce fires once");
+  const FreezeCheats fcheats{true, false, false, false, true};
+  const FreezeCharState fa{0x45577710u, 100, 0x11u, 0x22u, 0x33u};
+  const FreezeCharState fb{0x456BAF10u, 40700, 0x44u, 0x55u, 0x66u};
+  // Unarmed silence never dumps, however long and however far the clock runs.
+  s164f.FreezeNoteMove(1000, 1000, "825370C8", 822, 0x456BAF10u, 0x45577710u, 0x82500000u);
+  Check(!s164f.freeze_armed() && s164f.FreezeTick(30000, 3000, fcheats, fa, fb).empty() &&
+            s164f.freeze_episodes() == 0,
+        "an unarmed watchdog stays silent through a long gap");
+  // The session-075 shape: grapple pair, grapple move, pair-block skip 444/772, then silence.
+  s164f.FreezeNotePair(31000, 3100, 0x45577710u, 0x456BAF10u, 323, 772, 0x826BE000u, false, false, 0);
+  Check(s164f.freeze_armed(), "the 323/772 grapple pair arms the watchdog");
+  s164f.FreezeNoteMove(31500, 3130, "825370C8", 100, 0x45577710u, 0x456BAF10u, 0x82500004u);
+  Check(s164f.FreezeNotePair(32000, 3160, 0x45577710u, 0x456BAF10u, 444, 772, 0x824F08B8u, true, true, 1).empty(),
+        "the pair-block skip is activity, not a recovery");
+  const std::string post_skip = s164f.FreezePostSkip(32000, 3160, 1, 0x824F08B8u, fa, fb);
+  Check(post_skip == "freeze-watch post-skip state: moves 444/772 com_a=1 caller 0x824F08B8 clk=3160 "
+                     "a=0x45577710 a_move=100 a4c4=0x00000011 a164=0x00000022 a3a4=0x00000033 "
+                     "b=0x456BAF10 b_move=40700 b4c4=0x00000044 b164=0x00000055 b3a4=0x00000066 suppressed=0",
+        "the post-skip state line carries both chars and their state words");
+  // An identical skip inside the throttle window is suppressed and counted; the next logged
+  // line carries the count. A different pair always logs.
+  s164f.FreezeNotePair(32500, 3190, 0x45577710u, 0x456BAF10u, 444, 772, 0x824F08B8u, true, true, 1);
+  Check(s164f.FreezePostSkip(32500, 3190, 1, 0x824F08B8u, fa, fb).empty() &&
+            s164f.freeze_skip_suppressed() == 1,
+        "an identical post-skip line inside 2 s is throttled and counted");
+  s164f.FreezeNotePair(33000, 3220, 0x45577710u, 0x456BAF10u, 595, 772, 0x8268C000u, true, true, 1);
+  Check(Has(s164f.FreezePostSkip(33000, 3220, 1, 0x8268C000u, fa, fb), "moves 595/772") &&
+            Has(s164f.FreezePostSkip(36000, 3400, 1, 0x8268C000u, fa, fb), "suppressed=0"),
+        "a different skipped pair logs at once, and the same pair logs again after the throttle");
+  // Silence at exactly ten seconds is not over ten seconds; one millisecond more, with the
+  // clock advanced and still moving, dumps once — and only once per episode.
+  Check(s164f.FreezeTick(43000, 3820, fcheats, fa, fb).empty(), "exactly 10 s of silence does not dump yet");
+  const std::string dump = s164f.FreezeTick(43001, 3821, fcheats, fa, fb);
+  Check(Has(dump, "freeze-watch dump: episode 1 silence_ms=10001 clk=3821 clock_advance=601") &&
+            Has(dump, "last_move=100 by 825370C8 char=0x45577710 target=0x456BAF10") &&
+            Has(dump, "last_pair=595/772 a=0x45577710 b=0x456BAF10") && Has(dump, "skipped=1") &&
+            Has(dump, "last_skip=595/772") && Has(dump, "com_a=1") &&
+            Has(dump, "cheats finisher=1 signature=0 passive=0 omg=0 auto_reverse=1") &&
+            Has(dump, "a_move=100") && Has(dump, "b_move=40700"),
+        "the dump names the episode, the last move/pair/skip, the cheats and both chars' state");
+  Check(s164f.FreezeTick(50000, 4200, fcheats, fa, fb).empty() && s164f.freeze_episodes() == 1,
+        "one dump per silent episode, however long it runs");
+  // Activity resumes: one recovered line with the full silence, then a fresh episode can dump.
+  const std::string recovered =
+      s164f.FreezeNoteMove(52000, 4300, "825370C8", 101, 0x456BAF10u, 0x45577710u, 0x82500008u);
+  Check(recovered == "freeze-watch recovered: episode 1 silence_ms=19000 clk=4300 by move 101" &&
+            s164f.freeze_recovered() == 1,
+        "the next move closes the episode with one recovered line");
+  Check(Has(s164f.FreezeTick(62001, 4901, fcheats, fa, fb), "episode 2"),
+        "a second silent episode dumps again, numbered");
+  // A pause cannot fire it: the clock stops advancing, so however long the wall silence, the
+  // clock-freshness gate holds. (The tick keeps being fed the stopped clock, as on the phone.)
+  ProbeSession s164p;
+  s164p.FreezeNotePair(1000, 1000, 0x45577710u, 0x456BAF10u, 444, 772, 0x824F08B8u, true, true, 1);
+  s164p.FreezeTick(2000, 1600, fcheats, fa, fb);   // clock advanced, then the pause menu opens
+  s164p.FreezeTick(12000, 1600, fcheats, fa, fb);  // eleven seconds of wall time, clock stopped
+  Check(s164p.FreezeTick(30000, 1600, fcheats, fa, fb).empty() && s164p.freeze_episodes() == 0,
+        "a stopped match clock (pause) never dumps, however long the wall silence");
+  // Nor can a clock that barely advanced: ten wall seconds at a crawl is not a running match.
+  ProbeSession s164c;
+  s164c.FreezeNoteMove(1000, 1000, "825370C8", 100, 0x45577710u, 0x456BAF10u, 0x82500004u);
+  Check(s164c.freeze_armed() && s164c.FreezeTick(12000, 1100, fcheats, fa, fb).empty(),
+        "move 100 arms the watchdog, but under 300 clock frames of advance does not dump");
+  // The boundary: the summary carries the episode count, the counters reset, the announce does
+  // not repeat, and a rewound clock closes an open episode without a recovered line.
+  Check(Has(s164f.Summary(), "freeze-watch episodes 2 recovered 1 skip-state-suppressed 1"),
+        "the match summary counts the freeze-watch episodes, recoveries and suppressed lines");
+  s164f.CheckBoundary(4901);  // a handler call in the same match records the clock for the boundary
+  const std::string s164fsummary = s164f.CheckBoundary(50);
+  Check(Has(s164fsummary, "freeze-watch episodes 2") && s164f.freeze_episodes() == 0 && !s164f.freeze_armed() &&
+            s164f.FreezeAnnounce().empty(),
+        "the boundary flushes the freeze-watch counters, disarms, and keeps the announce per-process");
+  ProbeSession s164b;
+  s164b.FreezeNotePair(1000, 5000, 0x45577710u, 0x456BAF10u, 595, 772, 0x8268C000u, true, true, 1);
+  Check(Has(s164b.FreezeTick(11001, 5601, fcheats, fa, fb), "episode 1"), "the pre-restart episode dumps");
+  Check(s164b.FreezeNoteMove(12000, 60, "825370C8", 101, 0x456BAF10u, 0x45577710u, 0x82500008u).empty() &&
+            s164b.freeze_recovered() == 0 && !s164b.freeze_armed(),
+        "a rewound clock (match restart) closes the episode silently and disarms");
+
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;
 }

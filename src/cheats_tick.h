@@ -67,6 +67,10 @@ inline void Tick(PPCContext& ctx, uint8_t* base) {
   // runs, before the idle early-return below, so the probe logs with every cheat off. Log-only:
   // it reads the slot table and the SREF components and writes nothing (src/breakpoint_probe.h).
   breakpoint_probe::TickSample(ctx, base);
+  // Session 164 (the grapple-freeze watchdog): drive the silent-move watchdog once a frame,
+  // before the idle early-return below, so it runs with every cheat off. Log-only: it reads
+  // the match clock and both wrestlers' state words and writes nothing (src/reversal_probe.h).
+  reversal_probe::FreezeTick(ctx, base);
   if (!AnyOn() && !g_runtime.passive_applied && !g_runtime.omg_armed) return;  // idle: nothing to do, nothing to give back
   situation::GameEnv env(ctx, base);
   Tick(env, situation::g_state, ReadFlags(), g_runtime, replay::verbs::Playing());

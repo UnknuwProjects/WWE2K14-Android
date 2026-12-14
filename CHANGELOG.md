@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.2-beta.2] - 2026-12-14
+
+### Added
+
+- Strike force, narrow on purpose (Session 164): beta.1 showed what decides a user strike counter — a fresh RT press. Validity let the user through 6 of 6 with a fresh press and refused 21 of 21 without one, and the b=0, c=0 validity shape is the routing gate into the strike evaluators. This beta flips that one result, 0 to 1, only at the validity caller, only b=0 and c=0, only a human defender against a CPU attacker, only with Auto Reverse on, never for referees and never while CPU Passive is on. A kill switch, `--wwe2k14_strike_validity_force=false`, restores beta.1 exactly, and every force is logged with a match counter. This reopens the validity site Session 144 closed, without contradicting it: that closure was about the decider, which never reads validity; what is tested here is the strike routing gate beta.1 found. Efficacy is the open question — a natural validity pass became a counter only a third of the time, so the force may still eat the hit. The phone test is one normal match without pressing RT for strikes; the log decides.
+- Grapple freeze watchdog (Session 164): the wrestler pose freeze has now happened three times — grapple, a skipped CPU counter, then no moves at all while the game, renderer and audio keep running, cured only by restarting the match. A log-only watchdog arms on grapple and pair-skip activity and dumps the last move, pair and skip, the cheats and both wrestlers' state once per episode when moves go silent for over ten seconds while the match clock still runs; pausing does not trigger it. Game behaviour is unchanged.
+
+This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days.
+
 ## [v0.7.2-beta.1] - 2026-12-14
 
 ### Added

@@ -116,6 +116,36 @@ PLANTS = [
     ('validity_burst_summary', r'", validity-zero-predicate-burst "',
      '", validity-zero-predicate-bursts "'),
     ('evaluator_summary', r's \+= "; strike evaluator ";', 's += "; strike evaluators ";'),
+    # Session 164 (the narrow strike force): each guard condition, the referee role set, the
+    # forced line and the summary segment. Breaking any one condition must fail the unit.
+    ('strike_force_caller', r'return IsValiditySite\(in\.lr\) &&', 'return true &&'),
+    ('strike_force_b', r'IsValiditySite\(in\.lr\) && in\.b == 0', 'IsValiditySite(in.lr) && in.b == 1'),
+    ('strike_force_c', r'in\.c == 0 && in\.result == 0', 'in.c == 1 && in.result == 0'),
+    ('strike_force_result', r'in\.result == 0 && in\.com_a == 0', 'in.result == 1 && in.com_a == 0'),
+    ('strike_force_com_a', r'in\.com_a == 0 &&\n', 'in.com_a != 0 &&\n'),
+    ('strike_force_com_d', r'in\.com_d != 0 && in\.com_d != 0xFFFFFFFFu', 'in.com_d == 0 && in.com_d != 0xFFFFFFFFu'),
+    ('strike_force_referee', r'!IsRefereeRole\(in\.role_a\) && !IsRefereeRole\(in\.role_d\)', 'true'),
+    ('strike_force_toggle', r'in\.auto_reverse && in\.kill_switch', '!in.auto_reverse && in.kill_switch'),
+    ('strike_force_kill', r'in\.kill_switch && !in\.cpu_passive', '!in.kill_switch && !in.cpu_passive'),
+    ('strike_force_passive', r'&& !in\.cpu_passive;', '&& in.cpu_passive;'),
+    ('referee_roles', r'role == 4 \|\| role == 5', 'role == 3 || role == 5'),
+    ('strike_forced_text', r'"auto reverse strike forced: a="', '"auto reverse strike forced: b="'),
+    ('strike_forced_summary', r'", strike-forced "', '", strike-force "'),
+    # Session 164 (the grapple-freeze watchdog): the thresholds, the arm pair, the once-per-
+    # episode and clock-freshness gates, and the dump / post-skip / recovered / summary lines.
+    ('freeze_silence', r'kFreezeSilenceMs = 10000;', 'kFreezeSilenceMs = 1000;'),
+    ('freeze_clock_advance', r'kFreezeClockAdvance = 300;', 'kFreezeClockAdvance = 301;'),
+    ('freeze_skip_throttle', r'kFreezeSkipThrottleMs = 2000;', 'kFreezeSkipThrottleMs = 2001;'),
+    ('freeze_grapple_move', r'kGrappleMove = 100;', 'kGrappleMove = 101;'),
+    ('freeze_arm_pair', r'\(move_x == 323 && move_y == 772\)', '(move_x == 324 && move_y == 772)'),
+    ('freeze_episode_once', r'if \(!freeze_armed_ \|\| freeze_episode_open_ \|\| clock == 0\) return "";',
+     'if (!freeze_armed_ || clock == 0) return "";'),
+    ('freeze_clock_fresh', r'\(now_ms - freeze_clock_changed_ms_\) > kFreezeClockFreshMs',
+     '(now_ms - freeze_clock_changed_ms_) < kFreezeClockFreshMs'),
+    ('freeze_dump_text', r'"freeze-watch dump: episode "', '"freeze-watch dumps: episode "'),
+    ('freeze_post_skip_text', r'"freeze-watch post-skip state: moves "', '"freeze-watch post-skip states: moves "'),
+    ('freeze_recovered_text', r'"freeze-watch recovered: episode "', '"freeze-watch recoverd: episode "'),
+    ('freeze_summary', r'"; freeze-watch episodes "', '"; freeze-watch episode "'),
 ]
 
 
@@ -220,11 +250,14 @@ def main():
         # ctx.lr is never assigned.
         # Session 137 (beta.2, the CPU block): two more assignments (ctx.r3.u32 = 0), one per block — the
         # handler block and the counter-site block — each in its guarded block branch (the original said 1,
-        # the reverser is CPU, the toggle is on). Four assignments total, two of each value; a fifth of
-        # either value, or a block outside its guard, fails this check.
-        check(len(re.findall(r'ctx\.r3(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook)) == 4,
-              'exactly four assignments to ctx.r3 in reversal_probe.h (the Session 119 + 120 forces and the two Session 137 blocks)')
-        check(len(re.findall(r'ctx\.r3\.u32 = 1;', hook)) == 2, 'both force assignments are ctx.r3.u32 = 1')
+        # the reverser is CPU, the toggle is on).
+        # Session 164 (the narrow strike force): one more assignment (ctx.r3.u32 = 1) in the validity
+        # branch, guarded by StrikeValidityForce (the exact b=0 c=0 strike-routing shape, host-tested
+        # condition by condition in the unit). Five assignments total, three of value 1 and two of
+        # value 0; a sixth of either value, or a force outside its guard, fails this check.
+        check(len(re.findall(r'ctx\.r3(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook)) == 5,
+              'exactly five assignments to ctx.r3 in reversal_probe.h (the Session 119 + 120 + 164 forces and the two Session 137 blocks)')
+        check(len(re.findall(r'ctx\.r3\.u32 = 1;', hook)) == 3, 'all three force assignments are ctx.r3.u32 = 1')
         check(len(re.findall(r'ctx\.r3\.u32 = 0;', hook)) == 2, 'both block assignments are ctx.r3.u32 = 0')
         check(not re.search(r'ctx\.lr(\.u32|\.u64|\.s32|\.s64)?\s*=(?!=)', hook),
               'the probe never assigns to ctx.lr')
@@ -271,9 +304,9 @@ def main():
               'the tick records each RT edge into the probe session (NoteEdge, same edge condition)')
         # Session 130 (beta.8, the validity-site liveness probe): OnInteractionTest routes the
         # validity site (lr 0x8267D350) through its own branch — the session's ValidityCall
-        # (counters + first-seen + result-0 examples) and the unchanged NONZERO line — and does
-        # NOT flip it. The exactly-two-ctx.r3-assignments check above already proves no third
-        # force exists anywhere in the file; the branch itself only reads and logs.
+        # (counters + first-seen + result-0 examples) and the unchanged NONZERO line. Session 164
+        # adds the one narrow force at the end of the branch (checked below); the probe lines
+        # before it still log the original result.
         check('} else if (IsValiditySite(lr)) {' in hook,
               'OnInteractionTest routes the validity site through its own branch')
         check('s.ValidityCall(b, c, result, a, d, e, clock)' in hook,
@@ -283,7 +316,7 @@ def main():
         # Session 144 (beta.4) + Session 147 (beta.5): the new-site probe (its own test branch + its
         # own gate branch, every hit), the check-B hook (flat sub_8254ABD8, filtered to the decider's
         # two return addresses, log-only), and the pair block for real (OnPairAssign skips the
-        # original for a would-skip counter pair while AUTO REVERSE is on). The exactly-four-ctx.r3
+        # original for a would-skip counter pair while AUTO REVERSE is on). The exactly-five-ctx.r3
         # check above proves the skip needs no context write; the checks below pin the skip guard
         # itself (would-skip decision AND toggle), the skipped log line, and the single original
         # call site sitting after the skip branch. The beta.4 decider-entry hook is dead (session
@@ -320,7 +353,7 @@ def main():
               'OnTailCheck logs the final r28/r29 and the result after the original runs')
         # Session 154 (the strike hunt): three log-only gate probes — the 523 eligibility
         # predicate, its paired value function, and the 444/457 switch caller. Announce and
-        # first-seen before any filter, original always runs, and the exactly-four-ctx.r3 check
+        # first-seen before any filter, original always runs, and the exactly-five-ctx.r3 check
         # above proves no return is flipped in this round.
         check('REX_HOOK_RAW(sub_8256E478) { wwe2k14::reversal_probe::OnStrikePredicate(ctx, base); }' in hook,
               'the strike predicate hook is the flat entry sub_8256E478 (PE 0x82573278, not a PE name)')
@@ -346,7 +379,7 @@ def main():
         # entry and the sub-evaluator chain head (struct in r3, shared shape, original passed in
         # like the move starters) and the 523A function (char + character-table index, its own
         # shape, original called by name above). Announce and first-seen before the human filter,
-        # and the validity detail feeds the session from the validity branch. The exactly-four
+        # and the validity detail feeds the session from the validity branch. The exactly-five
         # ctx.r3 check above proves no evaluator result is written back. The 523C/523D function
         # (flat 0x826BD750) is GAP-after in .pdata and must stay unhooked and unlisted until its
         # emitted symbol is proven whole.
@@ -363,8 +396,22 @@ def main():
         check(hook.index('s.StrikeEvaluatorAnnounce(StrikeEvaluator::k523A)') <
               hook.index('StrikeEvaluator523AText(lr, ch, com_ch, ch_move, index, index_char,'),
               'the 523A announce sits before the detail line (liveness, S157)')
-        check('s.ValidityDetail(lr, a, com_a, ReadMoveId(a), d, com_d, ReadMoveId(d), b, c, e, result, clock)' in hook,
+        check('s.ValidityDetail(lr, a, com_a, a_move, d, com_d, d_move, b, c, e, result, clock)' in hook,
               'the validity branch feeds every call to the session detail (deduped per burst, S157)')
+        # Session 164 (the narrow strike force): the validity branch flips only through the core
+        # guard, after the beta.1 probe lines logged the original result; the kill switch is
+        # declared in the hook and defined default-on in its crc32 shard (cvars_5.cpp).
+        check(re.search(r'if \(StrikeValidityForce\(force_in\)\) \{\s*\n\s*ctx\.r3\.u32 = 1;',
+                        hook) is not None,
+              'the strike force assignment sits in the StrikeValidityForce guard (S164)')
+        check('StrikeValidityForcedText(a, a_move, d, d_move, clock)' in hook,
+              'every strike force logs its own line (S164)')
+        check(hook.index('s.ValidityDetail(') < hook.index('if (StrikeValidityForce(force_in))'),
+              'the beta.1 validity detail logs the original result before the force (S164)')
+        check(len(re.findall(r'REXCVAR_DECLARE\(bool, wwe2k14_strike_validity_force\);', hook)) == 1,
+              'one kill-switch declaration in reversal_probe.h (S164)')
+        check('REXCVAR_DEFINE_BOOL(wwe2k14_strike_validity_force, true, "wwe2k14",' in read('src/cvars/cvars_5.cpp'),
+              'the kill switch is defined default on in cvars_5.cpp (S164)')
         check('sub_826BD750' not in hook and '0x826BD750 = {}' not in read('wwe2k14_manifest.toml'),
               'the GAP-after 523C/523D function stays unhooked and unlisted (S157)')
         check('const bool classified = family != PairBlockFamily::kNotCounter && family != PairBlockFamily::kNever;' in hook,
@@ -377,6 +424,30 @@ def main():
               'OnPairAssign still logs the would-skip/would-keep classification when it does not skip')
         check(hook.index('PairBlockSkippedText(') < hook.index('__imp__sub_824EEAB8(ctx, base);'),
               'the skip branch returns before the pair-assign original call site')
+        # Session 164 (the grapple-freeze watchdog): log-only, no new hook. The cheats tick
+        # drives FreezeTick before its idle return (so it runs with every cheat off), the
+        # announce sits before the clock filter in the tick, the move-start and pair-assign
+        # hooks note their activity after the original, and the skip branch leaves the
+        # post-skip state line. The exactly-four-ctx.r3 check above proves no return is
+        # flipped and no context write was added by this round.
+        check('reversal_probe::FreezeTick(ctx, base);' in tick,
+              'the cheats tick drives the freeze watchdog once a frame')
+        check(tick.index('reversal_probe::FreezeTick(ctx, base);') <
+              tick.index('if (!AnyOn() && !g_runtime.passive_applied'),
+              'the freeze watchdog tick sits before the cheats idle return (runs with every cheat off)')
+        check(hook.index('s.FreezeAnnounce()') < hook.index('if (clock == 0 || !s.freeze_armed())'),
+              'the freeze-watch announce sits before the clock filter (liveness, S164)')
+        check(hook.count('Session().FreezeNoteMove(FreezeNowMs(),') == 2,
+              'both move-start paths note watchdog activity after the original')
+        check('Session().FreezeNotePair(now_ms, clock, a, b, move_x, move_y, lr, true, true, com_a)' in hook,
+              'the pair-skip branch notes the skip as watchdog activity (armed, com_a known)')
+        check('Session().FreezeNotePair(FreezeNowMs(), ReadU32(kMatchClock), a, b, move_x,' in hook,
+              'the assigned-pair path notes watchdog activity after the original')
+        check('Session().FreezePostSkip(now_ms, clock, com_a, lr, ReadFreezeCharState(a),' in hook,
+              'the pair-skip branch leaves the post-skip state line for both chars')
+        check('state.state = ReadU32(ch + 0x4C4);' in hook and 'state.f164 = ReadU32(ch + 0x164);' in hook and
+              'state.f3a4 = ReadU32(ch + 0x3A4);' in hook,
+              'the freeze char state reads only the proven fields (0x4C4 state, 0x164/0x3A4 decider inputs)')
         core = read('src/reversal_probe_core.h')
         manifest = read('wwe2k14_manifest.toml')
         check('sub_8268C2E8' not in hook and 'sub_8268C2E8' not in core and '0x8268C2E8' not in manifest,

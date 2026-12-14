@@ -131,14 +131,44 @@
 // deduped per burst, so a validity result 0 inside an eligibility burst — or its absence — is
 // finally a sample instead of a guess. No return is flipped anywhere in this round.
 //
+// Session 164 (the narrow strike force): this reopens the validity site S144 closed, narrowly and
+// on the record. S144 proved a validity flip cannot drive the decider's counter/hold choice (the
+// decider never reads the test result or [struct+0x120]; the pair is assigned before the validity
+// phase runs), and that proof stands — this force does not claim to move the decider, and no
+// grapple shape is touched. The beta.1 phone log (S163) showed a different thing at b=0 c=0 only:
+// the validity result and the strike routing line up without exception (nonzero b0c0 count equals
+// the 523B evaluator count; the sub-evaluator chain only follows a validity 0, 523B only a
+// validity 1), and a fresh RT edge is what separates a human validity 1 from a 0. So a validity
+// 0 is flipped to 1 only for that exact strike-routing shape — caller flat 0x8267D350, b=0, c=0,
+// a human, d CPU, neither a referee role (4/5/6/10) — with AUTO REVERSE on, the
+// wwe2k14_strike_validity_force kill switch on (default), and the CPU PASSIVE cheat off (its
+// slots read as human, so a human reading cannot be trusted while it is on). It is an efficacy
+// test, not a proven counter: a natural validity 1 became a counter only one time in three in
+// S163, so the force lines plus the pair after each one are the verdict. The beta.1 probes keep
+// running unchanged and log the original result; a forced call gets its own line and is not
+// logged as a natural NONZERO. The flip is written after the last Caller call, for the same
+// restore reason as Session 119.
+//
+// Session 164 (the grapple-freeze watchdog): sessions 068/075/079 froze after a grapple and a
+// pair-block skip (444/772, 595/772) — no move, no pair assign, game/renderer/audio/clock alive,
+// SIGNATURE COMEBACK prompt up, recovery only by restarting the match. The watchdog below is
+// log-only and adds no hook: the move-start and pair-assign hooks note their activity into the
+// session (originals called exactly as before), the cheats tick drives FreezeTick once a frame,
+// and after over ten seconds of silence with the match clock still advancing it dumps the last
+// move/pair/skip, the cheat switches and both wrestlers' readable state once per episode, plus
+// a post-skip state line after each skip (throttled) and a recovered line when activity resumes.
+// No return is flipped, no guest state is written, and the pair skip itself is untouched.
+//
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
 #pragma once
 
+#include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
 
+#include <chrono>
 #include <cstdint>
 
 #include "cheats.h"         // g_auto_reverse (the AUTO REVERSE switch; the panel and the launcher write it)
@@ -146,6 +176,8 @@
 #include "guest_mem.h"    // scenario::U32/U8 (guest reads)
 #include "input_script.h"  // wwe2k14::RightTriggerNow (the RT as the game sees it)
 #include "reversal_probe_core.h"
+
+REXCVAR_DECLARE(bool, wwe2k14_strike_validity_force);  // Session 164 kill switch (default on; src/cvars/cvars_5.cpp)
 
 REX_EXTERN(__imp__sub_82655818);  // the interaction test: (A, ?, ?, ?, ?) -> 0 / 1; the executor's reversal sites call it (46 callers)
 REX_EXTERN(__imp__sub_825370C8);  // start a move: (char, ?, move in r5) -> the move
@@ -206,6 +238,56 @@ inline uint32_t ReadMoveId(uint32_t ch) {
 inline uint32_t ReadCom(PPCContext& ctx, uint8_t* base, uint32_t ch) {
   scene_director::Caller call(ctx, base);
   return call(__imp__sub_825A0B50, {ch});
+}
+
+// Session 164: wall milliseconds for the freeze watchdog (the breakpoint probe's steady-clock
+// shape). The silence threshold is wall time because the match clock's rate follows the
+// frame-rate lock; the session still requires the clock to advance, so a pause cannot fire it.
+inline uint64_t FreezeNowMs() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count());
+}
+// One wrestler's state for a freeze line: the running move id and the three words the existing
+// probes already read ([char+0x4C4] state id, the decider inputs [char+0x164]/[char+0x3A4]).
+// Every read goes through the Plausible guard; an unreadable char reads as zeros.
+inline FreezeCharState ReadFreezeCharState(uint32_t ch) {
+  FreezeCharState state;
+  state.ch = ch;
+  state.move = ReadMoveId(ch);
+  state.state = ReadU32(ch + 0x4C4);
+  state.f164 = ReadU32(ch + 0x164);
+  state.f3a4 = ReadU32(ch + 0x3A4);
+  return state;
+}
+// The watchdog tick, called once a frame from the cheats tick before its idle return, so it
+// runs with every cheat off. The announce sits before any filter (liveness): if this tick runs
+// at all, the first frame leaves the line, and later silence means no episode, not a dead probe.
+// Outside an armed silence this is one clock read plus the session's gates; the char-state
+// reads run only when an episode could actually dump, which the session decides — so they run
+// every tick while armed, guarded and read-only, and the dump carries the state as it stands.
+inline void FreezeTick(PPCContext&, uint8_t*) {
+  ProbeSession& s = Session();
+  if (const std::string announced = s.FreezeAnnounce(); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  const uint32_t clock = ReadU32(kMatchClock);
+  if (clock == 0 || !s.freeze_armed()) {
+    // Still feed the tick so its clock-freshness tracking stays honest across menus and the
+    // bell; the session's gates return "" here by construction.
+    s.FreezeTick(FreezeNowMs(), clock, FreezeCheats{}, FreezeCharState{}, FreezeCharState{});
+    return;
+  }
+  const auto chars = s.FreezeChars();
+  FreezeCheats switches;
+  switches.finisher = cheats::g_inf_finisher.load(std::memory_order_acquire);
+  switches.signature = cheats::g_inf_signature.load(std::memory_order_acquire);
+  switches.passive = cheats::g_cpu_passive.load(std::memory_order_acquire);
+  switches.omg = cheats::g_omg_ring.load(std::memory_order_acquire);
+  switches.auto_reverse = cheats::g_auto_reverse.load(std::memory_order_acquire);
+  if (const std::string dump = s.FreezeTick(FreezeNowMs(), clock, switches, ReadFreezeCharState(chars.first),
+                                            ReadFreezeCharState(chars.second));
+      !dump.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", dump);
 }
 
 // A test call from the handler (lr 0x825517B0), return 0 included: the RT question is decided by the return-0
@@ -319,12 +401,10 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
   } else if (IsValiditySite(lr)) {
     // Session 130 (beta.8, the validity-site liveness probe): the validity site is counted on
     // every call, first-seen per (b, c, result), and the first three result-0 examples per
-    // match — but it is NOT forced. The S130 disassembly proves the flip does not drive the
-    // counter pair (the decider reads a's move/[a+0x164]/[a+0x3A4], none of which the validity
-    // evaluation writes), so a 0 here stays a 0. The NONZERO line below is unchanged (every
-    // hit, as before); the session's counters and the summary carry the 0-vs-1 split per
-    // window, so one phone match tells a live site returning 0 from a site that never runs.
-    // No new hook, no CONFIG entry, no cvar; the handler/gate forces are untouched.
+    // match. The NONZERO line below is unchanged (every natural hit, as before); the session's
+    // counters and the summary carry the 0-vs-1 split per window, so one phone match tells a
+    // live site returning 0 from a site that never runs. Session 164 adds the one narrow force
+    // at the end of this branch (below); everything before it still logs the original result.
     ProbeSession& s = Session();
     const uint32_t clock = ReadU32(kMatchClock);
     if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
@@ -337,16 +417,39 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
     // clock, the predicate-burst flag), deduped per burst inside the session and logged only when
     // a human is involved. The com readings run after the original through the Caller save/restore
     // (the result is already captured in a local, and the restore puts it back in r3 untouched);
-    // an unreadable char reads as com 0xFFFFFFFF so it can never pass as human. Log-only: the
-    // result the game acts on is the original's, exactly as before.
+    // an unreadable char reads as com 0xFFFFFFFF so it can never pass as human.
     const uint32_t com_a = Plausible(a) ? ReadCom(ctx, base, a) : 0xFFFFFFFFu;
     const uint32_t com_d = Plausible(d) ? ReadCom(ctx, base, d) : 0xFFFFFFFFu;
-    if (const std::string detail =
-            s.ValidityDetail(lr, a, com_a, ReadMoveId(a), d, com_d, ReadMoveId(d), b, c, e, result, clock);
+    const uint32_t a_move = ReadMoveId(a), d_move = ReadMoveId(d);
+    if (const std::string detail = s.ValidityDetail(lr, a, com_a, a_move, d, com_d, d_move, b, c, e, result, clock);
         !detail.empty())
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", detail);
     if (result != 0)
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", NonzeroTestText(lr, a, b, c, d, e, result));
+    // Session 164 (the narrow strike force): flip this 0 to 1 only for the exact strike-routing
+    // shape S163 named — this caller, b=0, c=0, a human, d CPU, neither a referee role — with
+    // AUTO REVERSE on, the kill switch on, and CPU PASSIVE off (its slots read as human). This
+    // reopens the site S144 closed for the decider's counter/hold choice; it does not claim to
+    // move the decider, and every other shape keeps the original result exactly (the guard is
+    // StrikeValidityForce in the core, host-tested shape by shape). The flip is written after
+    // the last Caller call above, for the same restore reason as Session 119, and each force
+    // logs its own line instead of a NONZERO line, so natural and forced 1s stay separable.
+    const StrikeValidityForceInputs force_in{lr,
+                                             b,
+                                             c,
+                                             result,
+                                             com_a,
+                                             com_d,
+                                             Plausible(a) ? ReadU32(a + kCharRoleOff) : 0,
+                                             Plausible(d) ? ReadU32(d + kCharRoleOff) : 0,
+                                             cheats::g_auto_reverse.load(std::memory_order_acquire),
+                                             REXCVAR_GET(wwe2k14_strike_validity_force),
+                                             cheats::g_cpu_passive.load(std::memory_order_acquire)};
+    if (StrikeValidityForce(force_in)) {
+      ctx.r3.u32 = 1;
+      s.StrikeValidityForcedNote();
+      REXLOG_INFO("[wwe2k14][director] {}", StrikeValidityForcedText(a, a_move, d, d_move, clock));
+    }
   } else if (IsNewSite(lr)) {
     // Session 144 (beta.4, the new-site probe): the test call at LR flat 0x8254EB44 (S143 §5) has never
     // fired on any phone log, so every call is logged (0 included) — a result-0 call is evidence the site
@@ -621,11 +724,31 @@ inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
                                        ReadU32(kMatchClock)));
       if (const std::string outcome = Session().PairAssignSkipped(move_x, move_y, lr); !outcome.empty())
         REXLOG_INFO("[wwe2k14][reversal-probe] {}", outcome);
+      // Session 164: the skip arms the freeze watchdog and leaves a post-skip state line (both
+      // chars, throttled in the session). Log-only; the skip decision above is untouched.
+      {
+        const uint64_t now_ms = FreezeNowMs();
+        const uint32_t clock = ReadU32(kMatchClock);
+        if (const std::string recovered =
+                Session().FreezeNotePair(now_ms, clock, a, b, move_x, move_y, lr, true, true, com_a);
+            !recovered.empty())
+          REXLOG_INFO("[wwe2k14][reversal-probe] {}", recovered);
+        if (const std::string state = Session().FreezePostSkip(now_ms, clock, com_a, lr, ReadFreezeCharState(a),
+                                                                ReadFreezeCharState(b));
+            !state.empty())
+          REXLOG_INFO("[wwe2k14][reversal-probe] {}", state);
+      }
       return;  // the original never runs: the counter pair is not installed
     }
   }
   __imp__sub_824EEAB8(ctx, base);
   REXLOG_INFO("[wwe2k14][reversal-probe] {}", PairAssignText(a, b, move_x, move_y, lr));
+  // Session 164: every assigned pair is watchdog activity (the 323/772 grapple pair also arms
+  // it); a recovered line here ends a dumped silent episode. Log-only, after the original.
+  if (const std::string recovered = Session().FreezeNotePair(FreezeNowMs(), ReadU32(kMatchClock), a, b, move_x,
+                                                             move_y, lr, false, classified, com_a);
+      !recovered.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", recovered);
   if (const std::string outcome = Session().PairAssign(move_x, move_y, lr); !outcome.empty())
     REXLOG_INFO("[wwe2k14][reversal-probe] {}", outcome);
   if (classified) {
@@ -642,6 +765,11 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
                    lr = uint32_t(ctx.lr);
     const uint32_t clock = ReadU32(kMatchClock);
     original(ctx, base);
+    // Session 164: every move start is watchdog activity (move 100 also arms it), noted after
+    // the original so the freeze sequence's last move is the one the game actually started.
+    if (const std::string recovered = Session().FreezeNoteMove(FreezeNowMs(), clock, fn, move, ch, target, lr);
+        !recovered.empty())
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", recovered);
     // Session 122 (the strike probe): a base move (< 1000) is logged on EVERY start, not first-seen — a
     // strike reversal starts a base move on the user, and first-seen hides it when that move already started
     // earlier in the match for another reason. Moves >= 1000 keep the first-seen line (the 50k+ moves would
@@ -665,6 +793,10 @@ inline void OnMoveStart(PPCContext& ctx, uint8_t* base, void (*original)(PPCCont
                  lr = uint32_t(ctx.lr);
   original(ctx, base);
   REXLOG_INFO("[wwe2k14][reversal-probe] {}", MoveStartText(fn, ch, target, variant, lr));
+  if (const std::string recovered =
+          Session().FreezeNoteMove(FreezeNowMs(), ReadU32(kMatchClock), fn, move, ch, target, lr);
+      !recovered.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", recovered);
 }
 
 // Session 124 (beta.7, the post-edge window and the third starter): run 042 proved the beta.6 probe blind
@@ -727,11 +859,11 @@ inline void OnGrappleGate(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace wwe2k14::reversal_probe
 
-// ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs, except the two guarded
-// forces — Session 119 in OnInteractionTest and Session 120 in OnGrappleGate — which flip a 0 to a 1 for a human
-// reverser with the toggle on, the two Session 137 blocks, which flip a 1 to a 0 for a CPU reverser, and the
-// Session 147 pair skip in OnPairAssign, which does not call the original for a would-skip counter pair while
-// the toggle is on).
+// ORIGINAL-IN: the probe's hooks (each calls the original; the probe only reads and logs, except the three guarded
+// forces — Session 119 in OnInteractionTest, Session 120 in OnGrappleGate and the narrow Session 164 strike force
+// at the validity site — which flip a 0 to a 1 for a human reverser with the toggle on, the two Session 137
+// blocks, which flip a 1 to a 0 for a CPU reverser, and the Session 147 pair skip in OnPairAssign, which does
+// not call the original for a would-skip counter pair while the toggle is on).
 REX_HOOK_RAW(sub_82655818) { wwe2k14::reversal_probe::OnInteractionTest(ctx, base); }
 REX_HOOK_RAW(sub_825370C8) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_825370C8, "825370C8", false); }
 REX_HOOK_RAW(sub_82537040) { wwe2k14::reversal_probe::OnMoveStart(ctx, base, __imp__sub_82537040, "82537040", true); }

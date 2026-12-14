@@ -437,6 +437,12 @@ REXCVAR_DEFINE_BOOL(wwe2k14_rdr_start_failure_dialog, true, "wwe2k14",
 REXCVAR_DEFINE_INT32(wwe2k14_replay_guard_test_frame, 0, "wwe2k14",
                      "Session 73: test - the replay guard ends list 0 on purpose at this guest frame (0 = off)");
 
+//@ src/reversal_probe.h | - | -
+REXCVAR_DEFINE_BOOL(wwe2k14_strike_validity_force, true, "wwe2k14",
+                    "Session 164: the narrow strike force at the validity site (caller flat 0x8267D350, b=0 c=0, human "
+                    "reverser, CPU attacker) while AUTO REVERSE is on. Default on; false is the kill switch — the "
+                    "validity result is then always the game's own (src/reversal_probe.h)");
+
 //@ src/runin.h | - | -
 REXCVAR_DEFINE_INT32(wwe2k14_runin_second, -1, "wwe2k14",
                      "Run-ins (Session 17): the second character who comes out after the interferer (the game takes "

@@ -518,6 +518,50 @@ inline std::string ValidityDetailText(uint32_t lr, uint32_t a, uint32_t com_a, u
          (in_window ? " (edge+" + std::to_string(edge_age) + "f)" : " (no edge)") +
          " predicate_burst=" + (predicate_burst ? "1" : "0");
 }
+// Session 164 (the narrow strike force): this reopens the validity site S144 closed, and the
+// difference has to stay explicit. S144 proved a validity flip cannot drive the decider's
+// counter/hold choice — the decider never reads the test result or [struct+0x120], and the pair
+// is assigned before the validity phase runs in the same invocation. That proof is not touched
+// here, and this force does not claim to move the decider. What S163 added is a different,
+// narrower observation from the beta.1 phone log: at b=0 c=0 the validity result and the strike
+// routing line up without exception (nonzero b0c0 count equals the 523B count, the chain only
+// ever follows a validity 0, 523B only ever follows a validity 1), and a fresh RT edge is what
+// separates a human validity 1 from a 0. So the one shape flipped here is that strike-routing
+// shape only — caller flat 0x8267D350, b=0, c=0, result 0, a human, d CPU — as an efficacy
+// test: if the routing was common cause rather than cause (the S144 reading), the force lines
+// will show attempts that still take the hit, and the kill switch below turns it off without a
+// rebuild. Every other validity shape (b/c nonzero, a CPU, d human) keeps the original result
+// exactly, and the grapple paths are untouched. Roles 4/5/6/10 are the referee types
+// (char+3720; the director's SlotChar refuses the same set), so neither side may be one. While
+// the CPU PASSIVE cheat is on, a CPU slot's COM word is written to 0 and reads as human, so a
+// com_a of 0 cannot be trusted and the force stays off entirely; the grapple force is not
+// affected by that guard.
+inline constexpr uint32_t kCharRoleOff = 3720;  // char+3720 = role (4/5/6/10 are the referee types)
+inline bool IsRefereeRole(uint32_t role) { return role == 4 || role == 5 || role == 6 || role == 10; }
+struct StrikeValidityForceInputs {
+  uint32_t lr = 0;
+  uint32_t b = 0;
+  uint32_t c = 0;
+  uint32_t result = 0;
+  uint32_t com_a = 0;   // 0 = human; 0xFFFFFFFF = unreadable, never human
+  uint32_t com_d = 0;   // nonzero = CPU; 0xFFFFFFFF = unreadable, never CPU either
+  uint32_t role_a = 0;
+  uint32_t role_d = 0;
+  bool auto_reverse = false;
+  bool kill_switch = false;   // wwe2k14_strike_validity_force, default on
+  bool cpu_passive = false;   // the CPU PASSIVE cheat (its slots read as human)
+};
+inline bool StrikeValidityForce(const StrikeValidityForceInputs& in) {
+  return IsValiditySite(in.lr) && in.b == 0 && in.c == 0 && in.result == 0 && in.com_a == 0 &&
+         in.com_d != 0 && in.com_d != 0xFFFFFFFFu && !IsRefereeRole(in.role_a) && !IsRefereeRole(in.role_d) &&
+         in.auto_reverse && in.kill_switch && !in.cpu_passive;
+}
+inline std::string StrikeValidityForcedText(uint32_t a, uint32_t a_move, uint32_t d, uint32_t d_move,
+                                            uint32_t clock) {
+  return "auto reverse strike forced: a=" + Hex(a) + " (human) reverses d=" + Hex(d) +
+         " a_move=" + std::to_string(a_move) + " d_move=" + std::to_string(d_move) + " clock " +
+         std::to_string(clock);
+}
 // First-seen notes for the gate (round 3): true the first time a gate caller is seen, false after.
 // Shares NoteTestSite's set: a gate caller (a return address of `bl sub_8254E608`) can never coincide with
 // a test caller (a return address of `bl sub_82655818`), so the shared set keeps the per-caller first-seen
@@ -627,6 +671,66 @@ inline std::string PairBlockSkippedText(PairBlockFamily family, uint32_t move_x,
                                         uint32_t com_a, uint32_t caller, uint32_t move_a, uint32_t move_b, uint32_t clock) {
   return "pair block skipped: " + PairBlockFields(family, move_x, move_y, a, com_a, caller, move_a, move_b) +
          " clock " + std::to_string(clock);
+}
+
+// Session 164 (the grapple-freeze watchdog): sessions 068, 075 and 079 froze the same way — a
+// grapple, a pair-block skip of the CPU counter (444/772, then 595/772), then no move and no pair
+// assign at all while the game, the renderer, the audio and the match clock kept running, with a
+// SIGNATURE COMEBACK prompt on screen; only a match restart recovered it. Panel and crowd changes
+// were present in 068 and absent in 075/079, so they are not the trigger on their own. The log
+// never recorded the state the grapple/comeback sequence was left in, so this probe only watches:
+// it arms on grapple activity (move 100, the 323/772 grapple pair, any pair-block skip), and when
+// no move starts and no pair is assigned for over ten seconds of wall time while the match clock
+// is still advancing, it dumps the last move, the last pair, the last skip, the cheat switches
+// and both wrestlers' readable state once per silent episode, then logs one recovered line when
+// activity resumes. Wall time, not frames: the match clock's rate follows the frame-rate lock, so
+// a frame count would make "ten seconds" a guess. The clock must also have advanced since the
+// last activity and still be moving at the dump, so a long pause menu (clock stopped) cannot
+// fire it. Log-only: no hook changes its original call, nothing is written to the game.
+inline constexpr uint64_t kFreezeSilenceMs = 10000;     // over ten seconds with no move / pair assign
+inline constexpr uint32_t kFreezeClockAdvance = 300;    // match-clock frames since the last activity
+inline constexpr uint64_t kFreezeClockFreshMs = 2000;   // the clock moved within this long at the dump
+inline constexpr uint64_t kFreezeSkipThrottleMs = 2000; // identical post-skip state lines inside this window
+inline constexpr uint32_t kGrappleMove = 100;           // the grapple move that opened every freeze sequence
+// One wrestler's readable state, from the fields the existing probes already read safely: the
+// running move id ([[char+0x1C]] halfword), the [char+0x4C4] state id the handler line logs, and
+// the decider's two inputs [char+0x164] / [char+0x3A4] (Session 144). All reads, all guarded.
+struct FreezeCharState {
+  uint32_t ch = 0, move = 0, state = 0, f164 = 0, f3a4 = 0;
+};
+// The five cheat switches as they stand at the dump (src/cheats.h atomics, read by the tick).
+struct FreezeCheats {
+  bool finisher = false, signature = false, passive = false, omg = false, auto_reverse = false;
+};
+inline std::string FreezeCharStateText(const char* label, const FreezeCharState& s) {
+  return std::string(label) + "=" + Hex(s.ch) + " " + label + "_move=" + std::to_string(s.move) + " " + label +
+         "4c4=" + Hex(s.state) + " " + label + "164=" + Hex(s.f164) + " " + label + "3a4=" + Hex(s.f3a4);
+}
+inline std::string FreezeCheatsText(const FreezeCheats& c) {
+  return std::string("cheats finisher=") + (c.finisher ? "1" : "0") + " signature=" + (c.signature ? "1" : "0") +
+         " passive=" + (c.passive ? "1" : "0") + " omg=" + (c.omg ? "1" : "0") +
+         " auto_reverse=" + (c.auto_reverse ? "1" : "0");
+}
+inline std::string FreezeAnnounceText() {
+  return "freeze-watch probe on (S164): grapple/pair-skip activity arms a silent-move watchdog; over 10 s with no "
+         "move or pair assign while the match clock advances dumps the last move/pair/skip and both chars' state "
+         "once per episode, log-only";
+}
+// The state right after a pair-block skip: the skipped line itself names only the first char, so
+// this adds the second char and both chars' state, which is the sequence a freeze grows out of.
+// Identical repeats inside the throttle window are counted as suppressed instead of logged.
+inline std::string FreezePostSkipText(uint32_t move_x, uint32_t move_y, uint32_t com_a, uint32_t caller,
+                                      uint32_t clock, const FreezeCharState& a, const FreezeCharState& b,
+                                      uint32_t suppressed) {
+  return "freeze-watch post-skip state: moves " + std::to_string(move_x) + "/" + std::to_string(move_y) +
+         " com_a=" + std::to_string(com_a) + " caller " + Hex(caller) + " clk=" + std::to_string(clock) + " " +
+         FreezeCharStateText("a", a) + " " + FreezeCharStateText("b", b) +
+         " suppressed=" + std::to_string(suppressed);
+}
+inline std::string FreezeRecoveredText(uint32_t episode, uint64_t silence_ms, uint32_t clock,
+                                       const std::string& by) {
+  return "freeze-watch recovered: episode " + std::to_string(episode) +
+         " silence_ms=" + std::to_string(silence_ms) + " clk=" + std::to_string(clock) + " by " + by;
 }
 
 // One handler test call: a/d are the call's r3/r6 (the two wrestlers), b is r4 (kind flag), result is r3 after
@@ -909,6 +1013,13 @@ struct ProbeSession {
   // Session 157: one evaluator entry call. Handled-human (a human involved and the original
   // returned nonzero) is counted apart: on a failed human strike hit, a handled chain with no
   // counter pair is the other claim that took the hit first.
+  // Session 164: one narrow strike force at the validity site. Counted per match so the
+  // summary says how many attempts the force made; the pair lines after each force line say
+  // whether an attempt became a counter.
+  void StrikeValidityForcedNote() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ++strike_validity_forced_;
+  }
   void StrikeEvaluatorNote(StrikeEvaluator kind, bool human_involved, uint32_t result) {
     const std::lock_guard<std::mutex> lock(mutex_);
     const int i = static_cast<int>(kind);
@@ -968,6 +1079,158 @@ struct ProbeSession {
     strike_switch_caller_announced_ = true;
     return StrikeSwitchCallerAnnounceText();
   }
+  // Session 164 (the grapple-freeze watchdog): the announce is once per process and the tick
+  // calls it before any filter, so a silent log means the tick never ran, not that the watchdog
+  // was filtered out. The activity notes below are fed by the move-start and pair-assign hooks
+  // (every hit, original always called exactly as before); each returns the recovered line when
+  // it ends a dumped silent episode, "" otherwise. A clock smaller than the last activity clock
+  // is a new match: an open episode closes silently there (a restart is not a recovery) and the
+  // watchdog disarms until the new match's first grapple or skip.
+  std::string FreezeAnnounce() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (freeze_announced_) return "";
+    freeze_announced_ = true;
+    return FreezeAnnounceText();
+  }
+  std::string FreezeNoteMove(uint64_t now_ms, uint32_t clock, const char* fn, uint32_t move, uint32_t ch,
+                             uint32_t target, uint32_t lr) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::string recovered = FreezeActivityLocked(now_ms, clock, "move " + std::to_string(move));
+    freeze_last_move_fn_ = fn;
+    freeze_last_move_ = move;
+    freeze_last_move_ch_ = ch;
+    freeze_last_move_target_ = target;
+    freeze_last_move_lr_ = lr;
+    freeze_last_move_clock_ = clock;
+    freeze_last_move_ms_ = now_ms;
+    freeze_has_move_ = true;
+    if (move == kGrappleMove) FreezeArmLocked();
+    return recovered;
+  }
+  // One pair assignment, assigned or skipped. A skip and the 323/772 grapple pair arm the
+  // watchdog; every pair counts as activity either way. com_a is only known for classified
+  // pairs (the hook reads it for the block decision); com_known says whether to trust it.
+  std::string FreezeNotePair(uint64_t now_ms, uint32_t clock, uint32_t a, uint32_t b, uint32_t move_x,
+                             uint32_t move_y, uint32_t lr, bool skipped, bool com_known, uint32_t com_a) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::string recovered =
+        FreezeActivityLocked(now_ms, clock, "pair " + std::to_string(move_x) + "/" + std::to_string(move_y));
+    freeze_last_pair_a_ = a;
+    freeze_last_pair_b_ = b;
+    freeze_last_pair_x_ = move_x;
+    freeze_last_pair_y_ = move_y;
+    freeze_last_pair_lr_ = lr;
+    freeze_last_pair_clock_ = clock;
+    freeze_last_pair_ms_ = now_ms;
+    freeze_last_pair_skipped_ = skipped;
+    freeze_has_pair_ = true;
+    if (skipped) {
+      freeze_last_skip_a_ = a;
+      freeze_last_skip_b_ = b;
+      freeze_last_skip_x_ = move_x;
+      freeze_last_skip_y_ = move_y;
+      freeze_last_skip_lr_ = lr;
+      freeze_last_skip_clock_ = clock;
+      freeze_last_skip_ms_ = now_ms;
+      freeze_last_skip_com_a_ = com_known ? com_a : 0;
+      freeze_has_skip_ = true;
+    }
+    if (skipped || (move_x == 323 && move_y == 772)) FreezeArmLocked();
+    return recovered;
+  }
+  // The post-skip state line, throttled: the same (a, b, moves) inside kFreezeSkipThrottleMs
+  // is counted, not logged, and the count rides on the next line that does log. A different
+  // pair always logs, so the run-up to a freeze stays readable without a spam burst when the
+  // game re-installs the same counter pair repeatedly.
+  std::string FreezePostSkip(uint64_t now_ms, uint32_t clock, uint32_t com_a, uint32_t caller,
+                             const FreezeCharState& a, const FreezeCharState& b) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const bool same = freeze_skip_logged_ && a.ch == freeze_skip_log_a_ && b.ch == freeze_skip_log_b_ &&
+                      freeze_last_skip_x_ == freeze_skip_log_x_ && freeze_last_skip_y_ == freeze_skip_log_y_;
+    if (same && now_ms >= freeze_skip_log_ms_ && (now_ms - freeze_skip_log_ms_) < kFreezeSkipThrottleMs) {
+      ++freeze_skip_suppressed_;
+      ++freeze_skip_suppressed_total_;
+      return "";
+    }
+    const uint32_t suppressed = freeze_skip_suppressed_;
+    freeze_skip_suppressed_ = 0;
+    freeze_skip_logged_ = true;
+    freeze_skip_log_a_ = a.ch;
+    freeze_skip_log_b_ = b.ch;
+    freeze_skip_log_x_ = freeze_last_skip_x_;
+    freeze_skip_log_y_ = freeze_last_skip_y_;
+    freeze_skip_log_ms_ = now_ms;
+    return FreezePostSkipText(freeze_last_skip_x_, freeze_last_skip_y_, com_a, caller, clock, a, b, suppressed);
+  }
+  // The two chars whose state the dump reads: the last pair's, or the last move's char/target
+  // when no pair has run yet. (0, 0) before any activity; the tick's guarded reads turn that
+  // into zeros, never a wild deref.
+  std::pair<uint32_t, uint32_t> FreezeChars() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (freeze_has_pair_) return {freeze_last_pair_a_, freeze_last_pair_b_};
+    if (freeze_has_move_) return {freeze_last_move_ch_, freeze_last_move_target_};
+    return {0, 0};
+  }
+  // One tick of the watchdog (the cheats tick calls it once a frame, before its idle return).
+  // Returns the dump line once per silent episode, "" otherwise. Every gate must hold: armed by
+  // grapple/skip activity, in a match (clock nonzero, not rewound past the last activity), over
+  // kFreezeSilenceMs since the last move/pair, the clock advanced at least kFreezeClockAdvance
+  // frames since that activity, and the clock still moving (changed within
+  // kFreezeClockFreshMs) — the last two keep a pause menu or a stopped clock from firing it.
+  std::string FreezeTick(uint64_t now_ms, uint32_t clock, const FreezeCheats& cheats,
+                         const FreezeCharState& a, const FreezeCharState& b) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (clock != freeze_tick_clock_) {
+      freeze_tick_clock_ = clock;
+      freeze_clock_changed_ms_ = now_ms;
+    }
+    if (!freeze_armed_ || freeze_episode_open_ || clock == 0) return "";
+    if (clock < freeze_last_activity_clock_) return "";  // a new match; activity there re-arms
+    if (now_ms < freeze_last_activity_ms_ || (now_ms - freeze_last_activity_ms_) <= kFreezeSilenceMs) return "";
+    if ((clock - freeze_last_activity_clock_) < kFreezeClockAdvance) return "";
+    if (now_ms < freeze_clock_changed_ms_ || (now_ms - freeze_clock_changed_ms_) > kFreezeClockFreshMs) return "";
+    freeze_episode_open_ = true;
+    ++freeze_episodes_;
+    const uint64_t silence_ms = now_ms - freeze_last_activity_ms_;
+    std::string s = "freeze-watch dump: episode " + std::to_string(freeze_episodes_) +
+                    " silence_ms=" + std::to_string(silence_ms) + " clk=" + std::to_string(clock) +
+                    " clock_advance=" + std::to_string(clock - freeze_last_activity_clock_) + " last_move=";
+    if (freeze_has_move_) {
+      s += std::to_string(freeze_last_move_) + " by " + freeze_last_move_fn_ + " char=" + Hex(freeze_last_move_ch_) +
+           " target=" + Hex(freeze_last_move_target_) + " caller=" + Hex(freeze_last_move_lr_) +
+           " clk=" + std::to_string(freeze_last_move_clock_) +
+           " age_ms=" + std::to_string(now_ms - freeze_last_move_ms_);
+    } else {
+      s += "none";
+    }
+    s += " last_pair=";
+    if (freeze_has_pair_) {
+      s += std::to_string(freeze_last_pair_x_) + "/" + std::to_string(freeze_last_pair_y_) +
+           " a=" + Hex(freeze_last_pair_a_) + " b=" + Hex(freeze_last_pair_b_) +
+           " caller=" + Hex(freeze_last_pair_lr_) + " skipped=" + (freeze_last_pair_skipped_ ? "1" : "0") +
+           " clk=" + std::to_string(freeze_last_pair_clock_) +
+           " age_ms=" + std::to_string(now_ms - freeze_last_pair_ms_);
+    } else {
+      s += "none";
+    }
+    s += " last_skip=";
+    if (freeze_has_skip_) {
+      s += std::to_string(freeze_last_skip_x_) + "/" + std::to_string(freeze_last_skip_y_) +
+           " a=" + Hex(freeze_last_skip_a_) + " b=" + Hex(freeze_last_skip_b_) +
+           " com_a=" + std::to_string(freeze_last_skip_com_a_) + " caller=" + Hex(freeze_last_skip_lr_) +
+           " clk=" + std::to_string(freeze_last_skip_clock_) +
+           " age_ms=" + std::to_string(now_ms - freeze_last_skip_ms_);
+    } else {
+      s += "none";
+    }
+    s += " " + FreezeCheatsText(cheats) + " " + FreezeCharStateText("a", a) + " " + FreezeCharStateText("b", b);
+    return s;
+  }
+  // Session 164 counters, for the host test.
+  uint32_t freeze_episodes() const { return freeze_episodes_; }
+  uint32_t freeze_recovered() const { return freeze_recovered_; }
+  uint32_t freeze_skip_suppressed() const { return freeze_skip_suppressed_total_; }
+  bool freeze_armed() const { return freeze_armed_; }
   // Counters, for the host test (Session 144 + 147).
   uint32_t pair_would_skip() const { return pair_skip_; }
   uint32_t pair_would_keep() const { return pair_keep_; }
@@ -986,6 +1249,7 @@ struct ProbeSession {
   uint32_t strike_switch_caller_calls() const { return strike_switch_caller_calls_; }
   uint32_t strike_switch_caller_human() const { return strike_switch_caller_human_; }
   // Session 157 counters, for the host test.
+  uint32_t strike_validity_forced() const { return strike_validity_forced_; }
   uint32_t validity_human_a() const { return validity_human_a_; }
   uint32_t validity_human_a_zero() const { return validity_human_a_zero_; }
   uint32_t validity_zero_predicate_burst() const { return validity_zero_predicate_burst_; }
@@ -1008,7 +1272,7 @@ struct ProbeSession {
                     std::to_string(out_362_) + ", case3 " + std::to_string(out_79x_) + ", other " +
                     std::to_string(out_other_) + ", none " + std::to_string(out_none_ + (pending_ ? 1 : 0)) +
                     (out_skipped_ ? ", skipped " + std::to_string(out_skipped_) : "") + ValiditySummaryLocked() +
-                    ProbeSummaryLocked() + "; chars:";
+                    ProbeSummaryLocked() + FreezeSummaryLocked() + "; chars:";
     if (holders_.empty()) return s + " none";
     for (const auto& [ch, info] : holders_) {
       s += " " + Hex(ch) + " holder ";
@@ -1027,7 +1291,8 @@ struct ProbeSession {
                     ", human-a " + std::to_string(validity_human_a_) + ", human-a-zero " +
                     std::to_string(validity_human_a_zero_) + ", validity-zero-predicate-burst " +
                     std::to_string(validity_zero_predicate_burst_) + ", detail-suppressed " +
-                    std::to_string(validity_detail_suppressed_);
+                    std::to_string(validity_detail_suppressed_) +
+                    (strike_validity_forced_ ? ", strike-forced " + std::to_string(strike_validity_forced_) : "");
     for (const auto& [window, counts] : validity_windows_) {
       s += " b" + std::to_string(window.first) + "c" + std::to_string(window.second) + " " +
            std::to_string(counts.first) + "/" + std::to_string(counts.second);
@@ -1067,6 +1332,39 @@ struct ProbeSession {
     }
     return s;
   }
+  // Session 164: the freeze-watch segment. Empty when the watchdog never armed this match, so
+  // a match with no grapple/skip keeps the summary byte-identical to before.
+  std::string FreezeSummaryLocked() const {
+    if (!freeze_armed_ever_ && freeze_episodes_ == 0) return "";
+    return "; freeze-watch episodes " + std::to_string(freeze_episodes_) + " recovered " +
+           std::to_string(freeze_recovered_) + " skip-state-suppressed " +
+           std::to_string(freeze_skip_suppressed_total_);
+  }
+  // Session 164: one move/pair activity. Ends a dumped episode with the recovered line, and
+  // always moves the silence baseline. A rewound clock is a new match: the open episode (if
+  // any) closes without a recovered line and the watchdog disarms; the counters stay for the
+  // boundary summary, like every other per-match counter here.
+  std::string FreezeActivityLocked(uint64_t now_ms, uint32_t clock, const std::string& by) {
+    std::string recovered;
+    if (freeze_has_activity_ && clock < freeze_last_activity_clock_) {
+      freeze_episode_open_ = false;
+      freeze_armed_ = false;
+    } else if (freeze_episode_open_) {
+      freeze_episode_open_ = false;
+      ++freeze_recovered_;
+      recovered = FreezeRecoveredText(freeze_episodes_,
+                                      now_ms >= freeze_last_activity_ms_ ? now_ms - freeze_last_activity_ms_ : 0,
+                                      clock, by);
+    }
+    freeze_has_activity_ = true;
+    freeze_last_activity_ms_ = now_ms;
+    freeze_last_activity_clock_ = clock;
+    return recovered;
+  }
+  void FreezeArmLocked() {
+    freeze_armed_ = true;
+    freeze_armed_ever_ = true;
+  }
   void ResetLocked() {
     calls_ = nonzero_ = forced_ = rt_gt0_ = rt_presses_ = 0;
     out_362_ = out_79x_ = out_other_ = out_none_ = out_skipped_ = case3_pairs_ = 0;
@@ -1076,12 +1374,20 @@ struct ProbeSession {
     strike_pair_value_calls_ = strike_pair_value_human_ = strike_pair_value_human_minus1_ = 0;
     strike_switch_caller_calls_ = strike_switch_caller_human_ = 0;
     validity_human_a_ = validity_human_a_zero_ = validity_zero_predicate_burst_ = validity_detail_suppressed_ = 0;
+    strike_validity_forced_ = 0;
     validity_detail_seen_.clear();
     last_predicate_burst_clock_ = 0;
     strike_evaluator_calls_[0] = strike_evaluator_calls_[1] = strike_evaluator_calls_[2] = 0;
     strike_evaluator_human_[0] = strike_evaluator_human_[1] = strike_evaluator_human_[2] = 0;
     strike_evaluator_handled_human_[0] = strike_evaluator_handled_human_[1] =
         strike_evaluator_handled_human_[2] = 0;
+    freeze_armed_ = freeze_armed_ever_ = freeze_episode_open_ = freeze_has_activity_ = false;
+    freeze_has_move_ = freeze_has_pair_ = freeze_has_skip_ = freeze_skip_logged_ = false;
+    freeze_episodes_ = freeze_recovered_ = freeze_skip_suppressed_ = freeze_skip_suppressed_total_ = 0;
+    freeze_last_activity_ms_ = freeze_last_move_ms_ = freeze_last_pair_ms_ = freeze_last_skip_ms_ = 0;
+    freeze_last_activity_clock_ = freeze_last_move_clock_ = freeze_last_pair_clock_ = freeze_last_skip_clock_ = 0;
+    freeze_tick_clock_ = 0;
+    freeze_clock_changed_ms_ = 0;
     validity_windows_.clear();  // the per-match windows reset; validity_seen_ does NOT (per process)
     pending_ = false;
     pending_a_ = pending_d_ = 0;
@@ -1123,12 +1429,37 @@ struct ProbeSession {
   // process, like the S154 ones — NOT reset at the boundary).
   uint32_t validity_human_a_ = 0, validity_human_a_zero_ = 0, validity_zero_predicate_burst_ = 0,
            validity_detail_suppressed_ = 0;
+  uint32_t strike_validity_forced_ = 0;  // Session 164: narrow strike forces this match
   std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, uint32_t> validity_detail_seen_;
   uint32_t last_predicate_burst_clock_ = 0;
   uint32_t strike_evaluator_calls_[3] = {0, 0, 0};
   uint32_t strike_evaluator_human_[3] = {0, 0, 0};
   uint32_t strike_evaluator_handled_human_[3] = {0, 0, 0};
   bool strike_evaluator_announced_[3] = {false, false, false};
+  // Session 164 (the grapple-freeze watchdog): per-match state, reset at the boundary; the
+  // announce flag is per process, like the others. Times are wall milliseconds from the hooks'
+  // steady clock; clocks are match-clock frames.
+  bool freeze_announced_ = false;
+  bool freeze_armed_ = false, freeze_armed_ever_ = false, freeze_episode_open_ = false;
+  bool freeze_has_activity_ = false, freeze_has_move_ = false, freeze_has_pair_ = false, freeze_has_skip_ = false;
+  uint64_t freeze_last_activity_ms_ = 0, freeze_clock_changed_ms_ = 0;
+  uint32_t freeze_last_activity_clock_ = 0, freeze_tick_clock_ = 0;
+  std::string freeze_last_move_fn_;
+  uint32_t freeze_last_move_ = 0, freeze_last_move_ch_ = 0, freeze_last_move_target_ = 0, freeze_last_move_lr_ = 0;
+  uint32_t freeze_last_move_clock_ = 0;
+  uint64_t freeze_last_move_ms_ = 0;
+  uint32_t freeze_last_pair_a_ = 0, freeze_last_pair_b_ = 0, freeze_last_pair_x_ = 0, freeze_last_pair_y_ = 0;
+  uint32_t freeze_last_pair_lr_ = 0, freeze_last_pair_clock_ = 0;
+  uint64_t freeze_last_pair_ms_ = 0;
+  bool freeze_last_pair_skipped_ = false;
+  uint32_t freeze_last_skip_a_ = 0, freeze_last_skip_b_ = 0, freeze_last_skip_x_ = 0, freeze_last_skip_y_ = 0;
+  uint32_t freeze_last_skip_lr_ = 0, freeze_last_skip_clock_ = 0, freeze_last_skip_com_a_ = 0;
+  uint64_t freeze_last_skip_ms_ = 0;
+  bool freeze_skip_logged_ = false;
+  uint32_t freeze_skip_log_a_ = 0, freeze_skip_log_b_ = 0, freeze_skip_log_x_ = 0, freeze_skip_log_y_ = 0;
+  uint64_t freeze_skip_log_ms_ = 0;
+  uint32_t freeze_skip_suppressed_ = 0, freeze_skip_suppressed_total_ = 0;
+  uint32_t freeze_episodes_ = 0, freeze_recovered_ = 0;
   bool pending_ = false;
   uint32_t pending_a_ = 0, pending_d_ = 0;
   int prev_rt_ = 0;
