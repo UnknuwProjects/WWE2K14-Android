@@ -1,6 +1,7 @@
 // Session 71: the touch controls (android/java/.../TouchPad.java) on the PC. Draws the layout with Java2D into a PNG at
 // the phone's size and drives TouchPad with made-up touches, checking the pad state each one gives (exit code 1 when a
-// check fails). Built and run by tools/android/touch_preview.ps1; no Android needed.
+// check fails). S159: also the centre-card editor and a combo pill, drawn in Indonesian PlayStation style. Built and
+// run by tools/android/touch_preview.ps1; no Android needed.
 //   java TouchPreview OUT_DIR [WIDTH HEIGHT SIZE% OPACITY% [BACKGROUND.png]]
 import com.unknuw.wwe2k14.unofficial.TouchPad;
 
@@ -104,23 +105,20 @@ public class TouchPreview {
             }
             check("size " + sz + "% (used " + t.sizeUsed() + "%): no controls overlap" + (clash != null ? " (" + clash + ")" : ""), clash == null);
             check("size " + sz + "%: all on the screen" + (off != null ? " (" + off + " off)" : ""), off == null);
-            // S146: the editor's action row (top right) clear of every control in the default layout, except the
-            // top-centre VIEW / START pills' corner (PES's row covers START the same way); their centres stay tappable.
+            // S159: the teaching card's footer buttons (Cancel / Done, in the middle) clear of every control in
+            // the default layout, so no control is hiding under the way out of the editor.
             String under = null;
-            for (int k : new int[] {TouchPad.EDIT_RESET_THIS, TouchPad.EDIT_RESET_ALL, TouchPad.EDIT_CANCEL,
-                    TouchPad.EDIT_DONE}) {
+            t.startEdit();
+            for (int k : new int[] {TouchPad.EDIT_CANCEL, TouchPad.EDIT_DONE}) {
                 float[] r = t.editButtonBox(k);
                 for (Object[] o : b) {
                     float[] q = (float[]) o[1];
                     boolean hit = r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3];
                     if (hit && !o[0].equals("VIEW") && !o[0].equals("START")) under = (String) o[0];
                 }
-                for (int id : new int[] {TouchPad.BACK, TouchPad.START}) {
-                    float[] c = t.centre(id);
-                    if (c[0] >= r[0] && c[0] <= r[2] && c[1] >= r[1] && c[1] <= r[3]) under = "centre " + id;
-                }
             }
-            check("size " + sz + "%: the action row clear of the controls" + (under != null ? " (" + under + ")" : ""), under == null);
+            check("size " + sz + "%: the card's Cancel / Done clear of the controls" + (under != null ? " (" + under + ")" : ""), under == null);
+            t.endEdit(false);
         }
 
         // Made-up touches at the controls' own spots (from the layout).
@@ -205,40 +203,88 @@ public class TouchPreview {
         check("edit: L3 moved", Math.abs(g.centre(TouchPad.L3)[0] - (gl[0] + 0.1f * H)) < 1);
         float[] cancel = g.editButtonCentre(TouchPad.EDIT_CANCEL);
         g.editDown(0, cancel[0], cancel[1]);
-        check("edit: CANCEL", g.editUp(0, cancel[0], cancel[1]) == TouchPad.EDIT_CANCEL);
+        check("edit: CANCEL with changes asks first (S159)",
+                g.editUp(0, cancel[0], cancel[1]) == TouchPad.EDIT_NONE && g.confirmOpen());
+        float[] discard = g.editButtonCentre(TouchPad.EDIT_CANCEL);  // the confirming button now
+        g.editDown(0, discard[0], discard[1]);
+        check("edit: CANCEL confirmed", g.editUp(0, discard[0], discard[1]) == TouchPad.EDIT_CANCEL);
         g.endEdit(false);
         check("edit: CANCEL put L3 back", Math.abs(g.centre(TouchPad.L3)[0] - gl[0]) < 1 && Math.abs(g.centre(TouchPad.L3)[1] - gl[1]) < 1
                 && Math.abs(g.centre(TouchPad.LSTICK)[0] - ls1[0]) < 1);
         g.startEdit();
         float[] reset = g.editButtonCentre(TouchPad.EDIT_RESET_ALL);
         g.editDown(0, reset[0], reset[1]);
-        check("edit: RESET ALL", g.editUp(0, reset[0], reset[1]) == TouchPad.EDIT_RESET_ALL && !g.moved()
+        check("edit: RESET ALL asks first (S159)",
+                g.editUp(0, reset[0], reset[1]) == TouchPad.EDIT_NONE && g.confirmOpen() && g.moved());
+        float[] resetYes = g.editButtonCentre(TouchPad.EDIT_RESET_ALL);  // the confirming button now
+        g.editDown(0, resetYes[0], resetYes[1]);
+        check("edit: RESET ALL confirmed", g.editUp(0, resetYes[0], resetYes[1]) == TouchPad.EDIT_RESET_ALL && !g.moved()
                 && g.centre(TouchPad.A)[0] == a0[0] && g.centre(TouchPad.LSTICK)[0] == ls0[0]);
         float[] rs = g.editButtonCentre(TouchPad.EDIT_RESET_ALL);
         g.editDown(0, rs[0], rs[1]);
-        check("edit: a finger that slides off a button taps nothing", g.editUp(0, rs[0], rs[1] + 0.3f * H) == TouchPad.EDIT_NONE);
-        // L3 dropped under RESET ALL is still picked up (a drag is the control, a tap is the button). It stops at the
-        // screen's edge, so its centre sits inside the button rather than on the button's centre.
+        check("edit: a finger that slides off a button taps nothing", g.editUp(0, rs[0], rs[1] + 0.3f * H) == TouchPad.EDIT_NONE
+                && !g.confirmOpen());
+        // S159: a control dragged into the middle is not lost under the card - the card steps aside for it, and
+        // it can be picked up again where it lies.
         float[] l3 = g.centre(TouchPad.L3);
         g.editDown(0, l3[0], l3[1]);
-        g.editMove(0, rs[0], rs[1]);
-        g.editUp(0, rs[0], rs[1]);
-        float[] rsBox = g.editButtonBox(TouchPad.EDIT_RESET_ALL);
-        float[] l3Under = g.centre(TouchPad.L3);
-        check("edit: L3 under RESET ALL", l3Under[0] >= rsBox[0] && l3Under[0] <= rsBox[2]
-                && l3Under[1] >= rsBox[1] && l3Under[1] <= rsBox[3]);
-        g.editDown(0, rs[0], rs[1]);
-        check("edit: a press there drags L3, not RESET ALL", g.editMove(0, l3[0], l3[1]) && g.editUp(0, l3[0], l3[1]) == TouchPad.EDIT_NONE
-                && Math.abs(g.centre(TouchPad.L3)[0] - l3[0]) < 1);
-        g.editDown(0, l3[0], l3[1]);
-        g.editMove(0, rs[0], rs[1]);
-        g.editUp(0, rs[0], rs[1]);
-        g.editDown(0, rs[0], rs[1]);
-        g.editMove(0, rs[0] + 2, rs[1] + 2);  // a tap's small wobble
-        check("edit: a tap on L3 lying on RESET ALL is RESET ALL", g.editUp(0, rs[0] + 2, rs[1] + 2) == TouchPad.EDIT_RESET_ALL
+        g.editMove(0, w / 2f, h / 2f);
+        g.editUp(0, w / 2f, h / 2f);
+        float[] card = g.cardBox(), l3Box = null;
+        for (Object[] o : g.boxes()) if (o[0].equals("L3")) l3Box = (float[]) o[1];
+        check("edit: L3 dropped in the middle, the card steps aside",
+                !(card[0] < l3Box[2] && l3Box[0] < card[2] && card[1] < l3Box[3] && l3Box[1] < card[3]));
+        float[] l3Mid = g.centre(TouchPad.L3);
+        g.editDown(0, l3Mid[0], l3Mid[1]);
+        check("edit: and L3 there is picked up again, not the card",
+                g.selectedControl() == TouchPad.L3 && g.editUp(0, l3Mid[0], l3Mid[1]) == TouchPad.EDIT_NONE);
+        // Put it back: Reset this on the card's footer.
+        float[] resetThis = g.editButtonCentre(TouchPad.EDIT_RESET_THIS);
+        g.editDown(0, resetThis[0], resetThis[1]);
+        check("edit: RESET THIS puts L3 back", g.editUp(0, resetThis[0], resetThis[1]) == TouchPad.EDIT_RESET_THIS
                 && Math.abs(g.centre(TouchPad.L3)[0] - l3[0]) < 1);
         g.endEdit(true);
         check("edit: after RESET ALL + DONE nothing is moved", !g.moved() && g.layoutText().equals("wwe2k14 touch layout 1\n"));
+        // S159: the centre-card editor and a combo, in Indonesian PlayStation style (the player's own setup).
+        TouchPad id = new TouchPad();
+        id.setIndonesian(true);
+        id.setButtonStyle(TouchPad.BUTTON_STYLE_PLAYSTATION);
+        id.layout(w, h, size, opacity);
+        id.startEdit();
+        render(id, w, h, bg, new File(dir, "touch_editor_teaching.png"));
+        float[] idX = id.centre(TouchPad.X);
+        id.editDown(0, idX[0], idX[1]);
+        id.editUp(0, idX[0], idX[1]);
+        check("editor: Kotak selected, its card clear of it", id.selectedControl() == TouchPad.X
+                && id.panelBox() != null && idX[0] > id.panelBox()[2]);
+        render(id, w, h, bg, new File(dir, "touch_editor_card.png"));
+        id.editDown(0, w / 2f, 0.02f * H);  // deselect
+        id.editUp(0, w / 2f, 0.02f * H);
+        float[] addBox = id.addComboBox();
+        id.editDown(0, (addBox[0] + addBox[2]) / 2, (addBox[1] + addBox[3]) / 2);
+        id.editUp(0, (addBox[0] + addBox[2]) / 2, (addBox[1] + addBox[3]) / 2);
+        for (int chip : new int[] {0, 5}) {  // L2, Kotak
+            float[] chipBox = id.chipBox(chip);
+            id.editDown(0, (chipBox[0] + chipBox[2]) / 2, (chipBox[1] + chipBox[3]) / 2);
+            id.editUp(0, (chipBox[0] + chipBox[2]) / 2, (chipBox[1] + chipBox[3]) / 2);
+        }
+        render(id, w, h, bg, new File(dir, "touch_editor_picker.png"));
+        float[] createBox = id.comboPickerCreateBox();
+        id.editDown(0, (createBox[0] + createBox[2]) / 2, (createBox[1] + createBox[3]) / 2);
+        id.editUp(0, (createBox[0] + createBox[2]) / 2, (createBox[1] + createBox[3]) / 2);
+        check("combo: L2 + Kotak made from the picker", id.comboCount() == 1
+                && id.selectedControl() == TouchPad.COMBO1);
+        render(id, w, h, bg, new File(dir, "touch_editor_combo.png"));
+        float[] doneId = id.editButtonCentre(TouchPad.EDIT_DONE);
+        id.editDown(0, doneId[0], doneId[1]);
+        check("editor: Selesai", id.editUp(0, doneId[0], doneId[1]) == TouchPad.EDIT_DONE);
+        id.endEdit(true);
+        float[] comboCentre = id.centre(TouchPad.COMBO1);
+        check("combo: the gold pill presses L2 and Kotak together",
+                id.down(0, comboCentre[0], comboCentre[1]) && id.lt() == 1f && id.buttons() == (1 << TouchPad.X));
+        render(id, w, h, bg, new File(dir, "touch_combo_pressed.png"));
+        id.cancel();
+
         System.out.println(failures == 0 ? "all checks passed" : failures + " check(s) failed");
         System.exit(failures == 0 ? 0 : 1);
     }

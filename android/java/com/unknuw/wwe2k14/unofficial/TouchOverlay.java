@@ -9,6 +9,11 @@
 //
 // S146 (the button editor): the editor itself - the selected control's panel, pinch, per-control opacity / shown /
 // sticky / snap - all lives in TouchPad; this view only hands it the touches and the Canvas as before.
+//
+// S159 (the centre card and combos): still all TouchPad. This view keeps the editor's language in step with the
+// launcher / in-game panel choice (it used to read it once, in the constructor, so a change in the panel left the
+// editor in the old language), hides the settings gear while editing (it sits over this view and could take the
+// tap meant for the card), buzzes for a trigger or combo press too, and lets Back ask before discarding.
 package com.unknuw.wwe2k14.unofficial;
 
 import android.content.Context;
@@ -122,6 +127,10 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
 
     // v0.6.0: the settings gear (top right, same layer as the corner icon); null in the standalone editor. GameActivity adds it above this view.
     private final GearButton gear;
+    // S159: the launcher settings file, watched by its stamp so the editor's language follows a change made in
+    // the launcher or the in-game panel (both write this file) without reading it on every pass.
+    private final File settingsFile;
+    private long settingsStamp = Long.MIN_VALUE;
 
     public TouchOverlay(Context context, int mode, int size, int opacity, boolean vibrate) {
         this(context, mode, size, opacity, vibrate, false, TouchPad.BUTTON_STYLE_XBOX);
@@ -145,7 +154,8 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         gear = standalone ? null : new GearButton(context);
         pad.setLayoutText(readLayout(context));
         pad.setButtonStyle(buttonStyle);
-        pad.setIndonesian(UserFolder.isIndonesian(context));  // the edit mode's buttons and hint follow the launcher's language
+        settingsFile = new File(UserFolder.homeDir(context), "launcher_settings.json");
+        syncLanguage(true);  // the editor's words follow the launcher's language
         setFocusable(false);
         setVisibility(GONE);  // updateShown shows it when wanted
         if (!standalone) {
@@ -219,13 +229,19 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
     public void startEdit(EditListener listener) {
         if (pad.editing()) return;
         editListener = listener;
+        syncLanguage(true);  // S159: the language as it is now, not as it was when this view was made
         pad.startEdit();
         sendPad();
         Log.i(TAG, "touch controls: edit mode");
         invalidate();
+        updateShown();  // the gear steps aside for the editor
     }
-    /** Ends the edit mode without keeping the changes (Back while editing). */
-    public void cancelEdit() { endEdit(false); }
+    /** Back while editing: the editor asks first when there are unsaved changes (S159); with nothing to lose it
+     * ends without keeping them. */
+    public void cancelEdit() {
+        if (pad.requestCancel()) invalidate();
+        else endEdit(false);
+    }
 
     private void endEdit(boolean save) {
         if (!pad.editing()) return;
@@ -287,8 +303,24 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         }
     }
 
+    // S159: the editor's language, kept in step like the button style. The launcher and the in-game panel both
+    // save the choice to launcher_settings.json the moment it is picked (16 = Indonesian; automatic and every
+    // other language read as English here, the same rule the launcher's own words follow), so watching that
+    // file's stamp is enough. Forced when the editor opens; on the 200 ms pass only while it is open.
+    private void syncLanguage(boolean force) {
+        long stamp = settingsFile.lastModified() * 31 + settingsFile.length();
+        if (!force && stamp == settingsStamp) return;
+        settingsStamp = stamp;
+        boolean indonesian = UserFolder.isIndonesian(getContext());
+        if (indonesian != pad.indonesian()) {
+            pad.setIndonesian(indonesian);
+            invalidate();
+        }
+    }
+
     private void updateShown() {
         syncButtonStyle();  // S141: the panel's button style, live (no restart)
+        if (pad.editing()) syncLanguage(false);  // S159: and the editor's language with it
         // (Kept on the screen while editing, even if a controller connects meanwhile.)
         boolean want = standalone || pad.editing() || mode == MODE_ALWAYS || (mode == MODE_AUTO && !(controllerConnected() && padOpened()));
         // S114 PADVIS: the menu touch (src/touch_padvis.h) hides the controls on the menus until the corner icon brings them back, keeps them
@@ -345,8 +377,12 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         if (toggle != null)
             toggle.update(base && !pad.editing() && !pickerUp && !panelUp && (vis & PadToggle.ICON) != 0, shown && !portrait ? pad.shownBoxes() : null);
         // v0.6.0: the settings gear (always there in a game, open or not: it is the close control too). Its place
-        // follows the controls' boxes, the corner icon's rule.
-        if (gear != null) gear.update(shown && !portrait ? pad.shownBoxes() : null, panelUp);
+        // follows the controls' boxes, the corner icon's rule. S159: not while editing - it sits over the editor
+        // and could take a tap meant for the card, and the panel it opens is no use mid-edit.
+        if (gear != null) {
+            gear.setVisibility(pad.editing() ? GONE : VISIBLE);
+            if (!pad.editing()) gear.update(shown && !portrait ? pad.shownBoxes() : null, panelUp);
+        }
         if (!standalone) PadToggle.padOnScreen(shown && !portrait);
     }
 
@@ -420,6 +456,7 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN && hudHit(e.getX(), e.getY(), getWidth(), getHeight())) return false;
         if (pad.editing()) return onEditTouch(e);
         int before = pad.buttons();
+        float beforeLt = pad.lt(), beforeRt = pad.rt();
         boolean changed = false;
         int action = e.getActionMasked();
         switch (action) {
@@ -445,7 +482,9 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         if (changed) {
             if (!active) syncActive();
             sendPad();
-            if (vibrate && (pad.buttons() & ~before) != 0) buzz();
+            // S159: a trigger (or a combo of triggers) buzzes too, not only a button bit.
+            if (vibrate && ((pad.buttons() & ~before) != 0
+                    || (pad.lt() > 0 && beforeLt == 0) || (pad.rt() > 0 && beforeRt == 0))) buzz();
             invalidate();
         }
         return true;
@@ -480,8 +519,20 @@ public class TouchOverlay extends View implements InputManager.InputDeviceListen
         }
         if (done == TouchPad.EDIT_DONE) endEdit(true);
         else if (done == TouchPad.EDIT_CANCEL) endEdit(false);
-        else if (redraw) invalidate();
+        else if (redraw) {
+            invalidate();
+            // S159: the card's fade and the Reset-this notice finish on their own; draw again until they settle.
+            handler.removeCallbacks(editTick);
+            if (pad.cardAnimating()) handler.postDelayed(editTick, 16);
+        }
         return true;
+    }
+
+    private final Runnable editTick = this::editTickStep;
+
+    private void editTickStep() {
+        invalidate();
+        if (pad.editing() && pad.cardAnimating()) handler.postDelayed(editTick, 16);
     }
 
     private void buzz() {

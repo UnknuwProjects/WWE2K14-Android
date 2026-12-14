@@ -427,6 +427,97 @@ inline std::string StrikeSwitchCallerFirstSeenText(uint32_t lr) {
   return "strike switch-caller first seen from " + Hex(lr);
 }
 inline bool NoteStrikeSwitchCallerSite(uint32_t lr) { return NoteTestSite(lr); }
+// Session 157 (the upstream strike hunt): session 070 closed the beta.8 question from the other
+// side — the eligibility predicate said the human reverser was eligible 131 times in five bursts
+// during CPU strike moves, with no RT edge, no validity NONZERO and no pair in any of them, and
+// the binary hunt shows why the gates are the wrong place to look: the four 523 sites, the
+// 444/451/457 switch and the 207 fragment all sit inside event-driven hit-resolution evaluators
+// that take a struct ([struct+256] attacker, [struct+272] defender/reverser, [struct+292] move)
+// and return 1 = handled / 0 = keep walking the chain, and none of those functions calls the
+// interaction test at all. The window decision is therefore which sub-evaluator claims the hit
+// first, made before or outside the gates beta.8 probed. Three evaluator entries are probed here,
+// log-only, announce and first-seen before any filter, original always called, result captured in
+// a local and never written back (the beta.8 predicate pattern):
+//   523B entry flat sub_82680A20 (PE 0x82685820, INTERIOR, own prologue, 1 direct bl caller in the
+//     decider phase, return address flat 0x8268B120; r3 = struct, proven by the caller's
+//     `mr r3, r31` and the body's [r3+272] reads).
+//   523A function flat sub_824F1DA0 (PE 0x824F6BA0, INTERIOR, own prologue, 1 direct bl caller,
+//     return address flat 0x82684590). This one does NOT take the struct: r3 is a char, r4 an
+//     index into the 9-slot character table at 0x836F38D0 (the body loads table[r4] as the other
+//     char; the caller passes [defender+1220] there), and r5 is the caller's [struct+288] flag.
+//     The probe reads the same table slot, guarded to the table's 9 entries, so both chars and
+//     their human/CPU readings are on the line without inventing a struct the call never carried.
+//   Sub-evaluator chain head flat sub_82686BE8 (PE 0x8268B9E8, INTERIOR, own prologue, 3 direct
+//     bl callers; r3 = struct, proven by the body's [r3+292]/[r3+272]/[r3+256] reads). Its body
+//     is the "try each sub-evaluator, nonzero = handled" chain, so its result on a failed human
+//     strike hit names whether some other claim took the hit before the counter could.
+// The 523C/523D function (PE 0x826C2550, flat 0x826BD750) is deliberately NOT hooked: it is
+// GAP-after in .pdata, so its emitted symbol is unproven until codegen/link, and listing it risks
+// the split-function failure the manifest warns about. It joins only if a later round proves the
+// emit whole. No evaluator return is ever forced: a forced 1 would report "handled" with no pair
+// installed and leave the interaction state stuck.
+inline constexpr uint32_t kStrikeEvaluator523BEntry = 0x82680A20u;   // 523B evaluator (flat; PE 0x82685820)
+inline constexpr uint32_t kStrikeEvaluator523AEntry = 0x824F1DA0u;   // 523A/207 function (flat; PE 0x824F6BA0)
+inline constexpr uint32_t kStrikeEvaluatorChainEntry = 0x82686BE8u;  // sub-evaluator chain (flat; PE 0x8268B9E8)
+inline constexpr uint32_t kCharTable = 0x836F38D0u;                 // 9-slot character table (the 523A index base)
+inline constexpr uint32_t kCharTableSlots = 9;
+// One burst, for the validity dedup and the predicate-burst window below: calls of the same shape
+// within this many frames of the last logged one are one burst (the beta.8 predicate bursts ran
+// 0.2-1.4 s; 120 frames is 2 s at 60 fps, 4 s at the 30 fps lock — frames, like the edge window).
+inline constexpr uint32_t kStrikeBurstFrames = 120;
+enum class StrikeEvaluator { k523B = 0, k523A = 1, kChain = 2 };
+inline const char* StrikeEvaluatorLabel(StrikeEvaluator kind) {
+  switch (kind) {
+    case StrikeEvaluator::k523B: return "523b";
+    case StrikeEvaluator::k523A: return "523a";
+    case StrikeEvaluator::kChain: return "chain";
+  }
+  return "?";
+}
+inline std::string StrikeEvaluatorText(const char* label, uint32_t lr, uint32_t struct_ptr, uint32_t attacker,
+                                       uint32_t com_attacker, uint32_t attacker_move, uint32_t defender,
+                                       uint32_t com_defender, uint32_t defender_move, uint32_t move, uint32_t clock,
+                                       uint32_t result) {
+  return std::string("strike evaluator ") + label + " from " + Hex(lr) + ": struct=" + Hex(struct_ptr) +
+         " attacker=" + Hex(attacker) + " com_attacker=" + std::to_string(com_attacker) +
+         " attacker_move=" + std::to_string(attacker_move) + " defender=" + Hex(defender) +
+         " com_defender=" + std::to_string(com_defender) + " defender_move=" + std::to_string(defender_move) +
+         " move=" + std::to_string(move) + " clk=" + std::to_string(clock) + " -> " + std::to_string(result);
+}
+inline std::string StrikeEvaluator523AText(uint32_t lr, uint32_t ch, uint32_t com_ch, uint32_t ch_move, uint32_t index,
+                                           uint32_t index_char, uint32_t com_index, uint32_t index_move, uint32_t flag,
+                                           uint32_t clock, uint32_t result) {
+  return "strike evaluator 523a from " + Hex(lr) + ": char=" + Hex(ch) + " com_char=" + std::to_string(com_ch) +
+         " char_move=" + std::to_string(ch_move) + " index=" + std::to_string(index) +
+         " index_char=" + Hex(index_char) + " com_index=" + std::to_string(com_index) +
+         " index_move=" + std::to_string(index_move) + " flag=" + std::to_string(flag) +
+         " clk=" + std::to_string(clock) + " -> " + std::to_string(result);
+}
+inline std::string StrikeEvaluatorAnnounceText(StrikeEvaluator kind) {
+  return std::string("strike evaluator ") + StrikeEvaluatorLabel(kind) +
+         " probe on (S157): callers are first-seen logged before the filter; human-involved calls log both chars, the move and the original result";
+}
+inline std::string StrikeEvaluatorFirstSeenText(StrikeEvaluator kind, uint32_t lr) {
+  return std::string("strike evaluator ") + StrikeEvaluatorLabel(kind) + " first seen from " + Hex(lr);
+}
+inline bool NoteStrikeEvaluatorSite(uint32_t lr) { return NoteTestSite(lr); }
+// Session 157: one validity call in full — the fields the first-seen/example lines never carried
+// (both chars with human/CPU and current moves, the clock, and whether the call landed inside a
+// predicate-eligibility burst). Session 070 left two shapes indistinguishable: validity called
+// during an eligible burst and returning 0, or validity never called there at all. This line,
+// deduped per burst in the session, is the sample that separates them; a result-0 line with
+// a = human just before a class-II counter pair (444/451/207/524) is the other deciding sample.
+inline std::string ValidityDetailText(uint32_t lr, uint32_t a, uint32_t com_a, uint32_t a_move, uint32_t d,
+                                      uint32_t com_d, uint32_t d_move, uint32_t b, uint32_t c, uint32_t e,
+                                      uint32_t clock, uint32_t result, bool in_window, uint32_t edge_age,
+                                      bool predicate_burst) {
+  return "82655818 validity detail from " + Hex(lr) + ": a=" + Hex(a) + " com_a=" + std::to_string(com_a) +
+         " a_move=" + std::to_string(a_move) + " d=" + Hex(d) + " com_d=" + std::to_string(com_d) +
+         " d_move=" + std::to_string(d_move) + " b=" + std::to_string(b) + " c=" + std::to_string(c) +
+         " e=" + Hex(e) + " clk=" + std::to_string(clock) + " -> " + std::to_string(result) +
+         (in_window ? " (edge+" + std::to_string(edge_age) + "f)" : " (no edge)") +
+         " predicate_burst=" + (predicate_burst ? "1" : "0");
+}
 // First-seen notes for the gate (round 3): true the first time a gate caller is seen, false after.
 // Shares NoteTestSite's set: a gate caller (a return address of `bl sub_8254E608`) can never coincide with
 // a test caller (a return address of `bl sub_82655818`), so the shared set keeps the per-caller first-seen
@@ -774,11 +865,65 @@ struct ProbeSession {
   // Session 154: the strike-gate counters. The predicate count that matters is a human reverser
   // refused (result 0) at one of the four 523 sites — that is the only shape a later force could
   // flip — so it is counted apart from raw calls.
-  void StrikePredicateNote(bool human_involved, bool site_523, bool human_reverser, uint32_t result) {
+  void StrikePredicateNote(bool human_involved, bool site_523, bool human_reverser, uint32_t result, uint32_t mode,
+                           uint32_t clock) {
     const std::lock_guard<std::mutex> lock(mutex_);
     ++strike_predicate_calls_;
     if (human_involved) ++strike_predicate_human_;
     if (site_523 && human_reverser && result == 0) ++strike_predicate_523_human_zero_;
+    // Session 157: a mode-1 call that finds the human reverser eligible opens (or extends) the
+    // eligibility burst the validity detail is judged against — session 070's five bursts were
+    // exactly this shape, with no validity line inside any of them.
+    if (mode == 1 && human_reverser && result != 0) last_predicate_burst_clock_ = clock;
+  }
+  // Session 157: one validity call with its human/CPU readings, counted every hit and logged at
+  // most once per burst per (lr, a, d, b, c, result) shape, and only when a human is involved —
+  // the deciding samples are a human-a result 0 inside a predicate burst (the window that never
+  // opened) and a human-a result 0 just before a class-II pair. Returns the detail line or "".
+  std::string ValidityDetail(uint32_t lr, uint32_t a, uint32_t com_a, uint32_t a_move, uint32_t d, uint32_t com_d,
+                             uint32_t d_move, uint32_t b, uint32_t c, uint32_t e, uint32_t result, uint32_t clock) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const bool human_a = com_a == 0;
+    const bool human_involved = human_a || com_d == 0;
+    const bool predicate_burst = last_predicate_burst_clock_ != 0 && clock >= last_predicate_burst_clock_ &&
+                                 (clock - last_predicate_burst_clock_) <= kStrikeBurstFrames;
+    if (human_a) {
+      ++validity_human_a_;
+      if (result == 0) {
+        ++validity_human_a_zero_;
+        if (predicate_burst) ++validity_zero_predicate_burst_;
+      }
+    }
+    if (!human_involved) return "";
+    const auto key = std::make_tuple(lr, a, d, b, c, result);
+    const auto it = validity_detail_seen_.find(key);
+    if (it != validity_detail_seen_.end() && clock >= it->second && (clock - it->second) <= kStrikeBurstFrames) {
+      ++validity_detail_suppressed_;
+      return "";
+    }
+    validity_detail_seen_[key] = clock;
+    const bool in_window = InWindowLocked(clock);
+    return ValidityDetailText(lr, a, com_a, a_move, d, com_d, d_move, b, c, e, clock, result, in_window,
+                              in_window ? clock - last_edge_clock_ : 0, predicate_burst);
+  }
+  // Session 157: one evaluator entry call. Handled-human (a human involved and the original
+  // returned nonzero) is counted apart: on a failed human strike hit, a handled chain with no
+  // counter pair is the other claim that took the hit first.
+  void StrikeEvaluatorNote(StrikeEvaluator kind, bool human_involved, uint32_t result) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const int i = static_cast<int>(kind);
+    ++strike_evaluator_calls_[i];
+    if (human_involved) {
+      ++strike_evaluator_human_[i];
+      if (result != 0) ++strike_evaluator_handled_human_[i];
+    }
+  }
+  std::string StrikeEvaluatorAnnounce(StrikeEvaluator kind) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const int i = static_cast<int>(kind);
+    if (strike_evaluator_announced_[i]) return "";
+    strike_evaluator_announced_[i] = true;
+    return StrikeEvaluatorAnnounceText(kind);
   }
   void StrikePairValueNote(bool human, int32_t result) {
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -840,6 +985,20 @@ struct ProbeSession {
   uint32_t strike_pair_value_human_minus1() const { return strike_pair_value_human_minus1_; }
   uint32_t strike_switch_caller_calls() const { return strike_switch_caller_calls_; }
   uint32_t strike_switch_caller_human() const { return strike_switch_caller_human_; }
+  // Session 157 counters, for the host test.
+  uint32_t validity_human_a() const { return validity_human_a_; }
+  uint32_t validity_human_a_zero() const { return validity_human_a_zero_; }
+  uint32_t validity_zero_predicate_burst() const { return validity_zero_predicate_burst_; }
+  uint32_t validity_detail_suppressed() const { return validity_detail_suppressed_; }
+  uint32_t strike_evaluator_calls(StrikeEvaluator kind) const {
+    return strike_evaluator_calls_[static_cast<int>(kind)];
+  }
+  uint32_t strike_evaluator_human(StrikeEvaluator kind) const {
+    return strike_evaluator_human_[static_cast<int>(kind)];
+  }
+  uint32_t strike_evaluator_handled_human(StrikeEvaluator kind) const {
+    return strike_evaluator_handled_human_[static_cast<int>(kind)];
+  }
 
  private:
   std::string SummaryLocked() const {
@@ -864,7 +1023,11 @@ struct ProbeSession {
   // so a match without a validity call keeps the summary byte-identical to before.
   std::string ValiditySummaryLocked() const {
     if (validity_calls_ == 0) return "";
-    std::string s = "; validity calls " + std::to_string(validity_calls_) + ", nonzero " + std::to_string(validity_nonzero_);
+    std::string s = "; validity calls " + std::to_string(validity_calls_) + ", nonzero " + std::to_string(validity_nonzero_) +
+                    ", human-a " + std::to_string(validity_human_a_) + ", human-a-zero " +
+                    std::to_string(validity_human_a_zero_) + ", validity-zero-predicate-burst " +
+                    std::to_string(validity_zero_predicate_burst_) + ", detail-suppressed " +
+                    std::to_string(validity_detail_suppressed_);
     for (const auto& [window, counts] : validity_windows_) {
       s += " b" + std::to_string(window.first) + "c" + std::to_string(window.second) + " " +
            std::to_string(counts.first) + "/" + std::to_string(counts.second);
@@ -877,7 +1040,8 @@ struct ProbeSession {
   std::string ProbeSummaryLocked() const {
     if (pair_skip_ == 0 && pair_keep_ == 0 && pair_unclass_ == 0 && pair_skipped_ == 0 && check_b_inputs_ == 0 &&
         tail_check_inputs_ == 0 && new_site_ == 0 && strike_predicate_calls_ == 0 &&
-        strike_pair_value_calls_ == 0 && strike_switch_caller_calls_ == 0)
+        strike_pair_value_calls_ == 0 && strike_switch_caller_calls_ == 0 &&
+        strike_evaluator_calls_[0] == 0 && strike_evaluator_calls_[1] == 0 && strike_evaluator_calls_[2] == 0)
       return "";
     return "; pair block would-skip " + std::to_string(pair_skip_) + ", would-keep " + std::to_string(pair_keep_) +
            ", unclassified " + std::to_string(pair_unclass_) + ", skipped " + std::to_string(pair_skipped_) +
@@ -888,7 +1052,20 @@ struct ProbeSession {
            std::to_string(strike_predicate_523_human_zero_) + "; strike pair-value calls " +
            std::to_string(strike_pair_value_calls_) + " human " + std::to_string(strike_pair_value_human_) +
            " human-minus1 " + std::to_string(strike_pair_value_human_minus1_) + "; strike switch-caller calls " +
-           std::to_string(strike_switch_caller_calls_) + " human " + std::to_string(strike_switch_caller_human_);
+           std::to_string(strike_switch_caller_calls_) + " human " + std::to_string(strike_switch_caller_human_) +
+           StrikeEvaluatorSummaryLocked();
+  }
+  // Session 157: the evaluator segment, one "label calls N human H handled-human X" per entry.
+  std::string StrikeEvaluatorSummaryLocked() const {
+    std::string s;
+    for (int i = 0; i < 3; ++i) {
+      s += "; strike evaluator ";
+      s += StrikeEvaluatorLabel(static_cast<StrikeEvaluator>(i));
+      s += " calls " + std::to_string(strike_evaluator_calls_[i]) + " human " +
+           std::to_string(strike_evaluator_human_[i]) + " handled-human " +
+           std::to_string(strike_evaluator_handled_human_[i]);
+    }
+    return s;
   }
   void ResetLocked() {
     calls_ = nonzero_ = forced_ = rt_gt0_ = rt_presses_ = 0;
@@ -898,6 +1075,13 @@ struct ProbeSession {
     strike_predicate_calls_ = strike_predicate_human_ = strike_predicate_523_human_zero_ = 0;
     strike_pair_value_calls_ = strike_pair_value_human_ = strike_pair_value_human_minus1_ = 0;
     strike_switch_caller_calls_ = strike_switch_caller_human_ = 0;
+    validity_human_a_ = validity_human_a_zero_ = validity_zero_predicate_burst_ = validity_detail_suppressed_ = 0;
+    validity_detail_seen_.clear();
+    last_predicate_burst_clock_ = 0;
+    strike_evaluator_calls_[0] = strike_evaluator_calls_[1] = strike_evaluator_calls_[2] = 0;
+    strike_evaluator_human_[0] = strike_evaluator_human_[1] = strike_evaluator_human_[2] = 0;
+    strike_evaluator_handled_human_[0] = strike_evaluator_handled_human_[1] =
+        strike_evaluator_handled_human_[2] = 0;
     validity_windows_.clear();  // the per-match windows reset; validity_seen_ does NOT (per process)
     pending_ = false;
     pending_a_ = pending_d_ = 0;
@@ -934,6 +1118,17 @@ struct ProbeSession {
   bool strike_predicate_announced_ = false;
   bool strike_pair_value_announced_ = false;
   bool strike_switch_caller_announced_ = false;
+  // Session 157: validity-detail counters + per-burst dedup (per match), the last eligibility
+  // burst clock (per match), and the evaluator counters (per match) with announce flags (per
+  // process, like the S154 ones — NOT reset at the boundary).
+  uint32_t validity_human_a_ = 0, validity_human_a_zero_ = 0, validity_zero_predicate_burst_ = 0,
+           validity_detail_suppressed_ = 0;
+  std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, uint32_t> validity_detail_seen_;
+  uint32_t last_predicate_burst_clock_ = 0;
+  uint32_t strike_evaluator_calls_[3] = {0, 0, 0};
+  uint32_t strike_evaluator_human_[3] = {0, 0, 0};
+  uint32_t strike_evaluator_handled_human_[3] = {0, 0, 0};
+  bool strike_evaluator_announced_[3] = {false, false, false};
   bool pending_ = false;
   uint32_t pending_a_ = 0, pending_d_ = 0;
   int prev_rt_ = 0;

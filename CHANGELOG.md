@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.7.2-beta.1] - 2026-12-14
+
+### Added
+
+- Strike counter probes, upstream this time (Session 157): beta.8 proved the eligibility predicate always lets the user through, so forcing it would change nothing — the decision fails earlier. Strike has no polling like grapple; its counter sites sit inside event-driven hit evaluators. Three new log-only probes watch the 523 evaluators and the chain around them, announced before their filters, and the match summary carries the deciding count, `validity-zero-predicate-burst`. One normal match with Auto Reverse on separates the shapes: validity refuses while the user is eligible, validity is never called, or another evaluator claims the hit first. Strike is still manual in this beta.
+- Breakpoint probes (Session 158): losing by submission twice asked for an anti-breakpoint cheat. The hold class, the tap-out script, the recorder and the finish mapper are mapped, and refusing the recorder for a human loser looks like the right guard — but what the script does after a refused recorder is unproven, so no toggle ships yet. Log-only probes record every finish, the submission meter and the tap-out and escape scripts. One match where the CPU applies a submission decides the meter's owner and rate.
+- Touch editor, redesigned (Session 159): the full-width strip is gone. A floating card sits in the middle and steps aside from the control being edited, fading while you drag or pinch; sliders show their percent with step buttons, switches explain themselves, and Cancel, Reset this and Done live in the card footer. The editor language now follows the launcher and panel choice instead of being read once. Add combo is in at last: up to four gold pills that press two game buttons at once, labelled for the PlayStation or Xbox style, with their own size, opacity, hide, sticky and snap. Old layouts load exactly as before, and older builds skip the new combo lines safely.
+
+This is a beta build, not a release: the APK is an Actions artifact only and expires after seven days. The stable v0.7.1 release waits while strike reversal is proven first.
+
 ## [v0.7.1-beta.9] - 2026-12-13
 
 ### Added

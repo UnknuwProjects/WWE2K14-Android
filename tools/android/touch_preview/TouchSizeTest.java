@@ -1,8 +1,11 @@
-// S114 lane PADSIZE + S146 (the button editor): the per-control settings of the touch controls on the PC
-// (TouchSizeSlider.java, TouchPad.java): the size slider's maths, the selected control's panel (size and opacity
-// sliders, Shown / Sticky / Snap switches, the panel flipping away from a low control), pinch to resize, reset this /
-// reset all, the face buttons moving and sizing on their own, sticky holds and hidden controls in a game, and the
-// saved layout (round trip, old files read the same, new keyword lines an old build skips, broken lines skipped).
+// S114 lane PADSIZE + S146 (the button editor) + S159 (the centre card and combos): the per-control settings of
+// the touch controls on the PC (TouchSizeSlider.java, TouchPad.java): the size slider's maths, the selected
+// control's card in the middle of the screen (size and opacity sliders with steppers, Shown / Sticky / Snap rows,
+// the card never covering the selected control and fading out of the touch path while it is dragged), pinch to
+// resize, reset this / reset all behind their confirmations, the face buttons moving and sizing on their own,
+// sticky holds and hidden controls in a game, combo pills (made in the picker, pressed together, sticky, hidden,
+// saved on a line an old build skips, put back by Cancel), and the saved layout (round trip, old files read the
+// same, new keyword lines an old build skips, broken lines skipped).
 // Exit code 1 when a check fails. Built and run by tools/android/touch_preview.ps1.
 //   java TouchSizeTest [WIDTH HEIGHT SIZE%]
 import com.unknuw.wwe2k14.unofficial.TouchPad;
@@ -28,6 +31,7 @@ public class TouchSizeTest {
         return t.editUp(pointer, x, y);
     }
     static int tapBox(TouchPad t, float[] r) { float[] c = centreOf(r); return tap(t, 0, c[0], c[1]); }
+    static float padOf(TouchPad t) { return 0.1f * t.unit(); }  // inside the card's right edge, on the percent figure
 
     /** A Painter that only counts calls (the drawing must run, panel and all, without throwing). */
     static final class Count implements TouchPad.Painter {
@@ -71,18 +75,22 @@ public class TouchSizeTest {
         float lsR = halfW(e, "LSTICK");
         float[] dpBox = box(e, "DPAD").clone(), ls0 = e.centre(TouchPad.LSTICK);
         e.startEdit();
-        check("editor: nothing selected at the start, no panel", e.panelBox() == null && e.selectedControl() == -1);
+        check("editor: nothing selected at the start, the teaching card up", e.panelBox() == null
+                && e.selectedControl() == -1 && e.cardBox() != null);
         tap(e, 0, ls0[0], ls0[1]);
         float[] panel = e.panelBox();
-        check("editor: a tap on the left stick selects it and opens the panel at the bottom",
-                e.selectedControl() == TouchPad.LSTICK && panel != null && panel[1] > h / 2 && near(panel[3], h, 1));
+        float[] lsBox = box(e, "LSTICK");
+        check("editor: a tap on the left stick selects it and opens its card in the middle, clear of the stick",
+                e.selectedControl() == TouchPad.LSTICK && panel != null
+                && near((panel[0] + panel[2]) / 2, w / 2f, 1) && panel[1] >= 0 && panel[3] <= h
+                && !(panel[0] < lsBox[2] && lsBox[0] < panel[2] && panel[1] < lsBox[3] && lsBox[1] < panel[3]));
         check("editor: the stick offers no Sticky switch", e.toggleBox(TouchPad.TOGGLE_STICKY) == null
                 && e.toggleBox(TouchPad.TOGGLE_SHOWN) != null && e.toggleBox(TouchPad.TOGGLE_SNAP) != null);
         Count cnt = new Count();
         e.draw(cnt);
         check("editor: draws with the panel showing", cnt.n > 0);
-        tap(e, 0, w / 2f, h * 0.35f);
-        check("editor: a tap on nothing puts the panel away", e.panelBox() == null && e.selectedControl() == -1);
+        tap(e, 0, w / 2f, 0.02f * H);  // empty ground above View / Start, clear of the card
+        check("editor: a tap on nothing puts the card away", e.panelBox() == null && e.selectedControl() == -1);
 
         // The panel's size slider scales that control alone, live; the centre stays.
         tap(e, 0, ls0[0], ls0[1]);
@@ -181,21 +189,26 @@ public class TouchSizeTest {
                 && old.controlAlpha(TouchPad.A) == -1f && old.controlShown(TouchPad.A));
         check("broken keyword lines are skipped", brokenLines(w, h, size));
 
-        // 8. The panel flips to the top for a low control, and back for a high one.
+        // 8. The card stays in the middle for a low control and a high one alike, covering neither (S159: the old
+        // strip flipped top / bottom and covered the whole edge row).
         TouchPad f = new TouchPad();
         f.layout(w, h, size, 70);
         f.startEdit();
         float[] l3 = f.centre(TouchPad.L3);
         tap(f, 0, l3[0], l3[1]);
-        float[] topPanel = f.panelBox();
-        check("panel: L3 low on the screen, the panel at the top", f.selectedControl() == TouchPad.L3
-                && topPanel != null && topPanel[3] < h / 2);
-        tap(f, 0, w / 2f, h * 0.55f);  // empty middle: deselect
+        float[] l3Panel = f.panelBox(), l3Box = box(f, "L3");
+        check("card: L3 low on the screen, the card in the middle and clear of it",
+                f.selectedControl() == TouchPad.L3 && l3Panel != null
+                && near((l3Panel[0] + l3Panel[2]) / 2, w / 2f, 1)
+                && !(l3Panel[0] < l3Box[2] && l3Box[0] < l3Panel[2] && l3Panel[1] < l3Box[3] && l3Box[1] < l3Panel[3]));
+        tap(f, 0, w / 2f, 0.02f * H);  // empty ground: deselect
         float[] lt = f.centre(TouchPad.LT);
         tap(f, 0, lt[0], lt[1]);
-        float[] bottomPanel = f.panelBox();
-        check("panel: LT high on the screen, the panel at the bottom", f.selectedControl() == TouchPad.LT
-                && bottomPanel != null && bottomPanel[1] > h / 2);
+        float[] ltPanel = f.panelBox(), ltBox = box(f, "LT");
+        check("card: LT high on the screen, the card in the middle and clear of it",
+                f.selectedControl() == TouchPad.LT && ltPanel != null
+                && near((ltPanel[0] + ltPanel[2]) / 2, w / 2f, 1)
+                && !(ltPanel[0] < ltBox[2] && ltBox[0] < ltPanel[2] && ltPanel[1] < ltBox[3] && ltBox[1] < ltPanel[3]));
         f.endEdit(false);
 
         // 9. The switches: Shown hides in a game (not drawn, not touched), Sticky holds on a tap, Snap grids the drag.
@@ -342,6 +355,7 @@ public class TouchSizeTest {
         r.setControlSticky(TouchPad.LB, true);
         r.setControlSnap(TouchPad.LB, true);
         r.setControlSize(TouchPad.RB, 1.4f);
+        resetThis = r.editButtonCentre(TouchPad.EDIT_RESET_THIS);  // the footer button, now LB is selected
         check("reset this: the tap reports itself",
                 tap(r, 0, resetThis[0], resetThis[1]) == TouchPad.EDIT_RESET_THIS);
         check("reset this: LB back to its defaults, RB untouched, LB still selected",
@@ -349,9 +363,13 @@ public class TouchSizeTest {
                 && r.controlAlpha(TouchPad.LB) == -1f && r.controlShown(TouchPad.LB)
                 && !r.controlSticky(TouchPad.LB) && !r.controlSnap(TouchPad.LB)
                 && r.controlSize(TouchPad.RB) == 1.4f && r.selectedControl() == TouchPad.LB);
+        tap(r, 0, w / 2f, 0.02f * H);  // deselect: Reset all lives on the teaching card, away from Done
         float[] resetAll = r.editButtonCentre(TouchPad.EDIT_RESET_ALL);
-        check("reset all: the tap reports itself and clears everything",
-                tap(r, 0, resetAll[0], resetAll[1]) == TouchPad.EDIT_RESET_ALL && !r.moved()
+        check("reset all: the first tap only asks",
+                tap(r, 0, resetAll[0], resetAll[1]) == TouchPad.EDIT_NONE && r.confirmOpen() && r.moved());
+        float[] confirmReset = r.editButtonCentre(TouchPad.EDIT_RESET_ALL);  // the confirming button now
+        check("reset all: the confirming tap reports itself and clears everything",
+                tap(r, 0, confirmReset[0], confirmReset[1]) == TouchPad.EDIT_RESET_ALL && !r.moved()
                 && r.selectedControl() == -1 && r.panelBox() == null
                 && r.layoutText().equals("wwe2k14 touch layout 1\n"));
         r.endEdit(true);
@@ -437,7 +455,237 @@ public class TouchSizeTest {
         ps.draw(psCount);
         check("style: the Indonesian PlayStation editor draws with its panel", psCount.n > 0
                 && ps.selectedControl() == TouchPad.LT);
+        Record psWords = new Record();
+        ps.draw(psWords);
+        check("style: the Indonesian card says Ukuran / Opasitas / Ditampilkan / Tetap tertekan / Batal / Selesai",
+                psWords.texts.containsKey("Ukuran") && psWords.texts.containsKey("Opasitas")
+                && psWords.texts.containsKey("Ditampilkan") && psWords.texts.containsKey("Tetap tertekan")
+                && psWords.texts.containsKey("Batal") && psWords.texts.containsKey("Selesai")
+                && psWords.texts.containsKey("Atur ulang ini") && !psWords.texts.containsKey("Size")
+                && !psWords.texts.containsKey("Done"));
         ps.endEdit(false);
+
+
+        // 16. S159 combos: made in the picker, pressed together in a game, saved on one eight-field line.
+        TouchPad cb = new TouchPad();
+        cb.setIndonesian(true);
+        cb.setButtonStyle(TouchPad.BUTTON_STYLE_PLAYSTATION);
+        cb.layout(w, h, size, 70);
+        cb.startEdit();
+        check("combo: Add combo is on the teaching card", cb.addComboBox() != null && cb.comboCount() == 0);
+        tapBox(cb, cb.addComboBox());
+        check("combo: the picker opens", cb.pickerOpen());
+        Record pickerWords = new Record();
+        cb.draw(pickerWords);
+        check("combo: the Indonesian PlayStation picker names L2 / Segitiga / Kotak / D-Atas / Buat combo",
+                pickerWords.texts.containsKey("Tambah combo") && pickerWords.texts.containsKey("L2")
+                && pickerWords.texts.containsKey("Segitiga") && pickerWords.texts.containsKey("Kotak")
+                && pickerWords.texts.containsKey("D-Atas") && pickerWords.texts.containsKey("Buat combo"));
+        tapBox(cb, cb.chipBox(0));  // LT (L2)
+        float[] createBox = cb.comboPickerCreateBox();
+        float[] createCentre = centreOf(createBox);
+        tap(cb, 0, createCentre[0], createCentre[1]);
+        check("combo: one button is not a combo yet", cb.pickerOpen() && cb.comboCount() == 0);
+        tapBox(cb, cb.chipBox(5));  // X (Kotak)
+        tapBox(cb, cb.comboPickerCreateBox());
+        check("combo: L2 + Kotak made, selected, picker closed", !cb.pickerOpen() && cb.comboCount() == 1
+                && cb.selectedControl() == TouchPad.COMBO1);
+        Record comboWords = new Record();
+        cb.draw(comboWords);
+        check("combo: its card says Combo 1, Isi: L2 + Kotak, Ubah, Hapus",
+                comboWords.texts.containsKey("Combo 1") && comboWords.texts.containsKey("Isi:")
+                && comboWords.texts.containsKey("L2 + Kotak") && comboWords.texts.containsKey("Ubah")
+                && comboWords.texts.containsKey("Hapus"));
+        String cbText = cb.layoutText();
+        String comboLine = null;
+        for (String line : cbText.split("\n")) if (line.startsWith("COMBO ")) comboLine = line;
+        check("combo: saved as one eight-field COMBO line naming LT,X (an old build skips it whole)",
+                comboLine != null && comboLine.split("\\s+").length == 8 && comboLine.endsWith(" LT,X")
+                && cb.moved());
+        float[] cbCentre = cb.centre(TouchPad.COMBO1);
+        float[] cbBox = box(cb, "COMBO1"), cbPanel = cb.panelBox();
+        check("combo: the pill is wider than tall and the card does not cover it",
+                cbBox[2] - cbBox[0] > cbBox[3] - cbBox[1]
+                && !(cbPanel[0] < cbBox[2] && cbBox[0] < cbPanel[2] && cbPanel[1] < cbBox[3] && cbBox[1] < cbPanel[3]));
+        tap(cb, 0, cb.editButtonCentre(TouchPad.EDIT_DONE)[0], cb.editButtonCentre(TouchPad.EDIT_DONE)[1]);
+        cb.endEdit(true);
+        check("combo: one tap presses LT and X together, nothing else",
+                cb.down(0, cbCentre[0], cbCentre[1]) && cb.lt() == 1f && cb.buttons() == (1 << TouchPad.X));
+        cb.move(0, cbCentre[0] + 2 * H, cbCentre[1]);
+        check("combo: sliding off lets both go", cb.lt() == 0f && cb.buttons() == 0);
+        cb.up(0);
+        TouchPad cbBack = new TouchPad();
+        cbBack.setLayoutText(cbText);
+        cbBack.layout(w, h, size, 70);
+        float[] cbBackCentre = cbBack.centre(TouchPad.COMBO1);
+        check("combo: the saved line reads back to the same pill, and a combo alone counts as moved",
+                cbBack.comboCount() == 1 && cbBack.moved() && near(cbBackCentre[0], cbCentre[0], 1)
+                && near(cbBackCentre[1], cbCentre[1], 1)
+                && cbBack.down(0, cbBackCentre[0], cbBackCentre[1]) && cbBack.lt() == 1f
+                && cbBack.buttons() == (1 << TouchPad.X));
+        cbBack.cancel();
+
+        // Triggers together, and button bits without touching R3 (the 1 << combo-id trap).
+        TouchPad trig = new TouchPad();
+        trig.setLayoutText("wwe2k14 touch layout 1\nCOMBO COMBO1 1.1000 0.4000 1.0000 -1 1 LT,RT\n"
+                + "COMBO COMBO2 1.1000 0.6500 1.0000 -1 1 LB,RB\n");
+        trig.layout(w, h, size, 70);
+        float[] trigCentre = trig.centre(TouchPad.COMBO1);
+        float[] bitsCentre = trig.centre(TouchPad.COMBO1 + 1);
+        check("combo: LT+RT lights both triggers and no button bit",
+                trig.down(0, trigCentre[0], trigCentre[1]) && trig.lt() == 1f && trig.rt() == 1f
+                && trig.buttons() == 0);
+        trig.up(0);
+        check("combo: LB+RB lights exactly those bits (R3 stays clear)",
+                trig.down(0, bitsCentre[0], bitsCentre[1])
+                && trig.buttons() == ((1 << TouchPad.LB) | (1 << TouchPad.RB)));
+        trig.cancel();
+        check("combo: the fit ignores combos (Size is not shrunk by a parked pill)", trig.sizeUsed() == size);
+
+        // Sticky and hidden combos behave like any other control.
+        TouchPad sc = new TouchPad();
+        sc.setLayoutText("wwe2k14 touch layout 1\nCOMBO COMBO1 1.1000 0.4000 1.2000 0.5000 7 LT,X\n"
+                + "COMBO COMBO2 1.1000 0.6500 1.0000 -1 0 LB,RB\n");
+        sc.layout(w, h, size, 70);
+        float[] scCentre = sc.centre(TouchPad.COMBO1);
+        float[] hiddenCentre = sc.centre(TouchPad.COMBO1 + 1);
+        check("combo: size, opacity, sticky and snap read back from the line",
+                near(sc.controlSize(TouchPad.COMBO1), 1.2f, 1e-3f)
+                && near(sc.controlAlpha(TouchPad.COMBO1), 0.5f, 1e-3f)
+                && sc.controlSticky(TouchPad.COMBO1) && sc.controlSnap(TouchPad.COMBO1));
+        sc.down(0, scCentre[0], scCentre[1]);
+        sc.up(0);
+        check("combo: a sticky tap holds both members", sc.lt() == 1f && sc.buttons() == (1 << TouchPad.X));
+        sc.down(0, scCentre[0], scCentre[1]);
+        sc.up(0);
+        check("combo: the next tap lets them go", sc.lt() == 0f && sc.buttons() == 0);
+        check("combo: a hidden combo is not touched and leaves shownBoxes",
+                !sc.down(0, hiddenCentre[0], hiddenCentre[1]) && sc.buttons() == 0
+                && sc.shownBoxes().size() == sc.boxes().size() - 1);
+        sc.cancel();
+
+        // Cancel puts the combo list back: one added in the editor goes, one deleted returns.
+        TouchPad cc = new TouchPad();
+        cc.setLayoutText("wwe2k14 touch layout 1\nCOMBO COMBO1 1.1000 0.4000 1.0000 -1 1 LT,X\n");
+        cc.layout(w, h, size, 70);
+        cc.startEdit();
+        tapBox(cc, cc.addComboBox());
+        tapBox(cc, cc.chipBox(1));  // LB
+        tapBox(cc, cc.chipBox(2));  // RB
+        tapBox(cc, cc.comboPickerCreateBox());
+        check("combo: a second combo joins the first", cc.comboCount() == 2);
+        cc.endEdit(false);
+        check("combo: Cancel takes the added combo away again", cc.comboCount() == 1
+                && cc.layoutText().contains(" LT,X"));
+        cc.startEdit();
+        float[] ccCentre = cc.centre(TouchPad.COMBO1);
+        tap(cc, 0, ccCentre[0], ccCentre[1]);
+        tapBox(cc, cc.selectedComboButtonBox(true));  // Hapus / Delete: asks first
+        check("combo: Delete asks first", cc.confirmOpen() && cc.comboCount() == 1);
+        tap(cc, 0, w / 2f + 0.22f * H, h / 2f + 0.1025f * H);  // the confirmation's confirming button
+        check("combo: confirmed, the combo is gone", cc.comboCount() == 0 && cc.selectedControl() == -1);
+        cc.endEdit(false);
+        check("combo: Cancel brings the deleted combo back", cc.comboCount() == 1
+                && cc.layoutText().contains(" LT,X"));
+        cc.startEdit();
+        tapBox(cc, cc.addComboBox());
+        tapBox(cc, cc.chipBox(0));  // LT again
+        tapBox(cc, cc.chipBox(5));  // X again: the same combo as COMBO1
+        tapBox(cc, cc.comboPickerCreateBox());
+        check("combo: the same members twice are refused", cc.pickerOpen() && cc.comboCount() == 1);
+        check("combo: Back closes the picker, then asks about the unsaved nothing",
+                cc.requestCancel() && !cc.pickerOpen() && !cc.editorDirty() && !cc.requestCancel());
+        cc.endEdit(false);
+
+        // Four is the limit; broken combo lines are skipped whole.
+        TouchPad four = new TouchPad();
+        four.setLayoutText("wwe2k14 touch layout 1\nCOMBO COMBO1 0.3000 0.4000 1.0000 -1 1 LT,X\n"
+                + "COMBO COMBO2 0.6000 0.4000 1.0000 -1 1 LB,RB\n"
+                + "COMBO COMBO3 0.9000 0.4000 1.0000 -1 1 A,B\n"
+                + "COMBO COMBO4 1.2000 0.4000 1.0000 -1 1 L3,R3\n");
+        four.layout(w, h, size, 70);
+        four.startEdit();
+        check("combo: four made, Add combo is no longer offered", four.comboCount() == 4
+                && four.addComboBox() == null);
+        Record fourWords = new Record();
+        four.draw(fourWords);
+        check("combo: the teaching card says why", fourWords.texts.containsKey(
+                "Up to 4 combos - delete one to add another."));
+        float[] fourReset = four.editButtonCentre(TouchPad.EDIT_RESET_ALL);
+        tap(four, 0, fourReset[0], fourReset[1]);
+        float[] fourConfirm = four.editButtonCentre(TouchPad.EDIT_RESET_ALL);
+        tap(four, 0, fourConfirm[0], fourConfirm[1]);
+        check("combo: Reset all deletes the combos too", four.comboCount() == 0 && !four.moved());
+        four.endEdit(true);
+        TouchPad broken = new TouchPad();
+        broken.setLayoutText("COMBO COMBO1 1.0 0.4 1.0 -1 1 LT,ZZ\n"
+                + "COMBO COMBO2 1.0 0.4 1.0 -1 1 LT\n"
+                + "COMBO COMBO3 1.0 0.4 1.0 -1 1 LT,LT\n"
+                + "COMBO COMBO5 1.0 0.4 1.0 -1 1 LT,X\n"
+                + "COMBO COMBO4 NaN 0.4 1.0 -1 1 LT,X\n"
+                + "COMBO COMBO4 1.0 0.4 1.0 -1 1 VIEW,START\n"
+                + "COMBO COMBO4 0.5 0.4 1.0 -1 1 A,B\n");
+        broken.layout(w, h, size, 70);
+        check("combo: broken lines skipped, a VIEW+START line kept, the repeated name skipped",
+                broken.comboCount() == 1 && broken.centre(TouchPad.COMBO1 + 3) != null);
+
+        // 17. S159 card behaviour: steppers, the way back to the launcher's opacity, switch rows that flip on
+        // the lift, the card fading out of the touch path while dragging, and Cancel asking about changes.
+        TouchPad card = new TouchPad();
+        card.layout(w, h, size, 70);
+        card.startEdit();
+        float[] cardA = card.centre(TouchPad.A);
+        tap(card, 0, cardA[0], cardA[1]);
+        float[] cardTrack = card.sizeTrack();
+        tap(card, 0, cardTrack[2] + 0.047f * H, cardTrack[1]);  // the size +
+        check("card: the size stepper adds exactly 5%", near(card.controlSize(TouchPad.A), 1.05f, 1e-3f));
+        tap(card, 0, cardTrack[0] - 0.047f * H, cardTrack[1]);  // the size -
+        check("card: and takes it back off", near(card.controlSize(TouchPad.A), 1f, 1e-3f));
+        float[] cardOTrack = card.opacityTrack();
+        tap(card, 0, cardOTrack[2] + 0.047f * H, cardOTrack[1]);  // the opacity +
+        check("card: the opacity stepper steps from the launcher's 70% to its own 75%",
+                near(card.controlAlpha(TouchPad.A), 0.75f, 1e-3f));
+        float[] cardBoxNow = card.cardBox();
+        tap(card, 0, cardBoxNow[2] - padOf(card), cardOTrack[1] - 0.055f * H);  // the percent figure itself
+        check("card: tapping the opacity figure hands it back to the launcher", card.controlAlpha(TouchPad.A) == -1f);
+        float[] stickyRow = card.toggleBox(TouchPad.TOGGLE_STICKY);
+        float[] stickyCentre = centreOf(stickyRow);
+        card.editDown(0, stickyCentre[0], stickyCentre[1]);
+        boolean notYet = !card.controlSticky(TouchPad.A);
+        card.editUp(0, stickyCentre[0], stickyCentre[1] - 0.2f * H);  // slid off the row
+        check("card: a switch row flips on the lift, and sliding off takes it back",
+                notYet && !card.controlSticky(TouchPad.A));
+        tapBox(card, stickyRow);
+        check("card: a tap on the row flips it", card.controlSticky(TouchPad.A));
+        // Drag A into the middle: while the finger holds it, the card takes no touches; dropped there, the card
+        // steps aside instead of covering it.
+        card.editDown(0, cardA[0], cardA[1]);
+        card.editMove(0, w / 2f, h / 2f);
+        float[] fadedCard = card.cardBox();
+        tap(card, 1, (fadedCard[0] + fadedCard[2]) / 2, (fadedCard[1] + fadedCard[3]) / 2);
+        check("card: while dragging, a tap on the faded card does nothing",
+                card.selectedControl() == TouchPad.A && card.controlSize(TouchPad.A) == 1f);
+        card.editUp(0, w / 2f, h / 2f);
+        float[] droppedCard = card.cardBox(), droppedA = box(card, "A");
+        check("card: dropped in the middle, the card steps aside and does not cover A",
+                !(droppedCard[0] < droppedA[2] && droppedA[0] < droppedCard[2]
+                        && droppedCard[1] < droppedA[3] && droppedA[1] < droppedCard[3]));
+        check("card: the editor knows it is dirty", card.editorDirty());
+        float[] cancelCentre = card.editButtonCentre(TouchPad.EDIT_CANCEL);
+        check("card: Cancel with changes asks first",
+                tap(card, 0, cancelCentre[0], cancelCentre[1]) == TouchPad.EDIT_NONE && card.confirmOpen());
+        tap(card, 0, w / 2f - 0.203f * H, h / 2f + 0.1025f * H);  // Keep editing
+        check("card: Keep editing stays in the editor, changes intact",
+                !card.confirmOpen() && card.editing() && card.editorDirty());
+        check("card: Back asks, and Back again closes the question",
+                card.requestCancel() && card.confirmOpen() && card.requestCancel() && !card.confirmOpen());
+        float[] cancelAgain = card.editButtonCentre(TouchPad.EDIT_CANCEL);
+        tap(card, 0, cancelAgain[0], cancelAgain[1]);
+        float[] discardCentre = card.editButtonCentre(TouchPad.EDIT_CANCEL);
+        check("card: Discard confirms the cancel",
+                tap(card, 0, discardCentre[0], discardCentre[1]) == TouchPad.EDIT_CANCEL);
+        card.endEdit(false);
+        check("card: and the layout is as it was", !card.moved() && near(card.centre(TouchPad.A)[0], cardA[0], 1));
 
         System.out.println(failures == 0 ? "all editor checks passed" : failures + " editor check(s) failed");
         System.exit(failures == 0 ? 0 : 1);

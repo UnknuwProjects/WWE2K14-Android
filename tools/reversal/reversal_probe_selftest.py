@@ -104,6 +104,18 @@ PLANTS = [
     ('strike_switch_caller_text', r'"strike switch-caller from "', '"strike switch-caller frm "'),
     ('strike_summary', r'"; strike predicate calls " \+ std::to_string\(strike_predicate_calls_\)',
      '"; strike predicate call " + std::to_string(strike_predicate_calls_)'),
+    # Session 157 (the upstream strike hunt): the three evaluator entries, their lines, the
+    # validity detail line + burst window, and the deciding counters in the summary. Log-only.
+    ('evaluator_523b_entry', r'kStrikeEvaluator523BEntry = 0x82680A20u;', 'kStrikeEvaluator523BEntry = 0x82680A24u;'),
+    ('evaluator_523a_entry', r'kStrikeEvaluator523AEntry = 0x824F1DA0u;', 'kStrikeEvaluator523AEntry = 0x824F1DA4u;'),
+    ('evaluator_chain_entry', r'kStrikeEvaluatorChainEntry = 0x82686BE8u;', 'kStrikeEvaluatorChainEntry = 0x82686BECu;'),
+    ('evaluator_text', r'std::string\("strike evaluator "\) \+ label', 'std::string("strike evaluators ") + label'),
+    ('evaluator_523a_text', r'"strike evaluator 523a from "', '"strike evaluator 523a frm "'),
+    ('validity_detail_text', r'"82655818 validity detail from "', '"82655818 validity detail frm "'),
+    ('burst_frames', r'kStrikeBurstFrames = 120;', 'kStrikeBurstFrames = 121;'),
+    ('validity_burst_summary', r'", validity-zero-predicate-burst "',
+     '", validity-zero-predicate-bursts "'),
+    ('evaluator_summary', r's \+= "; strike evaluator ";', 's += "; strike evaluators ";'),
 ]
 
 
@@ -167,10 +179,10 @@ def main():
 
         # TEXT CHECKS: the wiring (one hook per function, in reversal_probe.h; every hook calls the original)
         hook = read('src/reversal_probe.h')
-        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8', 'sub_825305A0', 'sub_8256E478', 'sub_82550920', 'sub_824F5000'):
+        for fn in ('sub_82655818', 'sub_825370C8', 'sub_82537040', 'sub_824EEAB8', 'sub_8254E608', 'sub_82537280', 'sub_8254ABD8', 'sub_825305A0', 'sub_8256E478', 'sub_82550920', 'sub_824F5000', 'sub_82680A20', 'sub_824F1DA0', 'sub_82686BE8'):
             check(len(re.findall(r'REX_HOOK_RAW\(' + fn + r'\)', hook)) == 1, 'one hook of %s in reversal_probe.h' % fn)
             check(len(re.findall(r'REX_EXTERN\(__imp__' + fn + r'\);', hook)) == 1, 'one REX_EXTERN for %s' % fn)
-        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 11, 'eleven hooks total in reversal_probe.h')
+        check(len(re.findall(r'REX_HOOK_RAW\(', hook)) == 14, 'fourteen hooks total in reversal_probe.h')
         # Session 125: hook names are the FLAT addresses codegen emits under — the third starter was first
         # hooked under its PE name (sub_8253C080) and run #42 failed to link on __imp__sub_8253C080, which
         # no codegen defines. The PE name must not come back as a hook, an extern, or an original argument
@@ -185,12 +197,13 @@ def main():
         # OnGrappleGate; the check-B hook calls it by name inside OnCheckB (one call site, always reached);
         # the tail-check hook calls it by name inside OnTailCheck (two call sites: the non-decider
         # pass-through and the decider path after the inputs are captured — checked separately below)
-        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8254ABD8', 'sub_8256E478', 'sub_82550920', 'sub_824F5000'):
+        for fn in ('sub_82655818', 'sub_824EEAB8', 'sub_8254E608', 'sub_8254ABD8', 'sub_8256E478', 'sub_82550920', 'sub_824F5000', 'sub_824F1DA0'):
             check(len(re.findall(r'__imp__' + fn + r'\(ctx, base\);', hook)) == 1, 'the %s hook calls the original' % fn)
         for fn in ('sub_825370C8', 'sub_82537040', 'sub_82537280'):
             check(len(re.findall(r'OnMoveStart\(ctx, base, __imp__' + fn + r',', hook)) == 1,
                   'the %s hook passes the original to OnMoveStart' % fn)
-        check(len(re.findall(r'original\(ctx, base\);', hook)) == 2, 'OnMoveStart calls the original on both paths')
+        check(len(re.findall(r'original\(ctx, base\);', hook)) == 3,
+              'OnMoveStart calls the original on both paths and OnStrikeEvaluatorStruct calls it once (S157)')
         director = read('src/situation_director.h')
         check(len(re.findall(r'#include "reversal_probe\.h"', director)) == 1,
               'situation_director.h includes reversal_probe.h (its one includer)')
@@ -329,6 +342,31 @@ def main():
               'the strike switch-caller announce sits before the detail line (liveness, S154)')
         check(hook.index('NoteStrikeSwitchCallerSite(lr)') < hook.index('StrikeSwitchCallerText(lr, reverser, com_reverser, reverser_move, attacker, com_attacker,'),
               'the strike switch-caller first-seen sits before the detail line (liveness, S154)')
+        # Session 157 (the upstream strike hunt): three log-only evaluator entries — the 523B
+        # entry and the sub-evaluator chain head (struct in r3, shared shape, original passed in
+        # like the move starters) and the 523A function (char + character-table index, its own
+        # shape, original called by name above). Announce and first-seen before the human filter,
+        # and the validity detail feeds the session from the validity branch. The exactly-four
+        # ctx.r3 check above proves no evaluator result is written back. The 523C/523D function
+        # (flat 0x826BD750) is GAP-after in .pdata and must stay unhooked and unlisted until its
+        # emitted symbol is proven whole.
+        for fn, kind in (('sub_82680A20', 'k523B'), ('sub_82686BE8', 'kChain')):
+            check('OnStrikeEvaluatorStruct(ctx, base, __imp__%s,' % fn in hook and
+                  'StrikeEvaluator::%s' % kind in hook,
+                  'the %s hook passes the original to OnStrikeEvaluatorStruct (%s)' % (fn, kind))
+        check('REX_HOOK_RAW(sub_824F1DA0) { wwe2k14::reversal_probe::OnStrikeEvaluator523A(ctx, base); }' in hook,
+              'the 523A hook is the flat entry sub_824F1DA0 (PE 0x824F6BA0, not a PE name)')
+        check(hook.index('s.StrikeEvaluatorAnnounce(kind)') < hook.index('StrikeEvaluatorText(StrikeEvaluatorLabel(kind)'),
+              'the struct-evaluator announce sits before the detail line (liveness, S157)')
+        check(hook.index('NoteStrikeEvaluatorSite(lr)') < hook.index('StrikeEvaluatorText(StrikeEvaluatorLabel(kind)'),
+              'the struct-evaluator first-seen sits before the detail line (liveness, S157)')
+        check(hook.index('s.StrikeEvaluatorAnnounce(StrikeEvaluator::k523A)') <
+              hook.index('StrikeEvaluator523AText(lr, ch, com_ch, ch_move, index, index_char,'),
+              'the 523A announce sits before the detail line (liveness, S157)')
+        check('s.ValidityDetail(lr, a, com_a, ReadMoveId(a), d, com_d, ReadMoveId(d), b, c, e, result, clock)' in hook,
+              'the validity branch feeds every call to the session detail (deduped per burst, S157)')
+        check('sub_826BD750' not in hook and '0x826BD750 = {}' not in read('wwe2k14_manifest.toml'),
+              'the GAP-after 523C/523D function stays unhooked and unlisted (S157)')
         check('const bool classified = family != PairBlockFamily::kNotCounter && family != PairBlockFamily::kNever;' in hook,
               'OnPairAssign classifies before deciding (never-block and non-counter pairs pass through)')
         check('if (would_skip && cheats::g_auto_reverse.load(std::memory_order_acquire)) {' in hook,
@@ -355,6 +393,12 @@ def main():
               'one manifest entry for the strike pair-value (0x82550920, the same precedent)')
         check(len(re.findall(r'^0x824F5000 = \{\}', manifest, re.M)) == 1,
               'one manifest entry for the strike switch caller (0x824F5000, the same precedent)')
+        check(len(re.findall(r'^0x82680A20 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for the 523B evaluator (0x82680A20, the same precedent)')
+        check(len(re.findall(r'^0x824F1DA0 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for the 523A function (0x824F1DA0, the same precedent)')
+        check(len(re.findall(r'^0x82686BE8 = \{\}', manifest, re.M)) == 1,
+              'one manifest entry for the sub-evaluator chain (0x82686BE8, the same precedent)')
         script = read('src/input_script.h')
         check(len(re.findall(r'inline int RightTriggerNow\(\) \{', script)) == 1,
               'one RightTriggerNow() in input_script.h')

@@ -1,4 +1,4 @@
-// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): eleven hooks that name the game's reversal decision from
+// wwe2k14 - the reversal probe's hooks (the Auto Reverse hunt): fourteen hooks that name the game's reversal decision from
 // a phone match. Included once, from src/situation_director.h, next to the OMG hook. With the AUTO REVERSE toggle off
 // (the default) every hook calls the original and only reads and logs; nothing is written to the game, so a match with
 // the probe plays exactly like a match without it. Each log fires only when a reversal is actually happening (the
@@ -117,6 +117,20 @@
 // point every decider path passes, and 451 joins family A (the 444/457 strike switch, incoming move
 // 901); 560 and 172 stay unclassified.
 //
+// Session 157 (the upstream strike hunt): session 070 proved the beta.8 gates are not where the
+// strike window is decided — the predicate found the human reverser eligible 131 times in five
+// bursts during CPU strike moves with no RT, no validity NONZERO and no pair, and the binary hunt
+// shows the 523/444/207 sites inside event-driven hit-resolution evaluators (struct in, 1 = handled
+// / 0 = keep walking the chain) that never call the interaction test. Three evaluator entries are
+// therefore probed log-only below (the 523B entry, the 523A function — which takes a char plus a
+// character-table index, not the struct — and the sub-evaluator chain head), announce and
+// first-seen before any filter, inputs captured before the original, the original always runs, the
+// result captured in a local and never written back. The 523C/523D function stays unhooked: it is
+// GAP-after in .pdata and its emitted symbol is unproven. The validity site also logs every
+// human-involved call in full now (both chars, human/CPU, moves, clock, predicate-burst flag),
+// deduped per burst, so a validity result 0 inside an eligibility burst — or its absence — is
+// finally a sample instead of a guess. No return is flipped anywhere in this round.
+//
 // The precedent that a hook fires here at all: sub_825FCEB8 (the OMG hook's test) has no direct `bl` caller in .text either —
 // the game reaches these functions through its object dispatch (34,800 `bctrl` sites) — and the OMG hook still fires in production.
 #pragma once
@@ -145,6 +159,9 @@ REX_EXTERN(__imp__sub_825305A0);  // Session 150: the decider's tail-check (flat
 REX_EXTERN(__imp__sub_8256E478);  // Session 154: the strike counter eligibility predicate (flat; PE 0x82573278; attacker, reverser, mode) — log-only, always calls the original.
 REX_EXTERN(__imp__sub_82550920);  // Session 154: the paired value function the 523 sites gate on (flat; PE 0x82555720; char, mode) — log-only, always calls the original.
 REX_EXTERN(__imp__sub_824F5000);  // Session 154: the 444/457 move switch's caller (flat; PE 0x824F9E00; reverser, attacker, candidate move) — log-only, always calls the original.
+REX_EXTERN(__imp__sub_82680A20);  // Session 157: the 523B evaluator entry (flat; PE 0x82685820; struct) — log-only, always calls the original.
+REX_EXTERN(__imp__sub_824F1DA0);  // Session 157: the 523A/207 function (flat; PE 0x824F6BA0; char, character-table index, flag) — log-only, always calls the original.
+REX_EXTERN(__imp__sub_82686BE8);  // Session 157: the sub-evaluator chain head (flat; PE 0x8268B9E8; struct) — log-only, always calls the original.
 
 namespace wwe2k14::reversal_probe {
 
@@ -316,6 +333,18 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
     if (const std::string line = s.ValidityCall(b, c, result, a, d, e, clock); !line.empty())
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", line);
+    // Session 157: every validity call in full (human/CPU and current moves for both chars, the
+    // clock, the predicate-burst flag), deduped per burst inside the session and logged only when
+    // a human is involved. The com readings run after the original through the Caller save/restore
+    // (the result is already captured in a local, and the restore puts it back in r3 untouched);
+    // an unreadable char reads as com 0xFFFFFFFF so it can never pass as human. Log-only: the
+    // result the game acts on is the original's, exactly as before.
+    const uint32_t com_a = Plausible(a) ? ReadCom(ctx, base, a) : 0xFFFFFFFFu;
+    const uint32_t com_d = Plausible(d) ? ReadCom(ctx, base, d) : 0xFFFFFFFFu;
+    if (const std::string detail =
+            s.ValidityDetail(lr, a, com_a, ReadMoveId(a), d, com_d, ReadMoveId(d), b, c, e, result, clock);
+        !detail.empty())
+      REXLOG_INFO("[wwe2k14][reversal-probe] {}", detail);
     if (result != 0)
       REXLOG_INFO("[wwe2k14][reversal-probe] {}", NonzeroTestText(lr, a, b, c, d, e, result));
   } else if (IsNewSite(lr)) {
@@ -438,7 +467,7 @@ inline void OnStrikePredicate(PPCContext& ctx, uint8_t* base) {
   const uint32_t com_attacker = ReadCom(ctx, base, attacker);
   const uint32_t com_reverser = ReadCom(ctx, base, reverser);
   const bool human_involved = com_attacker == 0 || com_reverser == 0;
-  s.StrikePredicateNote(human_involved, IsStrike523Site(lr), com_reverser == 0, result);
+  s.StrikePredicateNote(human_involved, IsStrike523Site(lr), com_reverser == 0, result, mode, clock);
   if (human_involved || IsStrike523Site(lr))
     REXLOG_INFO("[wwe2k14][reversal-probe] {}",
                 StrikePredicateText(lr, attacker, com_attacker, attacker_move, reverser, com_reverser,
@@ -487,6 +516,73 @@ inline void OnStrikeSwitchCaller(PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("[wwe2k14][reversal-probe] {}",
                 StrikeSwitchCallerText(lr, reverser, com_reverser, reverser_move, attacker, com_attacker,
                                        attacker_move, candidate, clock, result));
+}
+
+// Session 157 (the upstream strike hunt): the evaluator entries. The 523B entry and the
+// sub-evaluator chain head both take the hit struct in r3 ([struct+256] attacker, [struct+272]
+// defender/reverser, [struct+292] move — proven from the callers and the bodies, see
+// src/reversal_probe_core.h), so they share this shape: announce and first-seen before the detail
+// filter, struct fields and both chars' moves captured before the original, the original always
+// runs, the result captured in a local, human/CPU read after it through the Caller save/restore
+// (which restores the context the original left, result included), and the detail line only when
+// a human is involved. Nothing is written back: a forced "handled" with no pair installed would
+// leave the interaction state stuck, so this round only names which claim took the hit.
+inline void OnStrikeEvaluatorStruct(PPCContext& ctx, uint8_t* base, void (*original)(PPCContext&, uint8_t*),
+                                    StrikeEvaluator kind) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  ProbeSession& s = Session();
+  if (const std::string announced = s.StrikeEvaluatorAnnounce(kind); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  if (NoteStrikeEvaluatorSite(lr))
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", StrikeEvaluatorFirstSeenText(kind, lr));
+  const uint32_t struct_ptr = uint32_t(ctx.r3.u64);
+  const uint32_t attacker = ReadU32(struct_ptr + 256), defender = ReadU32(struct_ptr + 272);
+  const uint32_t move = ReadU32(struct_ptr + 292);
+  const uint32_t attacker_move = ReadMoveId(attacker), defender_move = ReadMoveId(defender);
+  const uint32_t clock = ReadU32(kMatchClock);
+  if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+  original(ctx, base);  // the original always runs; this probe only reads and logs
+  const uint32_t result = uint32_t(ctx.r3.u64);
+  const uint32_t com_attacker = Plausible(attacker) ? ReadCom(ctx, base, attacker) : 0xFFFFFFFFu;
+  const uint32_t com_defender = Plausible(defender) ? ReadCom(ctx, base, defender) : 0xFFFFFFFFu;
+  const bool human_involved = com_attacker == 0 || com_defender == 0;
+  s.StrikeEvaluatorNote(kind, human_involved, result);
+  if (human_involved)
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                StrikeEvaluatorText(StrikeEvaluatorLabel(kind), lr, struct_ptr, attacker, com_attacker,
+                                    attacker_move, defender, com_defender, defender_move, move, clock, result));
+}
+
+// Session 157: the 523A function does not take the struct — r3 is a char, r4 an index into the
+// 9-slot character table (the body loads table[r4] as the other char; its one caller passes
+// [defender+1220] there), r5 the caller's [struct+288] flag. The probe reads the same table slot,
+// guarded to the table's entries, so both chars are on the line. Same liveness and log-only rules
+// as the struct evaluators above; the caller ignores this function's result (it returns 1 either
+// way), and the result is still only read, never written.
+inline void OnStrikeEvaluator523A(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  ProbeSession& s = Session();
+  if (const std::string announced = s.StrikeEvaluatorAnnounce(StrikeEvaluator::k523A); !announced.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", announced);
+  if (NoteStrikeEvaluatorSite(lr))
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", StrikeEvaluatorFirstSeenText(StrikeEvaluator::k523A, lr));
+  const uint32_t ch = uint32_t(ctx.r3.u64), index = uint32_t(ctx.r4.u64), flag = uint32_t(ctx.r5.u64);
+  const uint32_t index_char = index < kCharTableSlots ? ReadU32(kCharTable + index * 4) : 0;
+  const uint32_t ch_move = ReadMoveId(ch), index_move = ReadMoveId(index_char);
+  const uint32_t clock = ReadU32(kMatchClock);
+  if (const std::string summary = s.CheckBoundary(clock); !summary.empty())
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}", summary);
+  __imp__sub_824F1DA0(ctx, base);  // the original always runs; this probe only reads and logs
+  const uint32_t result = uint32_t(ctx.r3.u64);
+  const uint32_t com_ch = Plausible(ch) ? ReadCom(ctx, base, ch) : 0xFFFFFFFFu;
+  const uint32_t com_index = Plausible(index_char) ? ReadCom(ctx, base, index_char) : 0xFFFFFFFFu;
+  const bool human_involved = com_ch == 0 || com_index == 0;
+  s.StrikeEvaluatorNote(StrikeEvaluator::k523A, human_involved, result);
+  if (human_involved)
+    REXLOG_INFO("[wwe2k14][reversal-probe] {}",
+                StrikeEvaluator523AText(lr, ch, com_ch, ch_move, index, index_char, com_index, index_move, flag,
+                                        clock, result));
 }
 
 inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
@@ -647,3 +743,12 @@ REX_HOOK_RAW(sub_825305A0) { wwe2k14::reversal_probe::OnTailCheck(ctx, base); }
 REX_HOOK_RAW(sub_8256E478) { wwe2k14::reversal_probe::OnStrikePredicate(ctx, base); }
 REX_HOOK_RAW(sub_82550920) { wwe2k14::reversal_probe::OnStrikePairValue(ctx, base); }
 REX_HOOK_RAW(sub_824F5000) { wwe2k14::reversal_probe::OnStrikeSwitchCaller(ctx, base); }
+REX_HOOK_RAW(sub_82680A20) {
+  wwe2k14::reversal_probe::OnStrikeEvaluatorStruct(ctx, base, __imp__sub_82680A20,
+                                                   wwe2k14::reversal_probe::StrikeEvaluator::k523B);
+}
+REX_HOOK_RAW(sub_824F1DA0) { wwe2k14::reversal_probe::OnStrikeEvaluator523A(ctx, base); }
+REX_HOOK_RAW(sub_82686BE8) {
+  wwe2k14::reversal_probe::OnStrikeEvaluatorStruct(ctx, base, __imp__sub_82686BE8,
+                                                   wwe2k14::reversal_probe::StrikeEvaluator::kChain);
+}

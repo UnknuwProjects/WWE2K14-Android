@@ -471,9 +471,9 @@ int main() {
   s147.PairBlockNote(PairBlockFamily::kFamilyB, true);
   s147.PairBlockNote(PairBlockFamily::kUnclassified, false);
   s147.PairBlockSkippedNote();
-  s147.StrikePredicateNote(true, true, true, 0);    // the one shape a later force could flip
-  s147.StrikePredicateNote(true, true, true, 1);    // human reverser, predicate already allows
-  s147.StrikePredicateNote(true, false, false, 0);  // human attacker, CPU reverser: never counted as flippable
+  s147.StrikePredicateNote(true, true, true, 0, 0, 100);    // the one shape a later force could flip
+  s147.StrikePredicateNote(true, true, true, 1, 0, 100);    // human reverser, predicate already allows
+  s147.StrikePredicateNote(true, false, false, 0, 0, 100);  // human attacker, CPU reverser: never counted as flippable
   s147.StrikePairValueNote(true, -1);
   s147.StrikePairValueNote(true, 523);
   s147.StrikePairValueNote(false, -1);
@@ -518,6 +518,91 @@ int main() {
   Check(Has(s147q.Summary(), "reversal probe match summary:") && !Has(s147q.Summary(), "pair block") &&
             !Has(s147q.Summary(), "check-b"),
         "a match without any probe line keeps the summary byte-identical to before");
+
+  // Session 157 (the upstream strike hunt): the evaluator entries and the validity detail.
+  // Session 070 left the deciding samples missing — a validity result 0 inside an eligibility
+  // burst, and which sub-evaluator claimed a failed human strike hit — so these lines and
+  // counters are pinned here. Log-only: no return is flipped in this round.
+  Check(kStrikeEvaluator523BEntry == 0x82680A20u, "the 523B evaluator is flat sub_82680A20 (PE 0x82685820)");
+  Check(kStrikeEvaluator523AEntry == 0x824F1DA0u, "the 523A function is flat sub_824F1DA0 (PE 0x824F6BA0)");
+  Check(kStrikeEvaluatorChainEntry == 0x82686BE8u, "the chain head is flat sub_82686BE8 (PE 0x8268B9E8)");
+  Check(kCharTable == 0x836F38D0u && kCharTableSlots == 9 && kStrikeBurstFrames == 120,
+        "the character table and the burst window (9 slots, 120 frames)");
+  Check(StrikeEvaluatorText("523b", 0x8268B120u, 0x11111111u, 0x45577710u, 1, 319, 0x456BAF10u, 0, 20630, 319,
+                            9000, 0) ==
+            "strike evaluator 523b from 0x8268B120: struct=0x11111111 attacker=0x45577710 com_attacker=1 "
+            "attacker_move=319 defender=0x456BAF10 com_defender=0 defender_move=20630 move=319 clk=9000 -> 0",
+        "the 523B evaluator line (struct, both chars, move, clock, original result)");
+  Check(Has(StrikeEvaluatorText("chain", 0x82689DCCu, 0x11111111u, 0x45577710u, 1, 319, 0x456BAF10u, 0, 20630,
+                                319, 9000, 1),
+            "strike evaluator chain from 0x82689DCC") &&
+            Has(StrikeEvaluatorText("chain", 0x82689DCCu, 0x11111111u, 0x45577710u, 1, 319, 0x456BAF10u, 0,
+                                    20630, 319, 9000, 1),
+                "-> 1"),
+        "the chain evaluator line shows a handled result too");
+  Check(StrikeEvaluator523AText(0x82684590u, 0x45577710u, 1, 319, 2, 0x456BAF10u, 0, 20630, 3, 9000, 1) ==
+            "strike evaluator 523a from 0x82684590: char=0x45577710 com_char=1 char_move=319 index=2 "
+            "index_char=0x456BAF10 com_index=0 index_move=20630 flag=3 clk=9000 -> 1",
+        "the 523A line (char plus character-table index, not a struct)");
+  Check(Has(StrikeEvaluatorAnnounceText(StrikeEvaluator::k523B), "S157") &&
+            Has(StrikeEvaluatorAnnounceText(StrikeEvaluator::kChain), "before the filter"),
+        "the evaluator announces name the round and the liveness-before-filter rule");
+  Check(StrikeEvaluatorFirstSeenText(StrikeEvaluator::k523A, 0x82684590u) ==
+            "strike evaluator 523a first seen from 0x82684590",
+        "the evaluator first-seen line names the caller");
+  Check(ValidityDetailText(0x8267D350u, 0x456BAF10u, 0, 20630, 0x45577710u, 1, 319, 1, 0, 0, 9010, 0, false, 0,
+                           true) ==
+            "82655818 validity detail from 0x8267D350: a=0x456BAF10 com_a=0 a_move=20630 d=0x45577710 "
+            "com_d=1 d_move=319 b=1 c=0 e=0x00000000 clk=9010 -> 0 (no edge) predicate_burst=1",
+        "the validity detail line (human a refused inside a predicate burst, no RT edge)");
+  ProbeSession s157;
+  s157.CheckBoundary(9000);
+  Check(Has(s157.StrikeEvaluatorAnnounce(StrikeEvaluator::k523B), "S157") &&
+            s157.StrikeEvaluatorAnnounce(StrikeEvaluator::k523B).empty() &&
+            Has(s157.StrikeEvaluatorAnnounce(StrikeEvaluator::k523A), "523a") &&
+            Has(s157.StrikeEvaluatorAnnounce(StrikeEvaluator::kChain), "chain"),
+        "each evaluator announce fires once, per entry");
+  // An eligibility burst opens at clk 9000 (mode 1, human reverser, eligible); a human-a
+  // validity 0 ten frames later is the deciding sample, its repeat inside the burst is
+  // suppressed, and the same shape after the burst logs again outside it.
+  s157.StrikePredicateNote(true, false, true, 1, 1, 9000);
+  s157.ValidityCall(1, 0, 0, 0x456BAF10u, 0x45577710u, 0, 9010);
+  const std::string vd1 = s157.ValidityDetail(0x8267D350u, 0x456BAF10u, 0, 20630, 0x45577710u, 1, 319, 1, 0, 0, 0,
+                                              9010);
+  Check(Has(vd1, "validity detail") && Has(vd1, "predicate_burst=1") && Has(vd1, "-> 0"),
+        "a human-a validity 0 inside the predicate burst logs in full");
+  Check(s157.ValidityDetail(0x8267D350u, 0x456BAF10u, 0, 20630, 0x45577710u, 1, 319, 1, 0, 0, 0, 9020).empty(),
+        "the same validity shape inside the burst is deduped, not spammed");
+  const std::string vd2 = s157.ValidityDetail(0x8267D350u, 0x456BAF10u, 0, 20630, 0x45577710u, 1, 319, 1, 0, 0, 0,
+                                              9200);
+  Check(Has(vd2, "validity detail") && Has(vd2, "predicate_burst=0"),
+        "the same shape after the burst logs again, outside the predicate burst");
+  Check(s157.ValidityDetail(0x8267D350u, 0x45577710u, 1, 319, 0x44444444u, 1, 20630, 1, 0, 0, 0, 9210).empty(),
+        "a validity call with no human involved logs no detail line");
+  Check(s157.validity_human_a() == 3 && s157.validity_human_a_zero() == 3 &&
+            s157.validity_zero_predicate_burst() == 2 && s157.validity_detail_suppressed() == 1,
+        "the validity deciding counters (human-a 3, human-a-zero 3, zero-in-burst 2, suppressed 1)");
+  s157.StrikeEvaluatorNote(StrikeEvaluator::k523B, true, 0);
+  s157.StrikeEvaluatorNote(StrikeEvaluator::kChain, true, 1);
+  s157.StrikeEvaluatorNote(StrikeEvaluator::kChain, false, 1);
+  s157.StrikeEvaluatorNote(StrikeEvaluator::k523A, true, 1);
+  Check(s157.strike_evaluator_calls(StrikeEvaluator::kChain) == 2 &&
+            s157.strike_evaluator_human(StrikeEvaluator::kChain) == 1 &&
+            s157.strike_evaluator_handled_human(StrikeEvaluator::kChain) == 1 &&
+            s157.strike_evaluator_handled_human(StrikeEvaluator::k523B) == 0,
+        "the evaluator counters (handled-human only when a human is involved)");
+  Check(Has(s157.Summary(), "human-a 3, human-a-zero 3, validity-zero-predicate-burst 2") &&
+            Has(s157.Summary(), "strike evaluator 523b calls 1 human 1 handled-human 0") &&
+            Has(s157.Summary(), "strike evaluator 523a calls 1 human 1 handled-human 1") &&
+            Has(s157.Summary(), "strike evaluator chain calls 2 human 1 handled-human 1"),
+        "the summary carries the S157 deciding numbers");
+  const std::string s157summary = s157.CheckBoundary(50);  // a smaller clock is a new match
+  Check(Has(s157summary, "validity-zero-predicate-burst 2") && s157.validity_human_a() == 0 &&
+            s157.validity_zero_predicate_burst() == 0 &&
+            s157.strike_evaluator_calls(StrikeEvaluator::kChain) == 0,
+        "the boundary flushes the S157 counters and resets them for the new match");
+  Check(s157.StrikeEvaluatorAnnounce(StrikeEvaluator::k523B).empty(),
+        "the evaluator announces do not repeat after the boundary (per process)");
 
   std::printf("%d passed, %d failed\n", passes, fails);
   return fails == 0 ? 0 : 1;

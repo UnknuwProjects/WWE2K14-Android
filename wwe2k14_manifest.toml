@@ -124,6 +124,50 @@ includes = ["config/hints_scan_001.toml", "config/hints_scan_002.toml", "config/
 #   (own prologue + epilogue) inside the .pdata fragment that starts at PE 0x824F9DD8 — the same
 #   precedent as above. Log-only: announce and first-seen before the filter, detail for
 #   human-involved calls, the original always runs. CI link is the proof the symbol exists.
+0x82680A20 = {} # Strike 523B evaluator entry (S157, the upstream strike probe); 1 direct bl caller
+#   (return address flat 0x8268B120, in the decider phase, after two state predicates on the
+#   reverser must both return 0). A real function entry (own prologue, mflr r12) inside the .pdata
+#   fragment that starts at PE 0x82685640 (INTERIOR) — the same gate/starter/check-B
+#   precedent as the S154 entries above, not the 0x825DB0C0 failure. r3 is the hit struct
+#   ([struct+256] attacker, [struct+272] defender, [struct+292] move). Log-only: announce and
+#   first-seen before the filter, detail for human-involved calls, the original always runs and
+#   its result is never written back. CI link is the proof the symbol exists; the phone run is
+#   the proof it fires.
+0x824F1DA0 = {} # Strike 523A/207 function (S157); 1 direct bl caller (return address flat
+#   0x82684590). A real function entry (own prologue) inside the .pdata fragment that
+#   starts at PE 0x824F6B70 (INTERIOR) — the same precedent as above. It does not take the struct: r3 is a char, r4 an index into the
+#   9-slot character table at 0x836F38D0 (the body loads table[r4] as the other char), r5 the
+#   caller's [struct+288] flag. Log-only, same rules as above. CI link is the proof the symbol
+#   exists; the phone run is the proof it fires.
+0x82686BE8 = {} # Strike sub-evaluator chain head (S157); 3 direct bl callers. A real function
+#   entry (own prologue) inside the .pdata fragment that
+#   starts at PE 0x8268A3A8 (INTERIOR) — the same precedent as above. r3 is the hit struct; the body tries each sub-evaluator in turn and returns nonzero when one
+#   claims the hit, so its result names whether another claim took a failed human strike hit
+#   first. Log-only, same rules as above. CI link is the proof the symbol exists; the phone run
+#   is the proof it fires.
+#   NOT listed, on purpose: the 523C/523D function at flat 0x826BD750 (PE 0x826C2550) is GAP-after
+#   in .pdata, so its emitted symbol is unproven until codegen/link proves the emit whole;
+#   listing it risks the split-function failure above. It joins only with that proof in hand.
+0x825B3A00 = {} # Decision recorder (S158, the Breaking Point probe); 27 direct bl callers,
+#   r3 = loser, r4 = kind, r5 = winner slot; kind 2 is submission (finish 6). A real function
+#   entry (own prologue and epilogue) inside the .pdata entry PE 0x825B8650-0x825B8A98, so the
+#   bl-target discovery path never registers it — the gate/starter/check-B precedent above, not
+#   the 0x825DB0C0 failure. Log-only: announce and first-seen per (caller, kind) before any
+#   filter, every call logged before/after, the original always runs. CI link is the proof the
+#   symbol exists; the phone run is the proof it fires.
+0x82796C70 = {} # Tap-out script entry (S158); 0 direct bl callers — script dispatch reaches it,
+#   like the OMG hook's test. A real entry (mflr, savegpr, stwu) in the gap right after the
+#   previous function's blr at flat 0x82796C68, so nothing falls through into it; it reads the
+#   SREF winner/loser and records kind 2 only when int([r29+0x414]) >= 100, with r29's identity
+#   (winner, loser or a third char) unproven — the probe's main question. Log-only, original
+#   always runs; if this hook stays silent on the phone while the recorder logs kind 2, the
+#   script entry is not emitted and must not be used for a guard. CI link proves the symbol.
+0x82796540 = {} # Escape script entry (S158); 0 direct bl callers, script dispatch like the
+#   tap-out entry above. A real entry (own prologue, f30/f31 saved) inside the .pdata entry
+#   PE 0x8279B288-0x8279B7A4, right after the previous function's epilogue branch at flat
+#   0x8279653C, so nothing falls through into it. It gates on a char+0x414 reading of 60 and
+#   starts escape moves 2021..2028. Log-only, original always runs; same silence rule and CI
+#   proof as the tap-out entry.
 0x8281C4D0 = {} # Loading-screen text getter (S151 tip round 6); a .pdata START with no direct bl
 #   caller - every caller reaches it through the thunk at 0x8281C8C8 (27 bl sites in the loading
 #   page, incl. the dynamic tip id), so listing it makes codegen emit its thunk for the hook in
