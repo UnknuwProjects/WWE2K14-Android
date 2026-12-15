@@ -24,22 +24,20 @@
 #include "../stream_free_target.h"  // S105 A1b: kStreamFreeTarget
 #include "../launcher/logo_slots_setting.h"  // S113 LOGOSLOTS-F: the Create-a-Logo slot setting and its flag (std only)
 #include "presets.h"  // v0.6.0 (PRESETS / FPS LOCK): the preset table, the lock choices, the step mapping (pure, host-tested)
+#include "resolution_choices.h"  // the five Android resolution rows and the nearest-row rule for a stored pair outside them (pure, host-tested)
 
 namespace mlauncher {
 
 using wwe2k14::kStreamFreeTarget;  // S105 A1b
 namespace fs = std::filesystem;
 
-// The phone's resolutions (gfx_settings.h kResolutions, the ones a phone can carry): the copies' size (`resolution`:
-// 0 = 720p, 1 = 1440p) and what NATIVE draws at (`draw_height`, 0 = the whole size).
-struct Resolution {
-  const char* name;
-  int resolution, draw_height;
-};
-inline constexpr Resolution kResolutions[] = {
-    {"360P", 0, 360}, {"480P", 0, 480}, {"540P", 0, 540}, {"720P", 0, 0}, {"1080P", 1, 1080}};
-inline constexpr int kResolutionCount = int(std::size(kResolutions));
-inline constexpr int kDefaultResolution = 3;  // 720p (the Android build's default since Session 63)
+// The phone's resolutions: the five rows in resolution_choices.h, shared with the in-game panel and the
+// game's GRAPHICS menu on Android, so no screen can offer a row another one reads back as something else
+// (1440P and 4K are PC rows; a stored pair outside the five reads as the nearest row, logged by the caller).
+using Resolution = ResolutionChoice;
+inline constexpr const Resolution* kResolutions = kAndroidResolutions;
+inline constexpr int kResolutionCount = kAndroidResolutionCount;
+inline constexpr int kDefaultResolution = kAndroidDefaultResolution;  // 720p (the Android build's default since Session 63)
 
 // frame_rate values as in gfx_settings.h: 1 60 everywhere, 0 classic (30 fps entrances), 2 high refresh (120 steps a second),
 // 3 30 everywhere (Session 94 removed it, players asked for it back the same day: Jarrod, "rightfully claimed experimental").
@@ -104,6 +102,7 @@ struct Settings {
   std::string game_uri;
   std::string game_name;  // what the picker called it (shown)
   int resolution = kDefaultResolution;  // index into kResolutions
+  std::string resolution_note;  // set by LoadSettings when the stored pair was not an Android row and read as the nearest one; logged, never saved
   int render_percent = 0;  // v0.6.0 (RENDER SCALE): 0 = follow the resolution row; else 50..400 in steps of 5 (see above)
   int frame_rate = 1;
   int fps_lock = 0;  // v0.6.0 (FPS LOCK): the frame-rate cap, 0 = off (FRAME RATE decides), else 30 / 60 / 120. The cap is the
@@ -230,10 +229,11 @@ inline void Get(const nlohmann::json& j, const char* k, T& v) {
   if (j.contains(k)) try { v = j.at(k).get<T>(); } catch (...) {}
 }
 
-inline int ResolutionIndex(int resolution, int draw_height) {
-  for (int i = 0; i < kResolutionCount; ++i)
-    if (kResolutions[i].resolution == resolution && kResolutions[i].draw_height == draw_height) return i;
-  return kDefaultResolution;
+// The row a stored pair reads as (resolution_choices.h): itself when it is one of the five, else the nearest
+// row, with `mapped` set so the caller can log it. A 1440P / 4K pair from the game's GRAPHICS menu used to
+// fall through to the 720P default here without a word; it now reads as 1080P and LoadSettings says so.
+inline int ResolutionIndex(int resolution, int draw_height, bool* mapped = nullptr) {
+  return AndroidResolutionIndex(resolution, draw_height, mapped);
 }
 
 inline Settings LoadSettings(const fs::path& p) {
@@ -245,7 +245,15 @@ inline Settings LoadSettings(const fs::path& p) {
     int resolution = 0, draw_height = 0;
     Get(j, "game_uri", s.game_uri), Get(j, "game_name", s.game_name);
     Get(j, "resolution", resolution), Get(j, "draw_height", draw_height);
-    s.resolution = ResolutionIndex(resolution, draw_height);
+    bool mapped = false;
+    s.resolution = ResolutionIndex(resolution, draw_height, &mapped);
+    if (mapped && (j.contains("resolution") || j.contains("draw_height"))) {
+      const Resolution& r = kResolutions[s.resolution];
+      s.resolution_note = "stored resolution " + std::to_string(resolution) + " draw_height " +
+                          std::to_string(draw_height) + " is not an Android choice; using " + r.name +
+                          " (resolution " + std::to_string(r.resolution) + " draw_height " +
+                          std::to_string(r.draw_height) + ")";
+    }
     Get(j, "render_percent", s.render_percent);  // v0.6.0 (RENDER SCALE; a missing key = follow the row)
     Get(j, "frame_rate", s.frame_rate), Get(j, "texture_filter", s.texture_filter), Get(j, "aspect", s.aspect);
     Get(j, "fps_lock", s.fps_lock);  // v0.6.0 (FPS LOCK; a missing key = off)

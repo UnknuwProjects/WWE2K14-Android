@@ -9,6 +9,7 @@
 // stand-in for the file the PC reads in place; it is removed at the next pick and at the next start. The picked original itself is
 // removed once the import succeeds (source_installed, below); a refused import leaves it alone.
 // REMOVE on the phone: there is no Recycle Bin, so the file moves to <files>/viewer/removed/ (the last removed copy of each name).
+// That folder is the player's way back from a REMOVE, so nothing prunes it: a name is only replaced by removing the same name again.
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
@@ -22,6 +23,7 @@
 
 #include "../mods_lookup.h"
 #include "picked_staging.h"  // S170: importer/picked staging is pruned, not kept forever
+#include "staging_prune.h"   // S171: the decoded-frame cache is bounded, not kept forever
 #include "ui_mods.h"
 
 namespace view {
@@ -70,7 +72,10 @@ std::string PickFiles(int kind) {
   }
   JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
   jobject act = static_cast<jobject>(SDL_GetAndroidActivity());
-  if (!env || !act) return {};
+  if (!env || !act) {
+    if (kind != 0) picked_staging::RemovePick(dest);  // S171: no picker at all, no staging folder left behind
+    return {};
+  }
   jclass cls = env->GetObjectClass(act);
   jmethodID m = cls ? env->GetMethodID(cls, "jPickFiles", "(Ljava/lang/String;II)V") : nullptr;
   bool called = false;
@@ -177,7 +182,8 @@ void RegisterModsPlatform() {
   assets::mods_lookup::Platform& p = assets::mods_lookup::Plat();
   if (FilesDir().empty()) return;
   p.cache_dir = FilesDir() / "viewer" / "mod_frames";
-  ClearImportDir();  // (a copy left by the last run)
+  staging_prune::PruneFrameCache(p.cache_dir);  // S171: decoded frames only; the videos they came from stay in mods
+  ClearImportDir();                             // (a copy left by the last run)
   picked_staging::PruneLeftovers(FilesDir());  // S170: importer staging an earlier run abandoned (nothing of this run is picked yet)
   p.pick_character = PickCharacter;
   p.pick_characters = PickCharacters;  // Session 98 (Superstar Importer)

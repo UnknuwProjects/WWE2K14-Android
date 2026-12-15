@@ -729,5 +729,62 @@ public class UserFolderTest {
             check("4".equals(read(marker()).trim()), "33: the marker holds the version");
             check(read(new File(stateDir(), "migration.txt")).contains("the root stays: the game folder sits inside it"), "33: the journal names the skipped repair");
         }
+        // 34. The driver choice survives the legacy fold (0.7.3-beta.1 lost it on the test phone: the
+        //     game ran on the phone's own driver after the update). Two settings files meeting in the
+        //     fold settle newer-wins, so a driverless copy must not park the choice in a .1 file, in
+        //     either direction; and a stale driver_trial left in the old folder must not be folded
+        //     into the root, where it reads as a failed PLAY and clears the choice.
+        {
+            String driver = "user:malisx2_0.7.0__7ff78affed_";
+            long old = 1_700_000_000_000L, newer = old + 86_400_000L;
+            for (int arm = 0; arm < 2; arm++) {
+                Context c = phone("fold_driver_" + arm);
+                UserFolder.resetSweepsForTest();
+                File gameFolder = new File(Environment.storage, "Download/WWE 2K14");
+                write(new File(gameFolder, "WWE-2K14.iso"), "the disc image");
+                write(new File(stateDir(), "migrated"), "4\n");
+                write(new File(stateDir(), "user_folder.txt"), "game\n");
+                write(new File(stateDir(), "game_folder.txt"), gameFolder.getAbsolutePath() + "\n");
+                File live = new File(gameFolder, "launcher_settings.json");
+                File left = new File(UserFolder.defaultDir(), "launcher_settings.json");
+                // arm 0: the choice is in the older copy left behind; arm 1: in the live copy, and
+                // the driverless copy left behind is the newer one.
+                write(live, arm == 0 ? "{\"driver\": \"\", \"language\": 16}\n" : "{\"driver\": \"" + driver + "\"}\n");
+                write(left, arm == 0 ? "{\"driver\": \"" + driver + "\"}\n" : "{\"driver\": \"\", \"language\": 16}\n");
+                live.setLastModified(arm == 0 ? newer : old);
+                left.setLastModified(arm == 0 ? old : newer);
+                write(new File(UserFolder.defaultDir(), "driver_trial"), driver + "\n");
+                write(new File(UserFolder.defaultDir(), "driver_ask"), driver + "\n");
+                check(UserFolder.migrateIfNeeded(c), "34." + arm + ": the fold runs");
+                check(read(live) != null && read(live).contains(driver),
+                        "34." + arm + ": the driver choice is readable in the live settings: " + read(live));
+                check(!new File(gameFolder, "driver_trial").exists(), "34." + arm + ": no stale driver_trial folded in");
+                check(!new File(gameFolder, "driver_ask").exists(), "34." + arm + ": no stale driver_ask folded in");
+            }
+        }
+        // 35. The driver choice survives a folder move onto a folder whose settings are newer but
+        //     driverless: the new root's settings name the driver afterwards.
+        {
+            String driver = "user:malisx2_0.7.0__7ff78affed_";
+            long old = 1_700_000_000_000L, newer = old + 86_400_000L;
+            Context c = phone("move_driver");
+            UserFolder.resetSweepsForTest();
+            File gameFolder = new File(Environment.storage, "Download/WWE 2K14");
+            write(new File(gameFolder, "WWE-2K14.iso"), "the disc image");
+            write(new File(stateDir(), "migrated"), "4\n");
+            write(new File(stateDir(), "user_folder.txt"), "game\n");
+            write(new File(stateDir(), "game_folder.txt"), gameFolder.getAbsolutePath() + "\n");
+            File live = new File(gameFolder, "launcher_settings.json");
+            write(live, "{\"driver\": \"" + driver + "\"}\n");
+            live.setLastModified(old);
+            write(new File(gameFolder, "saves/content/keep.dat"), "the keep save");
+            File custom = new File(Environment.storage, "Games");
+            File target = new File(custom, "launcher_settings.json");
+            write(target, "{\"driver\": \"\", \"language\": 16}\n");
+            target.setLastModified(newer);
+            check(UserFolder.move(c, custom, false, null).ok, "35: the move succeeds");
+            check(read(target) != null && read(target).contains(driver),
+                    "35: the driver choice is readable at the new root: " + read(target));
+        }
     }
 }

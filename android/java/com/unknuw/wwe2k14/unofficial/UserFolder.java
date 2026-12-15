@@ -81,6 +81,23 @@ final class UserFolder {
     // The legacy no-space folder on shared storage: a fold source only, never a root and never written to.
     private static final String LEGACY_NAME = "WWE2K14";
     private static boolean foldDone;  // the legacy fold ran in this process (it retries while the root is unreachable)
+    // The host test runs many phones in one process; each arm is a fresh start, so the once-per-process
+    // sweeps are re-armed between arms (tools/android/user_folder/UserFolderTest.java).
+    static void resetSweepsForTest() { foldDone = false; tidied = false; }
+    // The launcher settings file, and the keys in it that hold the player's GPU driver choice
+    // (mobile_settings.h: "driver", "drivers_ok", "drivers_bad"). Two settings files meeting in a fold, a
+    // migration merge or a folder move are settled newer-wins like every working file, which on its own can
+    // park the only copy of the choice in a .1 file (or drop it) when the winning copy holds no driver:
+    // preserveDriverChoice carries the keys into the winner first, so the choice survives the meeting.
+    private static final String SETTINGS_FILE = "launcher_settings.json";
+    private static final String[] DRIVER_KEYS = {"driver", "drivers_ok", "drivers_bad"};
+    // The driver session markers (mobile_main.cpp DriverTrialPath / DriverAskPath): written at PLAY in the
+    // root the game starts from, deleted by the game once it is running. A marker left in an old folder
+    // belongs to a run from that folder; carrying it into the canonical root would read as "the last PLAY
+    // never got going" and clear the player's driver choice, so no fold, merge or move carries one.
+    private static boolean isDriverMarker(String name) {
+        return name.equals("driver_trial") || name.equals("driver_ask");
+    }
     // The journal's lines after its first (the target): an item this move took on, an original to delete once the choice is written.
     private static final String ITEM = "item ", DELETE = "delete ", WORK = "work ";
     // Each of the player's items: the same name on both sides of a move now (the old app-folder names live in OLD_ITEMS, for the
@@ -381,12 +398,16 @@ final class UserFolder {
 
     /**
      * Every game run (GameActivity): the game's save folder, its caches and photo mode's folder. A run that names its own save
-     * (the launcher's diagnostics: a save of their own) keeps the SDK's defaults beside it, as before.
+     * (the launcher's diagnostics: a save of their own) keeps that save and the SDK's cache defaults beside it, as before —
+     * but photo mode still gets the player's screenshots folder: without the flag its fallback is the root's screenshots/
+     * anyway (photo_mode.h), and naming it here keeps a diagnostic run's photos in the one place the player looks, never
+     * in a folder of the run's own. A photo folder the run names itself is respected either way.
      */
     static void addGameArgs(Context c, List<String> list) {
-        if (has(list, "--user_data_root=")) return;
-        list.add("--user_data_root=" + saves(c).getAbsolutePath());
-        if (!has(list, "--cache_root=")) list.add("--cache_root=" + cache(c).getAbsolutePath());
+        if (!has(list, "--user_data_root=")) {
+            list.add("--user_data_root=" + saves(c).getAbsolutePath());
+            if (!has(list, "--cache_root=")) list.add("--cache_root=" + cache(c).getAbsolutePath());
+        }
         if (!has(list, "--wwe2k14_photo_dir=")) list.add("--wwe2k14_photo_dir=" + photos(c).getAbsolutePath());
     }
 
@@ -734,6 +755,11 @@ final class UserFolder {
                 if (!kid.delete()) { stats[3]++; left.add(name); }
                 continue;
             }
+            if (isDriverMarker(name)) {  // a stale session marker: never folded in (see isDriverMarker)
+                if (kid.delete()) journal.add("stale driver marker removed, not folded: " + kid.getAbsolutePath());
+                else { stats[3]++; left.add(name); retry = true; }
+                continue;
+            }
             if (name.endsWith(STAGING) || isGameFile(kid)) { stats[3]++; left.add(name); continue; }
             retry |= foldEntry(kid, new File(dest, name), false, name.equals(ITEMS[SAVES][1]), stats, left);
         }
@@ -771,6 +797,13 @@ final class UserFolder {
         }
         if (!dst.exists()) return !moveVerified(src, dst, stats, left);
         if (src.isFile() && dst.isFile()) {
+            // Two settings files: whichever copy takes the plain name, the driver choice in the other
+            // copy is carried into it first. If that cannot be written, both stay where they are and
+            // the fold retries at the next start rather than losing the choice.
+            if (dst.getName().equals(SETTINGS_FILE) && !identical(src, dst)) {
+                boolean srcWins = !canonicalWins && src.lastModified() > dst.lastModified();
+                if (!preserveDriverChoice(srcWins ? src : dst, srcWins ? dst : src, left)) return true;
+            }
             if (identical(src, dst)) {
                 if (src.delete()) stats[2]++;
                 else { stats[3]++; left.add(src.getName()); return true; }
@@ -860,15 +893,17 @@ final class UserFolder {
 
     /**
      * Folds the legacy folder names (LEGACY_FOLDERS, and wwe2k14-launcher/settings.json) into the one name
-     * each job has now, in the current root and in the default folder when that is not the root (a root that
+     * each job has now, and prunes the dead mods/music/cache converted copies (pruneDeadMusicCache),
+     * in the current root and in the default folder when that is not the root (a root that
      * moved before this sweep existed left them behind). Deliberately not a migration version
      * bump: bumping MIGRATION_VERSION would run the v4 storage repair again, and that repair moves a picked
      * root into the game folder, so a folder the player picked after v4 would not stay picked. This sweep
      * only ever touches the legacy names above: saves, layouts, the live settings and game files are never
-     * read or moved (the one settings key carried over is ramp_camera, below). Contents move, never delete:
-     * a name taken by different content keeps both copies (the moved one gains a .1, .2, ... suffix), an
-     * identical copy is dropped, and a legacy folder goes only when it is empty afterwards. Idempotent: with
-     * no legacy folder present it does nothing, and a run cut short leaves what is left for the next start.
+     * read or moved (the one settings key carried over is ramp_camera, below). Folded contents move, never
+     * delete: a name taken by different content keeps both copies (the moved one gains a .1, .2, ... suffix),
+     * an identical copy is dropped, and a legacy folder goes only when it is empty afterwards. The one
+     * deletion is the dead music cache's converted copies, which nothing ever read. Idempotent: with no
+     * legacy folder present it does nothing, and a run cut short leaves what is left for the next start.
      * Runs once per process, from migrateIfNeeded, once the migration itself is done.
      */
     static synchronized void tidyLegacyFolders(Context c) {
@@ -901,6 +936,7 @@ final class UserFolder {
                         + ", " + moved + " file(s) moved");
             }
             tidyLegacySettings(r, journal);
+            pruneDeadMusicCache(r, journal);
         }
         if (!journal.isEmpty()) {
             writeLines(new File(stateDir(), "folder_tidy.txt"), journal);
@@ -943,6 +979,12 @@ final class UserFolder {
                     journal.add("ramp_camera=" + ramp + " carried from " + legacy.getAbsolutePath()
                             + " into launcher_settings.json");
                 }
+                // The driver choice the same way: a legacy copy holding one must not end up only in
+                // the .1 file beside a live file that names no driver.
+                if (!preserveDriverChoice(canonical, legacy, null)) {
+                    journal.add(legacy.getAbsolutePath() + " stays (the driver choice could not be carried over)");
+                    return;
+                }
             }
             tidyMerge(legacy, canonical, root, journal);
             journal.add(legacy.getAbsolutePath()
@@ -956,6 +998,36 @@ final class UserFolder {
         }
         deleteEmptyDirs(dir);
         if (!dir.exists()) journal.add(dir.getAbsolutePath() + " removed (empty)");
+    }
+
+    // The dead music conversion cache, mods/music/cache (no dot): an old seam (music_core.h, removed
+    // in S170) would have played converted copies from there as <song file name>.wav, but nothing in
+    // the app ever called it, so nothing ever read or wrote the folder. The live converted copies
+    // are in mods/music/.cache (audio_import) and are never touched here, and neither are the songs
+    // in mods/music itself. Only the converted-copy shape goes: a plain .wav file directly in the
+    // dead folder. Anything else (another extension, a subfolder) is not ours to delete: it stays,
+    // named in the journal, and the folder goes only when it is empty afterwards. Idempotent: with
+    // no dead folder present it does nothing.
+    private static void pruneDeadMusicCache(File root, List<String> journal) {
+        File dir = new File(root, "mods/music/cache");
+        if (!dir.isDirectory()) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) {
+            journal.add(dir.getAbsolutePath() + " stays (cannot be read)");
+            return;
+        }
+        int pruned = 0;
+        List<String> kept = new ArrayList<>();
+        for (File kid : kids) {
+            if (kid.isFile() && kid.getName().endsWith(".wav") && kid.delete()) pruned++;
+            else kept.add(kid.getName());
+        }
+        deleteEmptyDirs(dir);
+        if (pruned > 0 || !kept.isEmpty())
+            journal.add(dir.getAbsolutePath() + ": " + pruned + " dead converted cop"
+                    + (pruned == 1 ? "y" : "ies") + " pruned"
+                    + (kept.isEmpty() ? ", folder removed"
+                            : ", kept (" + String.join(", ", kept) + ")"));
     }
 
     private static final Pattern RAMP_CAMERA = Pattern.compile("\"ramp_camera\"\\s*:\\s*(true|false)");
@@ -978,6 +1050,66 @@ final class UserFolder {
         boolean empty = next >= json.length() || json.charAt(next) == '}';
         return json.substring(0, brace + 1) + "\n  \"" + key + "\": " + value + (empty ? "" : ",")
                 + json.substring(brace + 1);
+    }
+
+    // The named string key in a settings file's text, or null when the file or the key is not there.
+    // Driver ids hold no escapes (a bundled file name, or "user:" and a folder name), so the raw value
+    // is the value; anything escaped is left exactly as read and only ever written back unchanged.
+    private static String jsonString(String json, String key) {
+        if (json == null) return null;
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        return m.find() ? m.group(1) : null;
+    }
+
+    // Sets (or adds) a string key in a JSON object's text, leaving the rest as it was; null when the
+    // text holds no object to add it to.
+    private static String setString(String json, String key, String value) {
+        Matcher m = Pattern.compile("(\"" + key + "\"\\s*:\\s*)\"[^\"]*\"").matcher(json);
+        if (m.find()) return json.substring(0, m.start()) + m.group(1) + "\"" + value + "\"" + json.substring(m.end());
+        int brace = json.indexOf('{');
+        if (brace < 0) return null;
+        int next = brace + 1;
+        while (next < json.length() && " \t\r\n".indexOf(json.charAt(next)) >= 0) next++;
+        boolean empty = next >= json.length() || json.charAt(next) == '}';
+        return json.substring(0, brace + 1) + "\n  \"" + key + "\": \"" + value + "\"" + (empty ? "" : ",")
+                + json.substring(brace + 1);
+    }
+
+    // The winner's text with any driver key it lacks (or holds empty) taken from the loser's text.
+    // A winner that already names a driver keeps its own: the newer copy's choice is the player's last.
+    private static String carryDriverKeys(String winner, String loser) {
+        if (winner == null || loser == null) return winner;
+        String out = winner;
+        for (String key : DRIVER_KEYS) {
+            String have = jsonString(out, key), held = jsonString(loser, key);
+            if ((have == null || have.isEmpty()) && held != null && !held.isEmpty()) {
+                String merged = setString(out, key, held);
+                if (merged == null) return winner;
+                out = merged;
+            }
+        }
+        return out;
+    }
+
+    // Carries the driver choice from `loser` into `winner` (both settings files) before the two are
+    // settled newer-wins, so the copy that takes the plain name is the one the launcher reads the
+    // choice from. The winner's mtime is put back afterwards: the carry must not make a stale copy
+    // the newer one. False (and the name in `left`) when the carry could not be written: the caller
+    // then leaves both files where they are instead of losing the choice.
+    private static boolean preserveDriverChoice(File winner, File loser, List<String> left) {
+        String winText = readText(winner), loseText = readText(loser);
+        if (winText == null || loseText == null) return true;  // unreadable: the settle below reports it
+        String merged = carryDriverKeys(winText, loseText);
+        if (merged.equals(winText)) return true;
+        long mtime = winner.lastModified();
+        if (!writeText(winner, merged)) {
+            if (left != null) left.add(winner.getName());
+            Log.w(TAG, "user folder: could not carry the driver choice into " + winner + "; both settings files stay");
+            return false;
+        }
+        winner.setLastModified(mtime);
+        Log.i(TAG, "user folder: driver choice carried into " + winner + " from " + loser);
+        return true;
     }
 
     private static String readText(File f) {
@@ -1066,6 +1198,10 @@ final class UserFolder {
             // The state folder and the logs folder never move with a root: the state lives in 0/WWE 2K14/.launcher
             // (stateDir), and the logs move on their own into the new root's logs/ (mergeLogsDir, below). Moving
             // either here would leave a stale copy of the state, or logs, under the new root.
+            if (isDriverMarker(name)) {  // a stale session marker: never merged in (see isDriverMarker)
+                if (kid.delete()) journal.add("stale driver marker removed, not merged: " + kid.getAbsolutePath());
+                continue;
+            }
             if (itemTop.contains(name) || name.equals(CHOICE_FILE) || name.equals(MOVE_FILE) || name.equals(MARKER)
                     || name.equals(STATE_DIR) || name.equals("logs")
                     || name.endsWith(STAGING) || name.endsWith(".tmp") || isGameFile(kid)) continue;
@@ -1239,6 +1375,13 @@ final class UserFolder {
             return MERGE_OK;
         }
         if (src.length() == dst.length() && src.lastModified() == dst.lastModified()) return dropSource(src, dst, "already moved");
+        // Two settings files: the driver choice in the losing copy is carried into the winner first;
+        // if that cannot be written the migration defers instead of dropping the choice.
+        if (dst.getName().equals(SETTINGS_FILE)) {
+            boolean srcWins = src.lastModified() > dst.lastModified()
+                    || (src.lastModified() == dst.lastModified() && src.length() > dst.length());
+            if (!preserveDriverChoice(srcWins ? src : dst, srcWins ? dst : src, null)) return MERGE_DEFER;
+        }
         if (src.lastModified() > dst.lastModified()
                 || (src.lastModified() == dst.lastModified() && src.length() > dst.length())) {
             if (!copyVerified(src, dst, src.length())) return MERGE_DEFER;
@@ -1311,7 +1454,9 @@ final class UserFolder {
      * main session decision 7): an item with content in both places stops the move before anything changes, naming every such item; an
      * item ours lacks is used as the target has it; an item only ours has moves. The working entries (every
      * other top-level entry: launcher_settings.json, touch_layout.txt, logs/, trons/, cases/,
-     * save_snapshots/, logo_backups/, logo_import/, viewer/, importer/, update/ and the markers) merge per
+     * save_snapshots/, logo_backups/, logo_import/, viewer/, importer/, cinecam/, update/, the save
+     * set-asides (saves.before_restore, saves.before_restore_old, saves.before_restore.incoming) and the
+     * markers) merge per
      * file instead, so the whole home moves and nothing working is left in the old root: a collision with
      * different contents keeps both copies, the newer under the plain name and the older beside it with a
      * .1 suffix, and only an identical duplicate (size and mtime) is dropped. The state folder, the root
@@ -1467,6 +1612,15 @@ final class UserFolder {
         // the logs, the trons, the cases, the snapshots, the importer and viewer folders and the rest of
         // the home move with the items, merging into whatever the target already holds.
         List<File[]> preserve = new ArrayList<>();  // a target file kept beside (.1) for a newer incoming one
+        // The driver choice as both roots hold it now (the old root's first: it is the live one). The
+        // working merge settles the two settings files newer-wins, so after the commit the choice is
+        // put back into the new root's settings if the winning copy holds none.
+        String[] driverKeys = new String[DRIVER_KEYS.length];
+        for (File settings : new File[] {new File(fromRoot, SETTINGS_FILE), new File(toRoot, SETTINGS_FILE)}) {
+            String text = readText(settings);
+            for (int i = 0; i < DRIVER_KEYS.length; i++)
+                if (driverKeys[i] == null || driverKeys[i].isEmpty()) driverKeys[i] = jsonString(text, DRIVER_KEYS[i]);
+        }
         List<String> workNames = new ArrayList<>();
         Set<String> itemNames = new HashSet<>();
         for (String[] item : ITEMS) itemNames.add(item[1]);
@@ -1475,6 +1629,10 @@ final class UserFolder {
             java.util.Arrays.sort(top, (x, y) -> x.getName().compareTo(y.getName()));
             for (File kid : top) {
                 String name = kid.getName();
+                if (isDriverMarker(name)) {  // a session marker of the old root: it does not move (see isDriverMarker)
+                    if (kid.delete()) Log.i(TAG, "user folder: stale driver marker removed, not moved: " + kid);
+                    continue;
+                }
                 if (itemNames.contains(name) || name.equals(STATE_DIR) || name.equals(MARKER)
                         || name.equals(CHOICE_FILE) || name.equals(MOVE_FILE) || name.equals(".wwe2k14_probe")
                         || name.endsWith(STAGING) || isGameFile(kid)) continue;
@@ -1570,12 +1728,37 @@ final class UserFolder {
         }
         for (String name : workNames) deleteEmptyDirs(new File(fromRoot, name));
         journal.delete();
+        // The driver choice, put back if the settings merge left the new root's copy without one.
+        boolean driverCarried = true;
+        {
+            File settings = new File(toRoot, SETTINGS_FILE);
+            String text = readText(settings);
+            if (text != null) {
+                String merged = text;
+                for (int i = 0; i < DRIVER_KEYS.length; i++) {
+                    String have = jsonString(merged, DRIVER_KEYS[i]);
+                    if ((have == null || have.isEmpty()) && driverKeys[i] != null && !driverKeys[i].isEmpty()) {
+                        String next = setString(merged, DRIVER_KEYS[i], driverKeys[i]);
+                        if (next == null) { driverCarried = false; break; }
+                        merged = next;
+                    }
+                }
+                if (driverCarried && !merged.equals(text)) driverCarried = writeText(settings, merged);
+                if (driverCarried && !merged.equals(text))
+                    Log.i(TAG, "user folder: driver choice carried into " + settings + " after the move");
+            } else if (driverKeys[0] != null && !driverKeys[0].isEmpty()) {
+                driverCarried = false;  // no settings file arrived to carry it in: say so below
+            }
+        }
         Log.i(TAG, "user folder: now " + toRoot + ": " + ops.size() + " moved, " + workNames.size()
                 + " working entr(ies) (" + copy.size()
                 + " copied, " + (need >> 20) + " MB), " + arrived.size() + " arrived before, " + used.size() + " used as found");
         StringBuilder msg = new StringBuilder(pick(indonesian, "Your files are now in ", "File kamu sekarang ada di ") + toRoot + ".");
         if (unreachable) msg.append(pick(indonesian, " Nothing came from ", " Tidak ada yang berasal dari ")).append(fromName).append(pick(indonesian, ": it could not be reached, so whatever is there stays there.", ": folder itu tidak bisa dijangkau, jadi apa pun yang ada di sana tetap di sana."));
         if (!used.isEmpty()) msg.append(pick(indonesian, " Already there and used as they are: ", " Sudah ada di sana dan dipakai apa adanya: ")).append(String.join(", ", used)).append(".");
+        if (!driverCarried) msg.append(pick(indonesian,
+                " Your GPU driver choice could not be carried over: pick it again under GRAPHICS.",
+                " Pilihan driver GPU kamu tidak bisa dibawa: pilih lagi di GRAFIS."));
         return new Result(true, msg.toString());
     }
 

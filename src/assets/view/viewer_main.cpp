@@ -49,6 +49,7 @@
 #include "ui.h"
 #include "ui_mods.h"
 #include "ui_importer.h"  // Session 98 (Superstar Importer)
+#include "staging_prune.h"  // S171: the preview pac copy is scratch, cleared at importer start
 #include "ui_light.h"     // Session 98: LauncherSettingsFile (the LIGHT tab's USE MY LIGHTING)
 #include "shot.h"
 #include "../mods_lookup.h"
@@ -4343,6 +4344,9 @@ int main(int argc_in, char** argv_in) {
 #endif
     std::error_code ec;
     std::filesystem::create_directories(pv, ec);
+    // The preview copy left by the last session goes now (staging_prune.h): only characters/, and
+    // before this session shows any preview, so nothing in use is touched.
+    view::staging_prune::PrunePreviewCharacters(pv);
     const std::string why = assets::mods_lookup::SetDir(pv);
     if (!why.empty()) fprintf(stderr, "importer preview folder refused: %s\n", why.c_str());
     assets::mods_lookup::Cfg().on = true;

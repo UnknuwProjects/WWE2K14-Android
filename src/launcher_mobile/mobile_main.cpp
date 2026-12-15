@@ -230,6 +230,7 @@ class App {
         U8(logs_).c_str(), ui_);
     Log("user folder: %s %s (saves %s)", uf_.state.c_str(), U8(uf_.root).c_str(), U8(uf_.saves).c_str());
     s_ = LoadSettings(SettingsPath());
+    if (!s_.resolution_note.empty()) Log("settings: %s", s_.resolution_note.c_str());
     if (!s_.tier_defaults_applied) {  // Session 95: once per file (a first run, or a file from before the key): AUTO is LOW on a phone, so LOW's starting crowd goes into the slider
       s_.tier_defaults_applied = true;
       const bool low = s_.quality_tier != 2, moved = low && ApplyLowStart(s_);
@@ -1435,19 +1436,32 @@ class App {
       }
     }
     if (trial_left) {
+      // The trial file names the driver it was written for (Play). Only that driver is given up: a
+      // marker naming another driver is stale (left in an old folder, or the choice changed since),
+      // and clearing the current choice over it would drop the player to the phone's driver silently.
+      std::string trial_id;
+      std::getline(std::ifstream(DriverTrialPath()), trial_id);
+      if (!trial_id.empty() && trial_id.back() == '\r') trial_id.pop_back();
       fs::remove(DriverTrialPath(), ec);
-      if (!s_.driver.empty()) {
+      if (!s_.driver.empty() && trial_id == s_.driver) {
         Log("driver: %s did not get the game running last time: back to the phone's driver", s_.driver.c_str());
         ShowToast(std::string(DriverName(s_.driver)) +
                     T(" did not start the game: back to your phone's own driver",
                       " tidak memulai game: kembali ke driver bawaan HP"));
         s_.driver.clear();
         Save();
+      } else {
+        Log("driver: stale trial marker for %s ignored: the chosen driver stays %s",
+            trial_id.empty() ? "(unnamed)" : trial_id.c_str(),
+            s_.driver.empty() ? "(the phone's own)" : s_.driver.c_str());
       }
     }
     const bool user = s_.driver.rfind(kUserDriverPrefix, 0) == 0;
     if (!s_.driver.empty() && (user ? !FindUserDriver(s_.driver) : !DriverBundled(s_.driver))) {
       Log("driver: %s is not in this app: the phone's driver", s_.driver.c_str());
+      ShowToast(std::string(DriverName(s_.driver)) +
+                T(" is not in this app any more: back to your phone's own driver. Pick a driver again under GRAPHICS.",
+                  " tidak ada lagi di aplikasi ini: kembali ke driver bawaan HP. Pilih driver lagi di GRAFIS."));
       s_.driver.clear();
       Save();
     }
@@ -3211,6 +3225,9 @@ class App {
     Log("user folder: %s %s (saves %s, files %s, logs %s)", uf_.state.c_str(), U8(uf_.root).c_str(),
         U8(uf_.saves).c_str(), U8(files_).c_str(), U8(logs_).c_str());
     s_ = LoadSettings(SettingsPath());
+    if (!s_.resolution_note.empty()) Log("settings: %s", s_.resolution_note.c_str());
+    ScanDrivers();
+    CheckDriver();  // the new root's choice, checked (and said out loud) like at start, never dropped silently at PLAY
     stars_key_time_ = {};
     SyncSuperstarsKey(true);
     StopPreview();

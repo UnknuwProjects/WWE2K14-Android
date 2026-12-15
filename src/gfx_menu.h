@@ -35,6 +35,7 @@
 #include "frame_stats.h"
 #include "gfx_applied.h"   // S102 S0-1 (includes gfx_settings.h)
 #include "gfx_settings.h"
+#include "launcher_mobile/resolution_choices.h"  // the five Android resolution rows (pure; the PC rows stay PC-only)
 #include "gpu_pick.h"      // Session 37: the chosen card (no FSR on integrated graphics)
 #include "input_script.h"  // g_request_quit (the clean quit)
 #include "keep_stream.h"   // S105 A1b: WWE2K14_STREAM() (the stream-free build offers no upscaler and ignores --wwe2k14_renderer)
@@ -208,6 +209,28 @@ inline int AdvancedRendererFlag() {
 #endif
 }
 
+// On Android the launcher and the panel offer five resolution rows (360P to 1080P); 1440P and 4K are PC
+// rows. A stored pair outside the five (an old pick in this menu, a PC height, a hand edit) is read as the
+// nearest Android row and logged, instead of running at one size here and reading back as 720P in the
+// launcher. The PC build keeps every row. Returns true when the pair changed.
+inline bool MapAndroidResolution(gfxs::Choice& c, const char* where, bool quiet = false) {
+#if defined(__ANDROID__)
+  bool mapped = false;
+  const int i = mlauncher::AndroidResolutionIndex(c.resolution, c.draw_height, &mapped);
+  if (!mapped) return false;
+  const mlauncher::ResolutionChoice& r = mlauncher::kAndroidResolutions[i];
+  if (!quiet)
+    REXLOG_WARN("[wwe2k14][gfxmenu] {}: resolution {} draw height {} is not an Android choice; using {} "
+                "(resolution {} draw height {})",
+                where, c.resolution, c.draw_height, r.name, r.resolution, r.draw_height);
+  c.resolution = r.resolution, c.draw_height = r.draw_height;
+  return true;
+#else
+  (void)c, (void)where, (void)quiet;
+  return false;
+#endif
+}
+
 // Before the presets (OnPreSetup): apply the settings file to the settings the command line left at default.
 inline void ApplyLauncherSettings() {
   if (!REXCVAR_GET(wwe2k14_use_launcher_settings)) return;
@@ -221,6 +244,10 @@ inline void ApplyLauncherSettings() {
                 gfxs::Utf8(path));
   gfxs::Choice c;
   gfxs::Parse(json, c);
+  {  // Android: a stored 1440P / 4K pair runs as the nearest Android row (1080P), logged once (this runs twice)
+    static bool logged = false;
+    logged = MapAndroidResolution(c, "settings file", logged) || logged;
+  }
   std::string tier_why;  // S102 S0-1: the tier's text for the [gfx][applied] line
   // Session 93: the quality tier (the setting AUTO / LOW / STANDARD -> this start's tier) from the card the game will
   // use (gpu_pick runs later in OnPreSetup, so the list is read here the same way: --wwe2k14_gpu, else the discrete
@@ -313,10 +340,20 @@ inline bool NativeRunning() {
 inline int g_res_order[8] = {6, 8, 9};  // 720P, 1440P, 4K (gfxs::kResolutions indices)
 inline int g_res_count = 3;
 // S102 G13: `current` = the entry the file holds; a launcher-only height (576 / 600 / 648) the file holds is listed too, so the row shows it and ACCEPT keeps it.
+// On Android the row is the launcher's five choices only (360P to 1080P, resolution_choices.h): 1440P and 4K
+// are not offered, and a stored pair outside the five has already been mapped to the nearest row by
+// LoadScreenValues, so `current` never needs listing there. The PC row is unchanged.
 inline void BuildResolutionOrder(bool native, int current = -1) {
   g_res_count = 0;
+#if defined(__ANDROID__)
+  (void)native, (void)current;
+  for (int i = 0; i < gfxs::kResolutionCount && g_res_count < 8; ++i)
+    if (mlauncher::AndroidResolutionSupported(gfxs::kResolutions[i].resolution, gfxs::kResolutions[i].draw_height))
+      g_res_order[g_res_count++] = i;
+#else
   for (int i = 0; i < gfxs::kResolutionCount && g_res_count < 8; ++i)
     if ((native || !gfxs::kResolutions[i].native_only) && (gfxs::kResolutions[i].in_game_menu || i == current)) g_res_order[g_res_count++] = i;
+#endif
 }
 
 // After every start-up setting is in place (end of OnPreSetup): what this run is doing, read back from the settings.
@@ -419,7 +456,12 @@ inline void LoadScreenValues() {
   BuildUpscaleOrder(dlss, fsr);
   if ((!dlss && gfxs::IsNvidia(c.upscale)) || (!fsr && gfxs::IsFsr(c.upscale))) c.upscale = 0;
   const bool native = NativeRunning() && c.upscale == 0;  // Session 54 (as the launcher: no upscaler)
+  MapAndroidResolution(c, "GRAPHICS menu");  // Android: a stored 1440P / 4K shows as 1080P, logged (no-op on PC)
+#if defined(__ANDROID__)
+  const int res_index = gfxs::ResolutionIndex(c.resolution, c.draw_height, true);  // the five Android rows, draw heights included
+#else
   const int res_index = gfxs::ResolutionIndex(c.resolution, c.draw_height, native);
+#endif
   BuildResolutionOrder(native, res_index);  // S102 G13: after the index (a launcher-only height the file holds stays on the row)
   int res_value = 0;
   for (int i = 0; i < g_res_count; ++i)
@@ -446,6 +488,7 @@ inline bool CommitScreenValues() {
     const gfxs::ResolutionEntry& e = gfxs::kResolutions[g_res_order[std::clamp(g_vals[2], 0, g_res_count - 1)]];
     n.resolution = e.resolution, n.draw_height = e.draw_height;
   }
+  MapAndroidResolution(n, "GRAPHICS menu ACCEPT");  // Android: never write a pair the launcher cannot read back
   n.texture_filter = std::clamp(g_vals[3], 0, 2);
   const std::filesystem::path path = SettingsFile();
   bool cleared_original_look = false;

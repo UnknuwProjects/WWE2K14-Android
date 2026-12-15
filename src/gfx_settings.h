@@ -126,12 +126,19 @@ inline constexpr int kPerfMetersAll = (1 << 9) - 1;  // 511: all nine on
 // it): a --wwe2k14_settings_file flag (tests, dev builds) wins; else WWE2K14_FILES_DIR (GameActivity
 // sets it before SDL starts; the launcher's FilesDir is the same folder since the storage move); else
 // the default path. The caller passes the flag's value: this header has no cvar include, so it cannot
-// read the flag itself.
+// read the flag itself. On Android the default path is never the answer: through compat's known
+// folders it would name the PC layout (<root>/wwe2k14-launcher/settings.json), a second settings
+// file in the player's folder that only the GRAPHICS menu and the RAMP CAMERA row ever touched.
+// Without the environment the working folder is the root, so the plain name is it.
 inline fs::path LauncherSettingsPath(const std::string& settings_file_flag) {
   if (!settings_file_flag.empty()) return fs::path(settings_file_flag);
   if (const char* d = std::getenv("WWE2K14_FILES_DIR"); d && *d)
     return fs::path(d) / "launcher_settings.json";
+#if defined(__ANDROID__)
+  return fs::path("launcher_settings.json");
+#else
   return DefaultSettingsPath();
+#endif
 }
 
 inline std::string ReadFile(const fs::path& p) {

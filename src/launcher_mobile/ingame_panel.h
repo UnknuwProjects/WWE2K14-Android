@@ -86,6 +86,7 @@
 #include <vector>
 
 #include "../gfx_settings.h"  // the settings file's text reads/writes (GetInt / SetInt / WriteJson)
+#include "resolution_choices.h"  // the five Android resolution rows, shared with the launcher and the GRAPHICS menu (pure)
 #include "../input_script.h"  // g_picker_pad_filter: the pad gate's slot (the music picker's, lane 291)
 #include "../renderer_scene/sampler_table.h"  // g_aniso_override: the live texture-filter path
 #include "../renderer_scene/floor_blood_switch.h"  // g_on: the live permanent-blood switch
@@ -167,14 +168,12 @@ struct Values {
 
 // The launcher's tables, mirrored (mobile_settings.h / presets.h). The panel keeps its own copies because the
 // game cannot include the launcher's header (it pulls in the JSON library and the launcher's platform layer).
-struct PanelResolution {
-  const char* name;
-  int resolution, draw_height;
-};
-inline constexpr PanelResolution kPanelResolutions[] = {
-    {"360P", 0, 360}, {"480P", 0, 480}, {"540P", 0, 540}, {"720P", 0, 0}, {"1080P", 1, 1080}};
-inline constexpr int kPanelResolutionCount = int(std::size(kPanelResolutions));
-inline constexpr int kPanelDefaultResolution = 3;  // 720P
+// The resolution rows are the exception: they live in the pure resolution_choices.h, shared as they are, so
+// the panel, the launcher and the game's GRAPHICS menu can never offer different rows on Android.
+using PanelResolution = mlauncher::ResolutionChoice;
+inline constexpr const PanelResolution* kPanelResolutions = mlauncher::kAndroidResolutions;
+inline constexpr int kPanelResolutionCount = mlauncher::kAndroidResolutionCount;
+inline constexpr int kPanelDefaultResolution = mlauncher::kAndroidDefaultResolution;  // 720P
 
 struct PanelPreset {
   const char* name;
@@ -273,10 +272,10 @@ inline constexpr PanelDriver kPanelDrivers[] = {
      "HP Exynos, MediaTek dan Tensor dengan GPU Mali (G52 sampai G720), Android 12 atau lebih baru."},
 };
 
-inline int PanelResolutionIndex(int resolution, int draw_height) {
-  for (int i = 0; i < kPanelResolutionCount; ++i)
-    if (kPanelResolutions[i].resolution == resolution && kPanelResolutions[i].draw_height == draw_height) return i;
-  return kPanelDefaultResolution;
+// The row a stored pair reads as: itself, or the nearest row with `mapped` set (a 1440P / 4K pair from the
+// game's GRAPHICS menu reads as 1080P here, and Load logs it, instead of falling back to 720P in silence).
+inline int PanelResolutionIndex(int resolution, int draw_height, bool* mapped = nullptr) {
+  return mlauncher::AndroidResolutionIndex(resolution, draw_height, mapped);
 }
 
 // What the scene is drawn at for these values (0 = the copies' whole size): the slider's override wins over the
@@ -352,8 +351,16 @@ inline void Load(Values& v) {
   int resolution = 0, draw_height = 0, n = 0;
   bool b = false;
   std::string s;
-  if (gfxs::GetInt(json, "resolution", resolution) && gfxs::GetInt(json, "draw_height", draw_height))
-    v.resolution = PanelResolutionIndex(resolution, draw_height);
+  if (gfxs::GetInt(json, "resolution", resolution) && gfxs::GetInt(json, "draw_height", draw_height)) {
+    bool mapped = false;
+    v.resolution = PanelResolutionIndex(resolution, draw_height, &mapped);
+    if (mapped) {
+      const PanelResolution& r = kPanelResolutions[v.resolution];
+      REXLOG_WARN("[wwe2k14][panel] stored resolution {} draw_height {} is not an Android choice; using {} "
+                  "(resolution {} draw_height {})",
+                  resolution, draw_height, r.name, r.resolution, r.draw_height);
+    }
+  }
   if (gfxs::GetInt(json, "render_percent", n)) v.render_percent = ClampRenderPercent(n);
   if (gfxs::GetInt(json, "quality_tier", n)) v.quality_tier = std::clamp(n, 0, 2);
   if (gfxs::GetInt(json, "frame_rate", n)) v.frame_rate = std::clamp(n, 0, 3);
