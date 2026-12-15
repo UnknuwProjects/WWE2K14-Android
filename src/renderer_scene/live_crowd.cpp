@@ -35,6 +35,7 @@
 #include "sampler_table.h"                       // S103 CB1: AnisoWanted (the atlas is used at 1x only)
 #include "../renderer/problem.h"              // S156 CROWDGPU: rdr::Log (the path census)
 #include "../renderer_adapter/rdr_switches.h"  // S156 CROWDGPU: wwe2k14_crowd_gpu (kCrowdGpu, PerFrame, default on)
+#include "../crowd_gpu_guard.h"                 // S172: the weak-Mali crowd guard and its diagnostic override
 #include "../assets/model_create_scale.h"        // S111 MATLIVE review: kCrowdCreateScale (the crowd's model-create scale)
 
 namespace rdr_scene::live {
@@ -1437,6 +1438,11 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
     s.gpu_dispatch_done = false;
     s.gpu_frame = false;
     if (density_percent > 0) {
+      // S172: carry the diagnostic override to the renderer's guard before
+      // it decides (crowd_compute.inc CrowdGpuInit reads it once, when the
+      // pipelines would be made).
+      wwe2k14::crowd_guard::g_force_weak.store(
+          rdr_sw::BoolSeen(rdr_sw::kCrowdGpuForceWeak, false, frames_), std::memory_order_relaxed);
       if (!rdr_sw::BoolSeen(rdr_sw::kCrowdGpu, true, frames_)) s.GpuCensus(false, "--wwe2k14_crowd_gpu is off");
       else {
         std::string why;

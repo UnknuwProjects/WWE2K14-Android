@@ -8,6 +8,12 @@ This changelog is written for players: what changed in the game, the launcher
 and the settings. Beta builds are folded into the release that follows them,
 so every entry below is a version you can actually download and play.
 
+## [v0.7.4-beta.1] - 2026-12-15
+
+- Weak Mali GPUs (G31/G51/G52) no longer run the crowd on the GPU,
+  which crashed the graphics driver on the first crowd frame; the
+  crowd falls back to the CPU and starts at a safer density there.
+
 ## [v0.7.3] - 2026-12-15
 
 - One folder for everything: duplicate and legacy folders fold into

@@ -42,3 +42,9 @@ REXCVAR_DEFINE_BOOL(wwe2k14_tip_indonesian, true, "wwe2k14",
 REXCVAR_DEFINE_BOOL(wwe2k14_crowd_gpu, true, "wwe2k14",
                     "S156: the crowd pose and cull run as compute passes on the GPU (once per class and palette, one cull dispatch a frame). "
                     "Off = the CPU pose and CPU instance rows, exactly as before; a device that cannot dispatch falls back the same way");
+
+// S172: read through the switch table (rdr_switches.h kCrowdGpuForceWeak, PerFrame); defined here by hand (as ENTRWAIT2 above).
+REXCVAR_DEFINE_BOOL(wwe2k14_crowd_gpu_force_weak, false, "wwe2k14",
+                    "S172: diagnostic only. The weak Mali class (G31/G51/G52, Mali-T) and a Mali driver below Vulkan 1.2 never dispatch "
+                    "the crowd compute (crowd_gpu_guard.h); this forces the dispatch back on to prove the guard is what changed a result. "
+                    "The launcher never sets it");

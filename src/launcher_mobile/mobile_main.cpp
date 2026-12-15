@@ -1688,6 +1688,10 @@ class App {
     GroupTitle(T("GRAPHICS DRIVER", "DRIVER GRAFIS"));
     // Generals' driver picker: the phone's GPU sits next to the choice, as the info the choice is made on.
     Note((std::string(T("Your GPU: ", "GPU kamu: ")) + (GpuName().empty() ? std::string(T("not read yet", "belum dibaca")) : GpuName()) + ".").c_str());
+    // S172: the weak Mali class keeps its crowd on the CPU with any driver
+    // (crowd_gpu_guard.h); say so where the driver is picked, so MaliSX2
+    // below is not read as the crowd fix it did not prove to be.
+    if (wwe2k14::crowd_guard::IsWeakMali(GpuName())) Note(wwe2k14::crowd_guard::WeakMaliNote(Ind()));
     if (Choice(T("YOUR PHONE'S OWN DRIVER  (default)", "DRIVER BAWAAN HP  (bawaan)"), s_.driver.empty())) s_.driver.clear(), Save();
     for (size_t i = 0; i < std::size(kDrivers); ++i) {
       const auto& d = kDrivers[i];
@@ -3790,6 +3794,26 @@ class App {
       c.driver_library = u->library;
       c.driver_dir = U8(platform::DriversDir() / fs::u8path(u->folder)) + "/";
     }
+    // S172: the crowd guard's inputs (mobile_settings.h GameArgs). The GPU
+    // name is the cached CHECK THIS PHONE reading only - MakeContext also
+    // runs for the precompile and the diagnostic arms, and must not start
+    // a phone check of its own; the renderer guards the compute either
+    // way. RAM is read fresh: it is one small file, and the 4 GB class
+    // cap should not wait for a check the player may never open.
+    c.gpu_name = gpu_name_;
+#if !defined(_WIN32)
+    {
+      std::ifstream mem("/proc/meminfo");
+      std::string key, unit;
+      uint64_t kb = 0;
+      while (mem >> key >> kb >> unit) {
+        if (key == "MemTotal:") {
+          c.ram_mb = kb >> 10;
+          break;
+        }
+      }
+    }
+#endif
     return c;
   }
   // The precompile run: the Play's arguments (same graphics, same driver: the keys the play will ask for) without the match

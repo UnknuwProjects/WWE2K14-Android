@@ -98,6 +98,7 @@ constexpr uint64_t kMaxStagedBytes = 256ull << 20;
 #include "renderer_parts/compile.inc"  // split: compile
 #include "renderer_parts/record_pass.inc"  // split: record_pass
 #include "renderer_parts/half_cubes_copy.inc"  // split: half_cubes_copy
+#include "../crowd_gpu_guard.h"  // S172: which phones may dispatch the crowd compute (crowd_compute.inc)
 #include "renderer_parts/crowd_compute.inc"  // split: crowd_compute (S156 CROWDGPU)
 #include "renderer_parts/present_dlss_overlay.inc"  // split: present_dlss_overlay
 #include "renderer_parts/render.inc"  // split: render

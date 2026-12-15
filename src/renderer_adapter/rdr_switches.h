@@ -137,6 +137,7 @@
   X(PrelightAnalytic, "wwe2k14_rdr_prelight_analytic", PerFrame, 0)  /* S102 L1: the pre-light cube bake is not drawn: the character shaders evaluate its four lights per pixel (prelight_analytic.h) */ \
   X(PrelightCompute, "wwe2k14_rdr_prelight_compute", PerFrame, 0)  /* S102 L1b: the pre-light cubes are written by ONE compute dispatch: no strips, no render passes, no copies (prelight_compute.h) */ \
   X(CrowdGpu, "wwe2k14_crowd_gpu", PerFrame, 1)  /* S156 CROWDGPU: the crowd pose + cull run as compute passes (live_crowd.cpp); off = the CPU pose and CPU instance rows, exactly as before. A device that cannot dispatch falls back the same way */ \
+  X(CrowdGpuForceWeak, "wwe2k14_crowd_gpu_force_weak", PerFrame, 0)  /* S172: diagnostic only - dispatch the crowd compute even on a guarded weak Mali (crowd_gpu_guard.h); the launcher never sets it */ \
   X(PrelightLayered, "wwe2k14_rdr_prelight_layered", PerFrame, 0)  /* S102 C1: the pre-light strips are not made: ONE multiview pass into the cube's six layers, the 30 strip copies a frame left out (prelight_layered.h; needs small_passes_ours) */ \
   X(PlaneBake, "wwe2k14_rdr_plane_bake", PerFrame, 0)  /* S102 L2: the ring mat's rope shadow baked once into a world-plane map, composited per frame (plane_bake.h): a LOOK lever, default off */ \
   X(PlaneBakeSize, "wwe2k14_rdr_plane_bake_size", PerFrame, 1024)  /* S102 L2: the bake's edge in texels (256..2048) */ \

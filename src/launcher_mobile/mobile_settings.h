@@ -24,6 +24,7 @@
 #include "../stream_free_target.h"  // S105 A1b: kStreamFreeTarget
 #include "../launcher/logo_slots_setting.h"  // S113 LOGOSLOTS-F: the Create-a-Logo slot setting and its flag (std only)
 #include "presets.h"  // v0.6.0 (PRESETS / FPS LOCK): the preset table, the lock choices, the step mapping (pure, host-tested)
+#include "../crowd_gpu_guard.h"  // S172: the weak-Mali crowd guard (pure, host-tested)
 #include "resolution_choices.h"  // the five Android resolution rows and the nearest-row rule for a stored pair outside them (pure, host-tested)
 
 namespace mlauncher {
@@ -442,6 +443,13 @@ struct LaunchContext {
   int rung = 0;
   std::string boot_trial;  // Session 95 (LADDER): a file the game removes after 600 frames (or on the player's quit); left behind = it never got going
   std::string indonesian_strings;  // the translation file (<files>/indonesian_strings.bin); empty = none
+  // S172: this phone's GPU name (CHECK THIS PHONE's reading, cached by the
+  // launcher; empty = not read yet) and its total RAM in MB (0 = unknown),
+  // for the crowd guard in GameArgs. The game's renderer applies the same
+  // guard on the device as it started, so an empty name here only misses
+  // the early flag and the density cap, never the compute fallback.
+  std::string gpu_name;
+  uint64_t ram_mb = 0;
 };
 // Replaced by GameActivity with /proc/self/fd/N for the file it opened from game_uri (the open file stays with the
 // game's process; the launcher's process cannot hand it over).
@@ -504,6 +512,19 @@ inline std::vector<std::string> GameArgs(const Settings& saved, const LaunchCont
   if (!s.depth_of_field) f.push_back("--gpu_depth_of_field=false");
   if (!s.film_grain) f.push_back("--wwe2k14_film_grain=false");  // Session 100 settings parity S3
   int crowd_pct = (std::clamp(s.crowd_density, 0, 100) + 5) / 10 * 10;  // (Session 95: the slider as it is; LOW's 70% is written into it, ApplyLowStart)
+  // S172: the crowd guard (crowd_gpu_guard.h). Two separate levers: the
+  // weak Mali class gets no crowd compute at all (the flag here, and the
+  // renderer refuses again on the device as it started, driver or not),
+  // and its launch crowd is capped - 30% for that class, 50% for the
+  // 4 GB RAM class - because crowd size is load and memory on its own.
+  // The cap is this launch's flag only: the saved slider is never
+  // rewritten, and the in-game panel can still raise the density live.
+  // The launcher does not know the driver's Vulkan version, so it passes
+  // 0, 0 and the old-driver rule stays the renderer's.
+  const wwe2k14::crowd_guard::Verdict guard =
+      wwe2k14::crowd_guard::Decide(c.gpu_name, 0, 0, c.ram_mb);
+  if (!guard.crowd_gpu_allowed) f.push_back("--wwe2k14_crowd_gpu=false");
+  crowd_pct = wwe2k14::crowd_guard::EffectiveDensity(crowd_pct, guard);
   if (const int crowd = crowd_pct; crowd < 100)
     f.push_back("--gpu_scene_crowd_density=" + std::to_string(crowd));
   // Session 90: TRUE NATIVE (the PC launcher's Advanced toggle; off = no flag).

@@ -23,6 +23,26 @@ bool Renderer::CrowdGpuReady(std::string& why) {
 bool Renderer::Impl::CrowdGpuInit(std::string& why) {
   if (!device.caps().compute) return why = "the graphics queue has no compute bit", false;
   if (g_force_no_compute.load(std::memory_order_relaxed)) return why = "compute is forced off for this run", false;
+  // S172: the crowd guard (crowd_gpu_guard.h), decided on the device as it
+  // actually started - its name and the Vulkan version its driver reports,
+  // custom driver or not. The weak Mali class lost the device on its first
+  // crowd frame with either driver, so it never dispatches here; the
+  // refusal lands in the same census line as every other fallback and
+  // LiveCrowd carries the crowd on the CPU. The launcher also passes
+  // --wwe2k14_crowd_gpu=false for that class, but this check does not
+  // depend on the launcher having read the GPU name. A diagnostic run can
+  // force the dispatch back on with --wwe2k14_crowd_gpu_force_weak.
+  {
+    const VkPhysicalDeviceProperties& props = device.properties();
+    const wwe2k14::crowd_guard::Verdict guard = wwe2k14::crowd_guard::Decide(
+        props.deviceName, int(VK_API_VERSION_MAJOR(props.apiVersion)),
+        int(VK_API_VERSION_MINOR(props.apiVersion)), 0);
+    if (!guard.crowd_gpu_allowed && !wwe2k14::crowd_guard::g_force_weak.load(std::memory_order_relaxed)) {
+      why = std::string(guard.reason) + " (" + props.deviceName + ")";
+      Log("[rdr][crowd_gpu] guarded off: %s", why.c_str());
+      return false;
+    }
+  }
   const auto t0 = std::chrono::steady_clock::now();
   VkDevice dev = device.device();
   const auto make_layout = [&](uint32_t storage_count, VkDescriptorSetLayout& set_layout, VkPipelineLayout& layout) {
