@@ -8,18 +8,16 @@ This changelog is written for players: what changed in the game, the launcher
 and the settings. Beta builds are folded into the release that follows them,
 so every entry below is a version you can actually download and play.
 
-## [v0.7.3-beta.2] - 2026-12-15
+## [v0.7.3] - 2026-12-15
 
-- Your GPU driver choice now survives folder cleanup and version
-  changes; if a driver file ever goes missing the launcher says so
-  instead of silently falling back to the stock driver.
-
-## [v0.7.3-beta.1] - 2026-12-14
-
-- One folder for everything: duplicate and legacy folders (importer,
-  viewer, the no-space WWE2K14 folder) fold into the game folder on
-  first start. Files move, nothing is deleted, collisions keep both
-  copies.
+- One folder for everything: duplicate and legacy folders fold into
+  the game folder on first start. Files move, nothing is deleted,
+  collisions keep both copies.
+- Your GPU driver choice survives folder cleanup and version changes;
+  if a driver file ever goes missing the launcher says so instead of
+  silently falling back to the stock driver.
+- Logs stay small: the current session plus the previous one, crash
+  sessions kept apart, older sessions removed automatically.
 
 ## [v0.7.2] - 2026-12-14
 
