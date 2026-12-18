@@ -46,6 +46,7 @@
 #include <atomic>
 #include <cstdint>
 
+#include "entrance_probe_core.h"  // S175: the halve-skip note for the entrance heartbeat
 #include "frame_stats.h"
 #include "lever_scene.h"   // S110 FLASHHOLD
 
@@ -208,6 +209,7 @@ bool wwe2k14_pacing_halve_82331778() {
   if (!REXCVAR_GET(wwe2k14_entrance_60fps)) return false;
   REXLOG_INFO("[wwe2k14][pacing] entrance 60 fps experiment: skipping the halve call at 0x82331778 (frame {})",
               wwe2k14::g_guest_frame.load());
+  wwe2k14::entrance_probe::NoteHalveSkip(wwe2k14::g_guest_frame.load(std::memory_order_relaxed));  // S175
   wwe2k14::g_lever_scene.store(true);   // S110 FLASHHOLD: the game would be at 30 here; the crowd flash rows hold 2 guest frames per step (FLASH60)
   return true;
 }

@@ -56,6 +56,7 @@
 #include "perf_report.h"  // --wwe2k14_perf_report (Session 20 item 9, default off)
 #include "half2_hooks.h"  // SDK gpu_native_half2 (Session 48, Half 2: the game's D3D library draws; default off)
 #include "scene_crowd.h"  // --wwe2k14_scene_crowd (Session 50 step 3: the crowd as a scene-level pass; default off)
+#include "entrance_heartbeat.h"  // S175: log-only entrance heartbeat + grapple-freeze snapshot (after step_rate.h: its scene flags)
 
 namespace rex::kernel::xboxkrnl {
 // ReXGlue's implementations, exported by rexruntime.dll but not declared in the public headers.
@@ -386,6 +387,7 @@ inline void VdSwapOverride(mapped_void buffer_ptr, mapped_void fetch_ptr, mapped
   BootSkipOnFrame(g_guest_frame);       // no-op unless --wwe2k14_skip_boot_screens
   FrameHashOnFrame(g_guest_frame);  // no-op unless --wwe2k14_det_hash
   step_rate::OnFrame(REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(0), g_guest_frame);  // --wwe2k14_step_hz
+  entrance_heartbeat::OnFrame(g_guest_frame);  // S175: log only, after step_rate published the scene flags
   discord::OnFrame(REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(0), g_guest_frame);  // no-op unless --wwe2k14_discord
   if (g_photo_frame_hook) g_photo_frame_hook(REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(0));  // --wwe2k14_photo_mode
   if (g_touch_frame_hook) g_touch_frame_hook(g_guest_frame);  // S114 PADVIS (Android): menus / match / pause for the menu touch

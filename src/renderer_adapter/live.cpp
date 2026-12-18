@@ -65,6 +65,7 @@
 #include "../dev_build.h"      // S103 L33F: IsDevBuild() (this TU does not get the WWE2K14_VERSION define)
 #include "../scene_live/hold_switch.h"      // S103 L1C: --wwe2k14_rdr_scene_hold
 #include "../scene_live/scene_start_switches.h"   // S103 HN B1: the presence switches + hold in one helper (the stream-free start uses it too)
+#include "../entrance_watchdog.h"   // S175: the stuck-entrance fallback latch (one picture per two vblanks)
 #include "../start_settings.h"   // S103 SPB: ApplyStartSettings, PlayerQuality
 #include "../renderer_scene/quads2d_draw.h"   // S103 L2a: the 2D rows drawn over our frame (Check, Append, Register)
 
@@ -921,11 +922,16 @@ struct LiveSink::Impl {
       // fps mode keeps the game's 60 updates and draws a frame once draw_vblanks vblanks of presents have passed; the frames between are
       // handled as skipped ones (their lasting work runs, their state steps are caught up by the drawn frame: A1b).
       bool rate_skip = false;
-      if (options.draw_vblanks > 1 && message.picture.empty()) {
+      // S175: the entrance watchdog's session latch raises the draw rate to one picture per two vblanks,
+      // the same effective value the scene host uses (scene_host.cpp), so the two paths stay in parity.
+      const uint32_t draw_vblanks_now = wwe2k14::entrance_watchdog::EffectiveDrawVblanks(
+          options.draw_vblanks,
+          wwe2k14::entrance_watchdog::g_entrance_fallback30.load(std::memory_order_relaxed));
+      if (draw_vblanks_now > 1 && message.picture.empty()) {
         vblank_debt += std::max<uint32_t>(1, frame.header.present_interval);
         if (forced_skip) {   // S103 G2 (review 2): a dropped message adds its interval and decides nothing (saturated: the newest of the run then always draws)
-          vblank_debt = std::min<uint32_t>(vblank_debt, options.draw_vblanks);
-        } else if (vblank_debt < options.draw_vblanks) {
+          vblank_debt = std::min<uint32_t>(vblank_debt, draw_vblanks_now);
+        } else if (vblank_debt < draw_vblanks_now) {
           rate_skip = true;
         } else {
           vblank_debt = 0;

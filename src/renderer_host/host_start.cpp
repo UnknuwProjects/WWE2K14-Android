@@ -39,6 +39,7 @@
 #include "../renderer_scene/ui_file_index.h"       // S103 PN4: the player's own menu pacs as a file index (the source's join)
 #include "../start_settings.h"                     // S103 SPB: ApplyStartSettings, the settings both start paths apply (replaces HN B1's direct call of scene_start_switches.h)
 #include "../present_safe.h"                       // S114 MALIDIAG: the present-safe flag (the boot check's band-aid)
+#include "../entrance_watchdog.h"                  // S175: the stuck-entrance fallback's eligibility, decided here
 #include "../case/case_info.h"                     // S103 SPB (SP2 M5): the bug button's case zip device / render block
 #include "../scene_live/picture_global.h"          // S103 PN4: the process-wide PictureSource the game's feeders (picture_tap.h) fill
 #define WWE2K14_READBACK_CORE_ONLY   // S103 RBC: the counters only (the lock body and its cvar live in d3d_textures.h's TU)
@@ -293,6 +294,14 @@ HostOptions BuildOptions() {
       if (rex::cvar::GetFlagInfo("wwe2k14_rdr_display_hz")) rex::cvar::SetFlagByName("wwe2k14_rdr_display_hz", "120");
     }
   }
+  // S175: the entrance watchdog's eligibility, decided once here where the requested step rate, the draw
+  // rate and the tween are all known (the evaluator in frame_stats.h must not re-derive it from cvars: the
+  // 120 mode above cleared the step cvars, so they no longer tell a 60 entrance from a 120 one). Only a
+  // 60 fps entrance with no decoupled 30 and no tween can fall back to one picture per two vblanks.
+  wwe2k14::entrance_watchdog::g_entrance_watchdog_eligible.store(
+      wwe2k14::entrance_watchdog::Eligible(flag_text("wwe2k14_entrance_60fps") == "true", o.draw_vblanks,
+                                           o.tween_wanted),
+      std::memory_order_release);
   // S103 CHS C6 (review fix 5): asked for and active are said apart, with the reason when they differ (never a silent switch-off)
   REXLOG_INFO("[start] present_direct: requested {}, active {}{}{}", o.present_direct ? 1 : 0, o.present_direct && !*DirectWhyNot(o) ? 1 : 0, *DirectWhyNot(o) ? " because " : "", DirectWhyNot(o));
   return o;

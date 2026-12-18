@@ -78,6 +78,10 @@
 #include "renderer_adapter/skips_auto.h"  // S102 K3: the D3 skips' frame-boundary latch (no game types)
 #include "device_lost_message.h"  // S105 A9
 #include "renderer_adapter/rdr_switches_cvar.h"  // S102 S0-4: the per-frame switch table (no game types)
+#include <rex/det.h>  // S175: the entrance watchdog never intervenes in a det / replay run
+#include "entrance_watchdog.h"  // S175: the stuck-entrance fallback decision (pure; evaluated in OnSwap)
+#include "renderer_game/scene_kind.h"  // S175: scene_kind::g_phase_entrance (the entrance scene is up)
+#include "renderer_scene/scene_start_wait.h"  // S175: startwait::StartPending (a held start defers the watchdog)
 #include "ab_flip.h"  // S102 M7: --wwe2k14_ab_flip, the in-run A/B flip schedule
 #include "frame_split.h"  // S102 H3: --wwe2k14_frame_split (the swap thread's per-frame split, columns at the end of the csv)
 
@@ -98,6 +102,8 @@ REXCVAR_DECLARE(bool, wwe2k14_gpu_keep_warm);
 REXCVAR_DECLARE(bool, wwe2k14_frame_split);
 REXCVAR_DECLARE(int32_t, wwe2k14_gpu_keep_warm_mb);
 REXCVAR_DECLARE(double, wwe2k14_gpu_keep_warm_target_ms);
+REXCVAR_DECLARE(bool, wwe2k14_entrance_watchdog);     // S175: defined by hand in src/cvars/cvars_hand.cpp
+REXCVAR_DECLARE(std::string, wwe2k14_input_script);   // S175: a scripted run is never intervened in
 
 namespace wwe2k14 {
 
@@ -333,6 +339,39 @@ class FrameStats {
     const uint32_t presented = uint32_t(presents - last_presents_);
     last_presents_ = presents;
     window_presented_ += presented;
+    // S175: the entrance watchdog (entrance_watchdog.h), evaluated here on the guest thread: this thread
+    // keeps running at the guest's rate exactly while presents starve, where a host-thread evaluator would
+    // rarely be called when it is needed. One time compare a frame; the gates and the decision run at 1 Hz.
+    if (watchdog_.Due(int64_t(t * 1000.0))) {
+      namespace wd = entrance_watchdog;
+      wd::Tracker::Gates gates;
+      gates.eligible = wd::g_entrance_watchdog_eligible.load(std::memory_order_relaxed);
+      gates.enabled = REXCVAR_GET(wwe2k14_entrance_watchdog);
+      gates.start_pending = rdr_scene::startwait::StartPending();
+      gates.device_lost = lost_now;
+      gates.det_or_scripted = rex::det::Enabled() || !REXCVAR_GET(wwe2k14_input_script).empty();
+      gates.already_fallback = wd::g_entrance_fallback30.load(std::memory_order_relaxed);
+      const wd::Tracker::Result verdict =
+          watchdog_.Tick(int64_t(t * 1000.0), presents, frame,
+                         scene_kind::g_phase_entrance.load(std::memory_order_relaxed), gates);
+      if (verdict.action == wd::Tracker::Action::kArmed) {
+        REXLOG_INFO("[wwe2k14][entrance] watchdog armed (60 fps entrance, fallback at 45 s if presents starve)");
+      } else if (verdict.action == wd::Tracker::Action::kFired) {
+        // The session latch both draw paths read, and the next entrance at the stock 30 (the halve hook
+        // reads the cvar at its next call; the running entrance's word is not touched). The player's saved
+        // settings are not rewritten: the next launch returns to their choice.
+        wd::g_entrance_fallback30.store(true, std::memory_order_release);
+        rex::cvar::SetFlagByName("wwe2k14_entrance_60fps", "false");
+        REXLOG_WARN("[wwe2k14][entrance] watchdog fired at guest frame {}: the entrance scene has been up {} s "
+                    "with {} presents and {} guest frames in the last 10 s; drawing one picture per two "
+                    "vblanks for the rest of the session and the next entrance runs at the stock 30 fps",
+                    frame, verdict.entrance_ms / 1000, verdict.presents, verdict.guest_frames);
+      } else if (verdict.action == wd::Tracker::Action::kFollowUp) {
+        REXLOG_INFO("[wwe2k14][entrance] watchdog follow-up: {} presents and {} guest frames in the 10 s "
+                    "after the fallback",
+                    verdict.presents, verdict.guest_frames);
+      }
+    }
     if (csv_) {
       for (char& c : scene) c = (c == ',' || c == '\n') ? ';' : c;
       char gpu_text[24] = "", game_text[24] = "", gthread_text[24] = "";
@@ -717,6 +756,7 @@ class FrameStats {
 
   bool split_backwards_logged_ = false;
   bool device_lost_seen_ = false;  // S102 D1
+  entrance_watchdog::Tracker watchdog_;  // S175: the 1 Hz samples and the armed / fired / follow-up state
   // S102 D1: the player's message on a lost device. A box on its own thread (the game's threads keep running: sound, the log); nothing on a phone (the log line).
   // S105 A9 (docs/research/s105/A9.md): called once at the first frame after the loss. The switch wwe2k14_rdr_device_lost_message (default on) comes from rdr_sw, which exists in both builds.
   // PC: a box on its own thread (the render thread never waits on it, the game's threads run on). Phone: a black-box line + an exit request; the launcher's LastRun shows the toast.

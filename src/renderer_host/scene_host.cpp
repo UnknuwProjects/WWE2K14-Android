@@ -26,6 +26,7 @@
 #include "../renderer_adapter/census_flush.h"   // S102 CEN1
 #include "overlay_mailbox.h"   // S103 AIM: the app's ImGui dialogs, drained onto the renderer before each presented frame
 #include "../cut_shot.h"   // S111 SHOTDIET: the cut watch + the picture sink
+#include "../entrance_watchdog.h"   // S175: the stuck-entrance fallback latch (one picture per two vblanks)
 #include "../renderer_game/fallback_census.h"
 #include "../renderer_game/scene_frame.h"
 #include "../renderer_game/scene_kind.h"
@@ -972,7 +973,11 @@ void SceneHost::Handle(Msg& m) {
   if (m.curve_changed) renderer_->SetDisplayCurve(m.curve.data()), curve_ = m.curve, curve_set_ = true;
   // The decoupled 30: this tick is not drawn (no state work, no present: the display keeps the last picture), as a tick the mailbox dropped. A screenshot request makes it draw. The display curve above is state and was applied.
   // (a screenshot request makes a tick draw only while it is not yet queued: ShotUnqueued; a copy already in flight needs no more draws)
-  if (rate_.Skip(opts_.draw_vblanks, std::min<uint32_t>(m.carried_vblanks + std::max<uint32_t>(1, m.present_interval), VblankDebt::kMaxTickVblanks), ShotUnqueued(), m.record && !m.no_picture)) {
+  // S175: the entrance watchdog's session latch raises the draw rate to one picture per two vblanks (the
+  // decoupled 30 above); a screenshot still forces its tick (ShotUnqueued, unchanged).
+  const uint32_t draw_vblanks_now = entrance_watchdog::EffectiveDrawVblanks(
+      opts_.draw_vblanks, entrance_watchdog::g_entrance_fallback30.load(std::memory_order_relaxed));
+  if (rate_.Skip(draw_vblanks_now, std::min<uint32_t>(m.carried_vblanks + std::max<uint32_t>(1, m.present_interval), VblankDebt::kMaxTickVblanks), ShotUnqueued(), m.record && !m.no_picture)) {
     if (++core_.counters().rate_skipped % 600 == 1) Log("[host] 30 fps pacing: " + std::to_string((unsigned long long)core_.counters().rate_skipped) + " ticks not drawn so far");
     return;
   }

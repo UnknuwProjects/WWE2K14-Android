@@ -16,6 +16,7 @@
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
 
+#include "entrance_probe_core.h"  // S175: the hold and part notes for the entrance heartbeat
 #include "frame_stats.h"   // wwe2k14::g_guest_frame
 #include "load_probe.h"    // load_probe::SafeRead32
 #include "renderer/breadcrumbs.h"   // rdr::DeviceLost
@@ -55,6 +56,7 @@ inline bool HoldNow(const char* point) {
   AskBodies(now, card);   // S110 ENTRBODIES: before the decision reads the stamps
   if (sw::Poll(now, sw::g_host_on.load(std::memory_order_relaxed), rdr::DeviceLost(), card)) {
     if (g_holds++ == 0) g_hold_since = std::chrono::steady_clock::now();
+    entrance_probe::NoteStartHold();  // S175: log only
     return true;
   }
   const long long ms = g_holds ? (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_hold_since).count() : 0;
@@ -72,6 +74,8 @@ REX_HOOK_RAW(sub_8232E1E8) {
   using wwe2k14::load_probe::SafeRead32;
   const uint32_t self = ctx.r3.u32;
   uint32_t vt = 0, started = 1;
+  if (sw::g_armed.load(std::memory_order_acquire) && SafeRead32(self + sw::kPartStartedOff, &started) && SafeRead32(self, &vt) && sw::PartStartPoint(vt, started))
+    wwe2k14::entrance_probe::NotePartSeen(self);  // S175: the heartbeat reads this part's started flag
   if (sw::g_armed.load(std::memory_order_acquire) && SafeRead32(self + sw::kPartStartedOff, &started) && SafeRead32(self, &vt) && sw::PartStartPoint(vt, started) &&
       wwe2k14::scene_start_wait::WaitOnNow() && wwe2k14::scene_start_wait::HoldNow("entrance")) {
     ctx.r3.u64 = 0;   // the part stays unstarted ([+124] == 0): the object manager calls this update again next frame; no controller, no fade yet

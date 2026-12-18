@@ -8,6 +8,12 @@ This changelog is written for players: what changed in the game, the launcher
 and the settings. Beta builds are folded into the release that follows them,
 so every entry below is a version you can actually download and play.
 
+## [v0.7.4-beta.2] - 2026-12-18
+
+- Diagnostic beta for entrances that stick at 60 fps on some phones,
+  with a watchdog that falls back to 30 fps drawing for that session
+  when the entrance picture collapses.
+
 ## [v0.7.4-beta.1] - 2026-12-15
 
 - Weak Mali GPUs (G31/G51/G52) no longer run the crowd on the GPU,

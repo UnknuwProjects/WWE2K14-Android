@@ -60,6 +60,7 @@
 #include "music_slots.h"  // Session 75: new songs in the MUSIC list (their ids play through this player)
 #include "superstars.h"   // Session 98: imported superstars' music ids
 #include "entrance_theme_core.h"  // S112 VICTORYTHEME2: the theme's post / stop decisions
+#include "entrance_probe_core.h"  // S175: the first Play_MUS note for the entrance heartbeat
 
 REXCVAR_DECLARE(bool, wwe2k14_entrance_music);
 REXCVAR_DECLARE(double, wwe2k14_entrance_music_volume);
@@ -426,11 +427,15 @@ REX_HOOK_RAW(sub_82ACFDE0) {
   const bool on = REXCVAR_GET(wwe2k14_entrance_music), probe = REXCVAR_GET(wwe2k14_music_probe);
   const bool slots = wwe2k14::music_slots::Active();  // Session 75: the new songs play without --wwe2k14_entrance_music
   const bool stars = wwe2k14::superstars::g_active;   // Session 98: imported superstars play their entrance wrestler's theme
-  if ((!on && !probe && !slots && !stars) || !name || ctx.r3.u32 == 0) return;
+  if (!name || ctx.r3.u32 == 0) return;
   // All four call sites pass a 256-byte stack buffer; 48 bytes are plenty for "Play_MUS_0343_0_0" (review fix).
   char buf[48] = {};
   std::memcpy(buf, base + name, sizeof(buf) - 1);
   const bool play = lr == wwe2k14::entrance_theme::kRetPrepareExpand;  // the music command's prepare (the media load)
+  // S175: log only, and before the feature gate below, so the heartbeat sees the theme prepare even with every
+  // music feature off. The id is the game's own ask, before any superstar remap.
+  if (play) wwe2k14::entrance_probe::NotePlayMus(MusicIdOf(buf), wwe2k14::g_guest_frame.load(std::memory_order_relaxed));
+  if (!on && !probe && !slots && !stars) return;
   const bool post = lr == wwe2k14::entrance_theme::kRetPostExpand;     // the music command's post: the theme starts there
   if (post) t_pending[0] = 0;
   if (stars) {  // "Play_MUS_0397_0_0" -> "Play_MUS_0100_0_0" in the game's own buffer (same length; src\superstars.h)
