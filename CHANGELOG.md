@@ -8,6 +8,12 @@ This changelog is written for players: what changed in the game, the launcher
 and the settings. Beta builds are folded into the release that follows them,
 so every entry below is a version you can actually download and play.
 
+## [v0.7.5-beta.1] - 2026-12-24
+
+- Diagnostic beta that builds the next frame on a second CPU core
+  while the current frame renders, for smoother matches on phones
+  with four or more cores.
+
 ## [v0.7.4] - 2026-12-24
 
 - Phones with weak Mali GPUs (G31/G51/G52 and Mali-T) no longer run

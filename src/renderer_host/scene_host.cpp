@@ -25,6 +25,8 @@
 #include "../renderer/problem.h"
 #include "../renderer_adapter/census_flush.h"   // S102 CEN1
 #include "overlay_mailbox.h"   // S103 AIM: the app's ImGui dialogs, drained onto the renderer before each presented frame
+#include "../renderer_adapter/rdr_switches.h"   // S177 MATCHSPLIT: wwe2k14_rdr_host_split, read every frame
+#include "../renderer_scene/scene_start_wait.h"   // S177 MATCHSPLIT: a held start stays on rdr_host
 #include "../cut_shot.h"   // S111 SHOTDIET: the cut watch + the picture sink
 #include "../entrance_watchdog.h"   // S175: the stuck-entrance fallback latch (one picture per two vblanks)
 #include "../renderer_game/fallback_census.h"
@@ -114,6 +116,23 @@ bool SceneHost::Start(const HostOptions& options, std::string& error) {
       },
       core_.counters().movie_repeat);
   draw_->SetGameRoot(opts_.game_root_fn ? opts_.game_root_fn() : opts_.game_root);
+  {   // S177 MATCHSPLIT (host_split.h): the render stage, made when this device has the rung (its thread starts at the first split frame)
+    const host_split::Cores cores = host_split::ReadCores();
+    split_rung_ = host_split::Rung(cores);
+    if (split_rung_ >= 1)
+      stage_ = std::make_unique<rdr_adapter::stage_split::RecordStage>(
+          *renderer_,
+          [this](const rdr::Frame& fr, const rdr_adapter::stage_split::Packet& p) {   // rdr_record, right before RenderFrame: the render-thread-only state this frame carries
+            if (seam_.frame_hash) seam_.frame_hash('R', host_split::FrameHash(fr), fr.tick);
+            if (p.set_prebuild) renderer_->SetPipelinePrebuildAllowed(p.prebuild_allowed);
+            if (p.overlay_changed) renderer_->SetOverlay(p.overlay_list);
+            if (p.before_fn) p.before_fn();
+          },
+          [](const rdr::Frame&, const rdr_adapter::stage_split::Packet& p) {
+            if (p.after_fn) p.after_fn();
+          });
+    Log(host_split::RungLine(cores, split_rung_));
+  }
   stopped_ = false;
   core_.Start([this](Msg& m) { Handle(m); }, opts_.on_thread_start, [this] { PollQuit(); });
   char line[200];
@@ -181,6 +200,8 @@ void SceneHost::LogFinal() {
   if (const std::string kl = rdr_scene::live::movieplanes::KeyCensusLine(); !kl.empty()) Log(kl);   // N2: the plane-key census
   Log(SourceLine(core_.counters()));   // PBS
   LogDirect();   // S103 CHS C6
+  Log(split_census_.Line());   // S177 MATCHSPLIT: the last window, so a short run still says whether the split ran
+  if (stage_ && stage_->started()) Log(stage_->Line());
   if (const std::string sl = StrikeLine(); !sl.empty()) Log(sl);   // S103 LVF
   if (draw_) Log(draw_->Census());   // S103 MSF: the drawer's census ([scene][draw] ... plane_bound, then [scene][maps] / [scene][maps][e2]: plane made, skip reasons, blank frames); the stream build prints it from live.cpp, OFF never did (the LVF class)
   if (draw_) Log(draw_->ReadyCensusLine(true));   // S103 HN: the holes the drawer SKIPPED, by class with the first reason (the stream build prints the same line from live.cpp)
@@ -214,6 +235,7 @@ void SceneHost::ExpireRecordRequests() {
 
 // Host thread, every ~100 ms while no message comes (HostCore's idle poll).
 void SceneHost::PollQuit() {
+  if (stage_) stage_->Drain();   // S177 MATCHSPLIT: idle: the last frame handed over is rendered before anything below uses the renderer (shots, scene copies, the store flush, the quit)
   if (rec_active_.load(std::memory_order_relaxed)) {   // S108 SHOT-A: a save's read-backs landed by now; an unserved request is answered after 10 s
     PollShot();
     ExpireRecordRequests();
@@ -250,6 +272,7 @@ void SceneHost::Stop() {
     for (SceneCb& cb : cbs) cb(false, {}, 0, 0, 0);
   }
   core_.Stop();
+  if (stage_) stage_->Stop();   // S177 MATCHSPLIT: the frames handed over are rendered first, then rdr_record ends (before the GPU wait and the teardown below)
   if (renderer_) renderer_->WaitIdle();
   planes_.reset();   // before the images it asks
   draw_.reset();     // before the renderer: the drawer releases its images
@@ -257,10 +280,12 @@ void SceneHost::Stop() {
   if (renderer_ && f_ != rdr::kNoImage) renderer_->DestroyImage(f_), f_ = rdr::kNoImage;
   LogFinal();
   if (opts_.on_stop) opts_.on_stop();   // S103 PN4F (B1): the picture resolver's images and worker go while the renderer still exists
+  stage_.reset();   // S177 MATCHSPLIT: the stage holds this renderer by reference; a later Start makes a fresh stage for its renderer
   renderer_.reset();
 }
 
 bool SceneHost::ReadPresent(std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
+  if (stage_) stage_->Drain();   // S177 MATCHSPLIT: the last frame handed over is the one presented
   return renderer_ && renderer_->ReadPresent(rgba, width, height);
 }
 
@@ -482,6 +507,7 @@ void SceneHost::ServeShotSync(uint64_t up_to, bool unkeyed) {
   std::vector<uint8_t> pixels;
   uint32_t w = 0, h = 0;
   rdr::ImageRef ref;
+  if (stage_) stage_->Drain();   // S177 MATCHSPLIT: ReadImage uses the queue: never beside rdr_record's render (Handle's tail serves a split frame that presented nothing)
   ref.image = Shown();   // S103 CHS C6
   const bool ok = renderer_->ReadImage(ref, pixels, w, h) && w && h && pixels.size() >= size_t(w) * h * 4;
   shot_inflight_curve_ = curve_, shot_inflight_curve_set_ = curve_set_;
@@ -596,6 +622,7 @@ void SceneHost::ServeSceneSync() {
   std::vector<uint8_t> pixels;
   uint32_t w = 0, h = 0;
   bool ok = false;
+  if (stage_) stage_->Drain();   // S177 MATCHSPLIT: ReadImage uses the queue: never beside rdr_record's render (Handle's tail serves a split frame that presented nothing)
   if (SceneFresh(last_handled_frame_) && renderer_->ImageIs8Bit(last_out_)) {   // F1: against the newest frame the host handled
     rdr::ImageRef ref;
     ref.image = last_out_;
@@ -962,11 +989,39 @@ void SceneHost::ServePortrait(const std::shared_ptr<const Rec>& cur, uint64_t j)
   g_portrait.Publish(std::move(res));
 }
 
+// S177 MATCHSPLIT (host_split.h): does this frame's render go to the record stage? A frame that does not drains the stage first, so from there on rdr_host is the
+// only user of the renderer, exactly as before. (A split frame touches no render-thread-only renderer state on rdr_host: the reasons below keep every such frame
+// here. The panel and the FPS HUD ride the overlay mailbox: a changed list travels with the frame, a new texture is LateSync below.)
+int SceneHost::SplitWhy(uint64_t j) {
+  host_split::Inputs in;
+  in.on = rdr_sw::BoolSeen(rdr_sw::kHostSplit, opts_.host_split, j);
+  in.rung = stage_ ? split_rung_ : 0;
+  in.tween = opts_.tween_wanted;
+  in.shots = PollDue() || shot_active_.load(std::memory_order_relaxed) || scene_active_.load(std::memory_order_relaxed) || rec_active_.load(std::memory_order_relaxed) ||
+             cut_shot::g_watch.load(std::memory_order_relaxed);
+  in.portrait = g_portrait.HasPending();
+  in.held_start = rdr_scene::startwait::StartPending();
+  in.precompile = opts_.precompile_mode;
+  const int why = host_split::Decide(in);
+  if (why != host_split::kSplit && stage_) stage_->Drain();
+  return why;
+}
+
+// S177 MATCHSPLIT: a split frame becomes a one-thread frame when something asked for the renderer while it was built: a read-back request (shot_before serves it
+// on this thread) or a panel/HUD overlay texture to make or free (SetOverlayTexture / RemoveOverlayTexture are render-thread calls).
+bool SceneHost::LateSync() const {
+  return shot_active_.load(std::memory_order_relaxed) || scene_active_.load(std::memory_order_relaxed) || rec_active_.load(std::memory_order_relaxed) ||
+         cut_shot::g_watch.load(std::memory_order_relaxed) || (!seam_.overlay_never && overlay_mailbox::TexturesWaiting());
+}
+
 void SceneHost::Handle(Msg& m) {
   const uint64_t shot_presented0 = core_.counters().presented;
-  if (PollDue()) PollShot();   // lane SHOT (+ S103 RBC scene copies): a copy queued by an earlier frame whose fence has signalled
+  const int split_why = SplitWhy(m.guest_frame);   // S177 MATCHSPLIT: before anything here uses the renderer
+  const bool split = split_why == host_split::kSplit;
+  // S177 MATCHSPLIT: PollReadbacks is a render-thread call, so a split frame leaves a landed copy for the next frame (its SplitWhy then drains and polls here).
+  if (!split && PollDue()) PollShot();   // lane SHOT (+ S103 RBC scene copies): a copy queued by an earlier frame whose fence has signalled
   // S111 SHOTORDER: a request for a tick BEFORE this one that no draw has answered (the host was past that tick when the script asked): F still holds that tick's picture, and this tick's draw is about to replace it. Serve it now.
-  if (m.guest_frame > 0 && shot_active_.load(std::memory_order_relaxed) && !shot_inflight_) ServeShotSync(m.guest_frame - 1, false);
+  if (!split && m.guest_frame > 0 && shot_active_.load(std::memory_order_relaxed) && !shot_inflight_) ServeShotSync(m.guest_frame - 1, false);   // S177 MATCHSPLIT: a request that came after SplitWhy waits for the next (one-thread) frame
   if (rec_active_.load(std::memory_order_relaxed)) ExpireRecordRequests();   // S108 SHOT review: the 10 s give-up while messages keep coming (no idle poll then)
   const uint64_t j = m.guest_frame;
   last_handled_frame_ = j;   // S103 RBC fix2 (F1)
@@ -987,7 +1042,7 @@ void SceneHost::Handle(Msg& m) {
   draw_->ReleaseRetiredLive(j);
   if (m.record && !m.record->guest_models.Empty()) editor_rec_ = m.record, editor_rec_frame_ = j;   // S103 CPB: the newest record that held a guest-row body (the CAW editor): the portrait's source on the saving screen, which has no 3D
   else if (editor_rec_ && j > editor_rec_frame_ + 1800) editor_rec_.reset();   // ~30 s: not kept for good (a held record holds its tables)
-  if (m.record && g_portrait.HasPending()) ServePortrait(m.record, j);   // S103 CPB: before fb.Begin: the portrait draws into its own images and waits on the GPU once
+  if (!split && m.record && g_portrait.HasPending()) ServePortrait(m.record, j);   // S103 CPB: before fb.Begin: the portrait draws into its own images and waits on the GPU once   // S177 MATCHSPLIT: one asked after SplitWhy waits a frame
 
   // The fallback census (the [scene][2d] line): this frame opens (and the previous closes) here, as SceneOurs does; the notes follow where each reason is known.
   ++fc_handled_;
@@ -1007,7 +1062,8 @@ void SceneHost::Handle(Msg& m) {
     f.width = shape.w, f.height = shape.h;
     game_w_ = shape.game_w, game_h_ = shape.game_h, box_x_ = shape.box_x, box_y_ = shape.box_y, shape_w_ = shape.w, shape_h_ = shape.h;
   }
-  rdr::FrameBuilder& fb = builder_;
+  rdr::FrameBuilder& fb = split ? stage_->Acquire() : builder_;   // S177 MATCHSPLIT: a split frame is built into the stage's free slot (the other may still be rendering)
+  bool handed = false;   // S177 MATCHSPLIT: this frame went to the record stage
   // The per-frame output switches the stream path sets here (live.cpp (rdr_adapter::LiveSink::Impl::Run): SetOutput / SetPresentFetch / SetColourCuts) are not read yet: the builder keeps what its Begin took from the
   // process-wide atomics (the defaults). Logged once at start (host_start.cpp), listed in BuildOptions.
   fb.Begin(j);
@@ -1229,7 +1285,16 @@ void SceneHost::Handle(Msg& m) {
     present.source_rect = full;
     fb.Present(present);
     const rdr::Frame built = fb.Finish();
-    if (!seam_.overlay_never) overlay_mailbox::Drain(*renderer_);   // S103 AIM: the app's ImGui dialogs (the plain RenderFrame and the tween pair below both draw them in the present pass)
+    // S177 MATCHSPLIT: a split frame stays one when nothing asked for the renderer while it was built (LateSync); else the stage is drained and this frame runs
+    // here as before (its slot is given back below). The overlay list alone travels with the frame (rdr_record sets it before its RenderFrame), so the panel and
+    // the FPS HUD keep painting on split frames; a new overlay texture makes the frame late instead.
+    handed = split && !LateSync();
+    if (split && !handed) stage_->Drain();
+    rdr_adapter::stage_split::Packet packet;
+    if (!seam_.overlay_never) {
+      if (handed) packet.overlay_changed = overlay_mailbox::TakeList(packet.overlay_list);
+      else overlay_mailbox::Drain(*renderer_);   // S103 AIM: the app's ImGui dialogs (the plain RenderFrame and the tween pair below both draw them in the present pass)
+    }
     // The record's camera as the tween and the cut watch read it (moved out of the tween block unchanged: S111 SHOTDIET).
     auto cam_of = [&] {
       TweenCam cam;
@@ -1260,10 +1325,25 @@ void SceneHost::Handle(Msg& m) {
     {   // S103 CPU1: the render / submit of this presented frame (the [host][cpu] census); the scope ends before ++c.presented
     rdr_scene::StageTimer render_timer(rdr_scene::StageCensusRef().render_ns, rdr_scene::StageCensusRef().render_n);
     // S105 B3: no pipeline-store slice while a 3D scene is the frame's source (a cold build is 25-117 ms on Intel: the freeze at the first match frames); the precompile boot builds them all.
-    renderer_->SetPipelinePrebuildAllowed(store_progress::PrebuildAllowed(opts_.precompile_mode, m.record != nullptr, plan.source == Source::Black));
-    boot_probe_.Before(*renderer_, out_w_, out_h_, game_w_, game_h_, rows_f || shown == ShownKind::Picture, curve_set_ ? curve_.data() : nullptr);   // S114 MALIDIAG(2): arms a look when one is due on a frame that puts a picture on F (the next RenderFrame's present copies the pixels); the curve is the one this frame's present applies
-    if (!opts_.tween_wanted) {
+    const bool prebuild = store_progress::PrebuildAllowed(opts_.precompile_mode, m.record != nullptr, plan.source == Source::Black);
+    if (!handed) renderer_->SetPipelinePrebuildAllowed(prebuild);   // (S177 MATCHSPLIT: a handed frame carries it: rdr_record sets it)
+    if (!handed) boot_probe_.Before(*renderer_, out_w_, out_h_, game_w_, game_h_, rows_f || shown == ShownKind::Picture, curve_set_ ? curve_.data() : nullptr);   // S114 MALIDIAG(2): arms a look when one is due on a frame that puts a picture on F (the next RenderFrame's present copies the pixels); the curve is the one this frame's present applies
+    if (handed) {   // S177 MATCHSPLIT: rdr_record renders it (the prebuild flag, the overlay list, the boot check's Before / After on that thread); rdr_host goes on to the next tick
+      packet.guest_frame = j;
+      packet.set_prebuild = true, packet.prebuild_allowed = prebuild;
+      std::shared_ptr<const std::array<uint8_t, 1024>> probe_curve = curve_set_ ? std::make_shared<const std::array<uint8_t, 1024>>(curve_) : nullptr;   // (curve_ may change before rdr_record reads it)
+      packet.before_fn = [this, fw = out_w_, fh = out_h_, gw = game_w_, gh = game_h_, pic = rows_f || shown == ShownKind::Picture, probe_curve] {
+        boot_probe_.Before(*renderer_, fw, fh, gw, gh, pic, probe_curve ? probe_curve->data() : nullptr);
+      };
+      packet.after_fn = [this] { boot_probe_.After(*renderer_, [this](const std::string& line) { Log(line); }); };
+      if (seam_.frame_hash) seam_.frame_hash('H', host_split::FrameHash(built), j);
+      stage_->Submit(packet);
+    } else if (!opts_.tween_wanted) {
       shot_before();
+      if (seam_.frame_hash) {   // S177 MATCHSPLIT rig: a one-thread frame is handed over and rendered here
+        const uint64_t fh = host_split::FrameHash(built);
+        seam_.frame_hash('H', fh, j), seam_.frame_hash('R', fh, j);
+      }
       renderer_->RenderFrame(built);
     } else {
       // The decoupled 120 (live.cpp (rdr_adapter::LiveSink::Impl::Run), the same order): the halfway picture between the last drawn tick and this one first (a full frame: it does this tick's lasting work), then this tick's own
@@ -1312,17 +1392,22 @@ void SceneHost::Handle(Msg& m) {
       store_progress::g_progress.total.store(uint32_t(sc.total), std::memory_order_relaxed), store_progress::g_progress.made.store(uint32_t(sc.made), std::memory_order_relaxed);
       store_progress::g_progress.left.store(uint32_t(sc.left_resolvable), std::memory_order_relaxed), store_progress::g_progress.unresolved.store(uint32_t(sc.unresolved), std::memory_order_relaxed);
       store_progress::g_progress.published.store(sc.valid, std::memory_order_release);
-      store_progress::ServeFlush(store_progress::g_progress, [&] { renderer_->FlushPipelineStore(); });
+      store_progress::ServeFlush(store_progress::g_progress, [&] {
+        if (stage_) stage_->Drain();   // S177 MATCHSPLIT: the flush is a render-thread call
+        renderer_->FlushPipelineStore();
+      });
     }
     static_assert(uint8_t(Source::Black) == 3 && sizeof(c.by_source) / sizeof(c.by_source[0]) == 4, "by_source holds one slot per Source");
     ++c.presented, ++c.by_source[uint8_t(plan.source)];   // PBS: presents by Source
     shown_frame_ = j;   // S111 SHOTORDER review: the guest frame of the picture now shown (the label of a drain answer: ServeShotSync)
-    if (opts_.on_present) opts_.on_present();
-    boot_probe_.After(*renderer_, [this](const std::string& line) { Log(line); });   // S114 MALIDIAG: a finished check's line, and the band-aid
-    if (PollDue()) PollShot();   // (the copy this frame carried may already have landed)
+    if (opts_.on_present) opts_.on_present();   // (S177 MATCHSPLIT: at the hand-over of a split frame, at most one frame before its present: the paint request and the hang guard's beat)
+    if (!handed) boot_probe_.After(*renderer_, [this](const std::string& line) { Log(line); });   // S114 MALIDIAG: a finished check's line, and the band-aid   // (S177 MATCHSPLIT: a handed frame's runs on rdr_record)
+    if (!handed && PollDue()) PollShot();   // (the copy this frame carried may already have landed; a handed frame leaves it to the next frame's SplitWhy drain, as at the top)
+    split_census_.Note(handed ? host_split::kSplit : split ? host_split::kLate : split_why);   // S177 MATCHSPLIT: the [host][split] census (presented frames)
   } else if (f.ours && built_this_frame) {
     renderer_->NoteFrameDropped();   // S103 CB1: an OURS frame was built (the crowd's hook may have kept a card tile as baked) and is not handed to the renderer
   }
+  if (split && !handed) stage_->Release();   // S177 MATCHSPLIT: the slot this frame acquired goes back (nothing presented, or the frame ran here after a drain)
   draw_->PublishStartDone(j);   // S112 ENTRYWARM: this frame is finished (its RenderFrame above ran its warm-up's builds and uploads): a held start may pass on it when its loads were idle
   if (shown == ShownKind::Black || shown == ShownKind::FaultBlack || black_spans_.Open()) {   // S111 BLACKFRAME: a frame that is not black with no run open costs these tests only
     const std::string bl = black_spans_.Note(j, shown, plan, f, why);   // the run this frame ended: its branch, cause and inputs (black_spans.h)
@@ -1364,6 +1449,8 @@ void SceneHost::Handle(Msg& m) {
       const rdr_scene::StageWindow now = rdr_scene::StageTake();
       Log(rdr_scene::StageLine(now, cpu_from_, c.presented - cpu_presented_from_, rdr_scene::rf::c::YuvPathName()));
       cpu_from_ = now, cpu_presented_from_ = c.presented;
+      Log(split_census_.Line());   // S177 MATCHSPLIT: frames rendered on the record stage / on rdr_host by reason (with a split frame, "render+present" above is the hand-over only)
+      if (stage_ && stage_->started()) Log(stage_->Line());   // the stage's own census: its render ms (CPU), the waits on each side
     }
     LogDirect();
     Log(draw_->ReadyCensusLine(true));   // S103 HN: the skipped holes by class (the window)

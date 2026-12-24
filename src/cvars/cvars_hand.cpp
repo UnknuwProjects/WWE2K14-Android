@@ -43,6 +43,12 @@ REXCVAR_DEFINE_BOOL(wwe2k14_crowd_gpu, true, "wwe2k14",
                     "S156: the crowd pose and cull run as compute passes on the GPU (once per class and palette, one cull dispatch a frame). "
                     "Off = the CPU pose and CPU instance rows, exactly as before; a device that cannot dispatch falls back the same way");
 
+// S177 MATCHSPLIT (adopted from upstream S115): read through the switch table (rdr_switches.h kHostSplit, PerFrame); defined here by hand (as ENTRWAIT2 above).
+REXCVAR_DEFINE_BOOL(wwe2k14_rdr_host_split, true, "wwe2k14",
+                    "S177 MATCHSPLIT: the scene host renders a frame (the Vulkan recording, the submit, the present) on its own thread rdr_record while rdr_host "
+                    "builds the next one, on a device with 4 or more cores (the scheduler places it; nothing is pinned). The same frames, in the same order. On by "
+                    "default; false = the one-thread frame, exactly as before. Read every frame, so it can be flipped mid-run for an A/B in one match");
+
 // S175: declared by src\frame_stats.h; defined here by hand (as ENTRWAIT2 above). The launcher never sets it.
 REXCVAR_DEFINE_BOOL(wwe2k14_entrance_watchdog, true, "wwe2k14",
                     "S175: the entrance watchdog (src\\entrance_watchdog.h). In a 60 fps entrance that has been up over 45 s "
