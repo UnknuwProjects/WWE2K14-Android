@@ -43,21 +43,10 @@ REXCVAR_DEFINE_BOOL(wwe2k14_crowd_gpu, true, "wwe2k14",
                     "S156: the crowd pose and cull run as compute passes on the GPU (once per class and palette, one cull dispatch a frame). "
                     "Off = the CPU pose and CPU instance rows, exactly as before; a device that cannot dispatch falls back the same way");
 
-// S175: declared by src\entrance_heartbeat.h; defined here by hand (as ENTRWAIT2 above).
-REXCVAR_DEFINE_BOOL(wwe2k14_entrance_heartbeat, true, "wwe2k14",
-                    "S175: log only. One heartbeat line a second while a scene start is armed or the entrance scene is up "
-                    "(start-wait gate, present rate, crowd census), plus a bounded grapple snapshot after an Auto Reverse "
-                    "pair skip whose wrestlers never move again. On for this beta; off silences the lines");
-
 // S175: declared by src\frame_stats.h; defined here by hand (as ENTRWAIT2 above). The launcher never sets it.
 REXCVAR_DEFINE_BOOL(wwe2k14_entrance_watchdog, true, "wwe2k14",
                     "S175: the entrance watchdog (src\\entrance_watchdog.h). In a 60 fps entrance that has been up over 45 s "
                     "with presents starved under 15 a second while the guest still runs over 50 fps, the host draws one "
                     "picture per two vblanks for the rest of the session and the next entrance runs at the stock 30. "
-                    "Off = the pure diagnostic A/B (the heartbeat probe without the intervention)");
+                    "Off = no fallback: a stuck entrance stays stuck");
 
-// S172: read through the switch table (rdr_switches.h kCrowdGpuForceWeak, PerFrame); defined here by hand (as ENTRWAIT2 above).
-REXCVAR_DEFINE_BOOL(wwe2k14_crowd_gpu_force_weak, false, "wwe2k14",
-                    "S172: diagnostic only. The weak Mali class (G31/G51/G52, Mali-T) and a Mali driver below Vulkan 1.2 never dispatch "
-                    "the crowd compute (crowd_gpu_guard.h); this forces the dispatch back on to prove the guard is what changed a result. "
-                    "The launcher never sets it");

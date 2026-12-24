@@ -30,14 +30,13 @@ bool Renderer::Impl::CrowdGpuInit(std::string& why) {
   // refusal lands in the same census line as every other fallback and
   // LiveCrowd carries the crowd on the CPU. The launcher also passes
   // --wwe2k14_crowd_gpu=false for that class, but this check does not
-  // depend on the launcher having read the GPU name. A diagnostic run can
-  // force the dispatch back on with --wwe2k14_crowd_gpu_force_weak.
+  // depend on the launcher having read the GPU name.
   {
     const VkPhysicalDeviceProperties& props = device.properties();
     const wwe2k14::crowd_guard::Verdict guard = wwe2k14::crowd_guard::Decide(
         props.deviceName, int(VK_API_VERSION_MAJOR(props.apiVersion)),
         int(VK_API_VERSION_MINOR(props.apiVersion)), 0);
-    if (!guard.crowd_gpu_allowed && !wwe2k14::crowd_guard::g_force_weak.load(std::memory_order_relaxed)) {
+    if (!guard.crowd_gpu_allowed) {
       why = std::string(guard.reason) + " (" + props.deviceName + ")";
       Log("[rdr][crowd_gpu] guarded off: %s", why.c_str());
       return false;

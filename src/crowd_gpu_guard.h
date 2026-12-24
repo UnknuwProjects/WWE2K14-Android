@@ -31,12 +31,12 @@
 //      step with the compute off, and a failure that returns with size
 //      alone is density, not dispatch.
 //
-// Nothing here is proven on the reporting phone yet. The caps are a safe
-// starting point to test from, not a measured limit.
+// Proven on the reporting phone: with the guard in, the same Mali-G52
+// phone that lost the device gets into matches. The density caps are a
+// safe starting point, not a measured limit.
 #pragma once
 
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -49,12 +49,6 @@ namespace wwe2k14::crowd_guard {
 inline constexpr uint64_t kLowRamMb = 4096;
 inline constexpr int kWeakDensityCap = 30;    // the SAFE MODE crowd (mobile_settings.h ApplyRung)
 inline constexpr int kLowRamDensityCap = 50;  // the LOW preset crowd (presets.h)
-
-// Test override (--wwe2k14_crowd_gpu_force_weak, rdr_switches.h
-// kCrowdGpuForceWeak): lets a diagnostic build dispatch the crowd compute
-// on a guarded phone again, to prove the guard is what changed the result.
-// Never set by the launcher.
-inline std::atomic<bool> g_force_weak{false};
 
 // The Mali G number from the device name ("Mali-G52 MC2" -> 52,
 // "Mali-G68 MC4" -> 68, "Immortalis-G715" -> 715). 0 = no model in the

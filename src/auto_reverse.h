@@ -37,8 +37,6 @@
 
 #include "auto_reverse_core.h"
 #include "cheats.h"       // g_auto_reverse (the AUTO REVERSE switch; the panel and the launcher write it)
-#include "entrance_probe_core.h"  // S175: log-only notes for the grapple-freeze watch (no decision reads them)
-#include "frame_stats.h"  // S175: g_guest_frame for the watch notes
 #include "guest_call.h"   // scene_director::Caller (save/restore around a game call)
 #include "guest_mem.h"    // scenario::U32 (guest reads)
 
@@ -88,10 +86,6 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
                  d = uint32_t(ctx.r6.u64);
   __imp__sub_82655818(ctx, base);  // the original first: its side effects already happened before any flip
   uint32_t result = ctx.r3.u32;
-  // S175: what the game asked, before any flip below (log only).
-  if (IsHandlerSite(lr)) entrance_probe::NoteInteraction(0, result);
-  if (IsCounterSite(lr)) entrance_probe::NoteInteraction(1, result);
-  if (IsValiditySite(lr)) entrance_probe::NoteInteraction(2, result);
   if (IsHandlerSite(lr) || IsCounterSite(lr) || IsValiditySite(lr)) LogBoundary();
   if (!cheats::g_auto_reverse.load(std::memory_order_acquire)) return;
   if (IsHandlerSite(lr)) {
@@ -106,7 +100,6 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
       MatchSession().NoteForced();
       REXLOG_INFO("[wwe2k14][director] auto reverse forced: a={} (human) reverses d={} clock {}", Hex(a), Hex(d),
                   ReadU32(kMatchClock));
-      entrance_probe::NoteFlip(true);  // S175
     }
     // The handler's branch right after the test call gates on r3, so a 1 here with a CPU
     // reverser is a CPU reversal the handler is about to install; flipped to 0, the handler
@@ -115,7 +108,6 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
       ctx.r3.u32 = 0;
       result = 0;
       REXLOG_INFO("[wwe2k14][director] {}", BlockedText(a, d, ReadU32(kMatchClock)));
-      entrance_probe::NoteFlip(false);  // S175
     }
     return;
   }
@@ -131,7 +123,6 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
       ctx.r3.u32 = 0;
       result = 0;
       REXLOG_INFO("[wwe2k14][director] {}", CounterBlockedText(a, ReadU32(kMatchClock)));
-      entrance_probe::NoteFlip(false);  // S175
     }
     return;
   }
@@ -164,7 +155,6 @@ inline void OnInteractionTest(PPCContext& ctx, uint8_t* base) {
       MatchSession().NoteStrikeForced();
       REXLOG_INFO("[wwe2k14][director] {}",
                   StrikeValidityForcedText(a, ReadMoveId(a), d, ReadMoveId(d), ReadU32(kMatchClock)));
-      entrance_probe::NoteFlip(true);  // S175
     }
   }
 }
@@ -179,7 +169,6 @@ inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
   // classified counter pairs, through the game's own predicate and the Caller save/restore.
   // The lock/hold 772/772, the dispatcher 323/772, unclassified pairs and pairs whose second
   // move is not 772 all pass through untouched.
-  entrance_probe::NotePairAssign(move_x, move_y);  // S175: counted only while a freeze watch is armed
   const PairBlockFamily family = ClassifyPair(move_x, move_y);
   const bool classified = family != PairBlockFamily::kNotCounter && family != PairBlockFamily::kNever;
   if (classified) LogBoundary();
@@ -191,11 +180,6 @@ inline void OnPairAssign(PPCContext& ctx, uint8_t* base) {
       REXLOG_INFO("[wwe2k14][director] {}",
                   PairBlockSkippedText(family, move_x, move_y, a, com_a, lr, ReadMoveId(a), ReadMoveId(b),
                                        ReadU32(kMatchClock)));
-      // S175: arm the freeze watch on this skip (log only; the skip itself is unchanged).
-      entrance_probe::NotePairSkipped(entrance_probe::NowMs(),
-                                      g_guest_frame.load(std::memory_order_relaxed), a, b, com_a,
-                                      uint32_t(family), move_x, move_y, ReadMoveId(a), ReadMoveId(b),
-                                      ReadU32(kMatchClock));
       return;  // the original never runs: the counter pair is not installed
     }
   }
@@ -211,7 +195,6 @@ inline void OnGrappleGate(PPCContext& ctx, uint8_t* base) {
   // the gate the same way it rides the test: a 0 is flipped to 1 only when the call came
   // from the dispatcher, the toggle is on, and the partner (the would-be reverser) is human.
   if (IsDispatcherGateSite(lr)) LogBoundary();
-  if (IsDispatcherGateSite(lr)) entrance_probe::NoteGateCall(result);  // S175
   if (result != 0 || !IsDispatcherGateSite(lr) ||
       !cheats::g_auto_reverse.load(std::memory_order_acquire))
     return;
@@ -223,7 +206,6 @@ inline void OnGrappleGate(PPCContext& ctx, uint8_t* base) {
     MatchSession().NoteForced();
     REXLOG_INFO("[wwe2k14][director] auto reverse forced (gate): partner={} (human) reverses, caller {}",
                 Hex(partner), Hex(lr));
-    entrance_probe::NoteFlip(true);  // S175
   }
 }
 

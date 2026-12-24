@@ -35,8 +35,6 @@
 #include "sampler_table.h"                       // S103 CB1: AnisoWanted (the atlas is used at 1x only)
 #include "../renderer/problem.h"              // S156 CROWDGPU: rdr::Log (the path census)
 #include "../renderer_adapter/rdr_switches.h"  // S156 CROWDGPU: wwe2k14_crowd_gpu (kCrowdGpu, PerFrame, default on)
-#include "../crowd_gpu_guard.h"                 // S172: the weak-Mali crowd guard and its diagnostic override
-#include "../entrance_probe_core.h"            // S175: the crowd census the entrance heartbeat prints
 #include "../assets/model_create_scale.h"        // S111 MATLIVE review: kCrowdCreateScale (the crowd's model-create scale)
 
 namespace rdr_scene::live {
@@ -1439,11 +1437,6 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
     s.gpu_dispatch_done = false;
     s.gpu_frame = false;
     if (density_percent > 0) {
-      // S172: carry the diagnostic override to the renderer's guard before
-      // it decides (crowd_compute.inc CrowdGpuInit reads it once, when the
-      // pipelines would be made).
-      wwe2k14::crowd_guard::g_force_weak.store(
-          rdr_sw::BoolSeen(rdr_sw::kCrowdGpuForceWeak, false, frames_), std::memory_order_relaxed);
       if (!rdr_sw::BoolSeen(rdr_sw::kCrowdGpu, true, frames_)) s.GpuCensus(false, "--wwe2k14_crowd_gpu is off");
       else {
         std::string why;
@@ -1750,11 +1743,6 @@ void LiveCrowd::Record(Stage stage, const StageCtx& ctx, rdr::FrameBuilder& fb) 
     if (made) counts_.props_drawn += n, counts_.props_neutral_picture += neutral ? n : 0u; else counts_.props_skipped += n;
   }
   { Impl::PicBackend b{s}; s.pic_cache.EndFrame(b); }   // S103 D6 review 6
-  // S175: publish this frame's census for the entrance heartbeat (log only; the counts are final here).
-  wwe2k14::entrance_probe::NoteCrowdCensus(
-      wwe2k14::entrance_probe::NowMs(), uint32_t(s.gpu_density), counts_.records_crowd, counts_.members_drawn,
-      counts_.cards_drawn, counts_.density_culled, counts_.misses, counts_.gpu_active, counts_.gpu_cull_members,
-      counts_.gpu_pose_jobs);
 }
 
 
